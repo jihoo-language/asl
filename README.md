@@ -4054,6 +4054,16 @@ $$C_*(S_h)\otimes_{\mathbb F_2}\mathbb F_2[u]/(u^N),\qquad
 
 In the example, reflection exchanges the two minimum vertices of `Ell` at level 0. For $N=2$, the map from level 0 to level 1 has rank 0 in degree 0 and rank 1 in degree $-1$. [Involutive persistence example](examples/plumbing-involutive.asl)
 
+### The plumbing $u$-adic spectral sequence
+
+Fix the geometric sublevel $S_h$ and filter the truncated involutive complex by powers of $u$. In layer $j$, a cell of cubical degree $q$ has total degree $q-j$. The first page is $E_1^{j,q}=H_q(S_h;\mathbb F_2)$ in each of the $N$ layers. The differential $d_r$ goes from $(j,q)$ to $(j+r,q+r-1)$, with zero rank when its target lies outside the truncation. The pages stabilize by $E_N$.
+
+`plumbPage[P,N,h,r,j,q]{k}` gives the dimension of $E_r^{j,q}$. `plumbDifferentialRank[P,N,h,r,j,q]{k}` gives the outgoing rank of $d_r$ at that bidegree. Both return an exact `RVCycloQ(1)` integer and require a self-conjugate class, $N\ge 1$, $r\ge 1$, $0\le j<N$, and $q\ge 0$. `plumbSpectral[P,N,h]{k};` lists the nonzero differential ranks with their source and target bidegrees, followed by the stable dimensions indexed by total degree.
+
+ASL computes the pages using the increasing index $p=N-1-j$. A finite interval of length $r$ contributes a rank-one $d_r$ from the death column to the birth column.
+
+With the two exchanged minima of `Ell`, the first differential has rank one wherever the next layer is present. At level 1 in `Joined`, $d_1$ vanishes and $d_2$ has rank one from $(0,0)$ to $(2,1)$ for $N=3$. [Spectral sequence example](examples/plumbing-spectral.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

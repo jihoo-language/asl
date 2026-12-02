@@ -2357,6 +2357,13 @@ impl Engine {
                     intervals.join(", ")
                 )
             }
+            StatementForm::PlumbSpectral(name, layers, height, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let spectral = crate::plumbing::pages::spectral(
+                    &mut self.model, &plumbing, &k, layers, height,
+                )?;
+                format!("plumbSpectral[{},{layers},{height}] = {}", name.text, spectral.report())
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {
@@ -21011,6 +21018,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbCorrection(..)
             | ExprForm::PlumbPersistentRank(..)
             | ExprForm::PlumbInvolutiveRank(..)
+            | ExprForm::PlumbPage(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26672,6 +26680,17 @@ impl Checker<'_> {
                 let rank = crate::plumbing::involution::rank(
                     self.model, &plumbing, &k, layers, degree, source, target,
                 )?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbPage(name, layers, height, grade, differential, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let ranks = crate::plumbing::pages::ranks(
+                    self.model, &plumbing, &k, layers, height, grade,
+                )?;
+                let rank = if differential { ranks.differential } else { ranks.dimension };
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value =
                     rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;

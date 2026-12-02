@@ -9,6 +9,14 @@ use crate::rv_qp_quad::Wide;
 
 const MAX_LAYER_STORAGE: usize = 1_000_000;
 
+// A cellular basis with nonnegative degrees, sorted boundary supports and a
+// degree-preserving involution permuting the cells and commuting with d.
+pub(crate) struct EquivariantChains {
+    pub(crate) degrees: Vec<usize>,
+    pub(crate) boundary: Vec<Vec<usize>>,
+    pub(crate) reflection: Vec<usize>,
+}
+
 pub(crate) struct InvolutiveBarcode {
     barcode: Barcode,
     shift: usize,
@@ -37,22 +45,89 @@ pub(crate) fn barcode(
     layers: usize,
     cutoff: i128,
 ) -> Result<InvolutiveBarcode> {
-    let shift = layers.checked_sub(1).ok_or_else(|| {
-        Error::plain("plumbing involutive persistence requires at least one u layer")
-    })?;
-    let center = center(model, plumbing, k)?;
-    let complex = {
-        let vertices = sublevel::vertices(model, plumbing, k, cutoff)?;
-        persistence::build(model, &vertices)?
-    };
-    let conjugate = permutation(model, &complex, &center[..plumbing.rank()])?;
+    let shift = layer_shift(layers)?;
+    let (complex, reflection) = cubical_sublevel(model, plumbing, k, cutoff)?;
     let barcode = if layers == 1 || complex.cells.is_empty() {
         persistence::reduce(model, &complex, cutoff)?
     } else {
-        let (grades, boundary) = extend(model, &complex, &conjugate, layers, shift)?;
+        let (grades, boundary) = extend(
+            model,
+            &complex.boundary,
+            &reflection,
+            layers,
+            |cell, column| {
+                let cube = &complex.cells[cell];
+                (cube.weight, cube.degree() + column)
+            },
+        )?;
         persistence::reduce_filtered(model, &grades, &boundary, cutoff)?
     };
     Ok(InvolutiveBarcode { barcode, shift })
+}
+
+pub(crate) fn column_barcode(
+    model: &mut Model,
+    plumbing: &Plumbing,
+    k: &[i128],
+    layers: usize,
+    height: i128,
+) -> Result<InvolutiveBarcode> {
+    layer_shift(layers)?;
+    let chains = sublevel_chains(model, plumbing, k, height)?;
+    chain_column_barcode(model, &chains, layers)
+}
+
+pub(crate) fn chain_column_barcode(
+    model: &mut Model,
+    chains: &EquivariantChains,
+    layers: usize,
+) -> Result<InvolutiveBarcode> {
+    let shift = layer_shift(layers)?;
+    let (grades, boundary) = extend(
+        model,
+        &chains.boundary,
+        &chains.reflection,
+        layers,
+        |cell, column| (column as i128, chains.degrees[cell] + column),
+    )?;
+    let barcode = persistence::reduce_filtered(model, &grades, &boundary, shift as i128)?;
+    Ok(InvolutiveBarcode { barcode, shift })
+}
+
+pub(crate) fn layer_shift(layers: usize) -> Result<usize> {
+    layers.checked_sub(1).ok_or_else(|| {
+        Error::plain("plumbing involutive persistence requires at least one u layer")
+    })
+}
+
+pub(crate) fn sublevel_chains(
+    model: &mut Model,
+    plumbing: &Plumbing,
+    k: &[i128],
+    height: i128,
+) -> Result<EquivariantChains> {
+    let (complex, reflection) = cubical_sublevel(model, plumbing, k, height)?;
+    model.spend(complex.cells.len())?;
+    Ok(EquivariantChains {
+        degrees: complex.cells.iter().map(|cube| cube.degree()).collect(),
+        boundary: complex.boundary,
+        reflection,
+    })
+}
+
+fn cubical_sublevel(
+    model: &mut Model,
+    plumbing: &Plumbing,
+    k: &[i128],
+    height: i128,
+) -> Result<(CubicalComplex, Vec<usize>)> {
+    let center = center(model, plumbing, k)?;
+    let complex = {
+        let vertices = sublevel::vertices(model, plumbing, k, height)?;
+        persistence::build(model, &vertices)?
+    };
+    let reflection = permutation(model, &complex, &center[..plumbing.rank()])?;
+    Ok((complex, reflection))
 }
 
 pub(crate) fn rank(
@@ -178,34 +253,40 @@ type LayeredComplex = (Vec<(i128, usize)>, Vec<Vec<usize>>);
 
 fn extend(
     model: &mut Model,
-    complex: &CubicalComplex,
-    conjugate: &[usize],
+    faces: &[Vec<usize>],
+    reflection: &[usize],
     layers: usize,
-    shift: usize,
+    grade_at: impl Fn(usize, usize) -> (i128, usize),
 ) -> Result<LayeredComplex> {
-    let size = complex.cells.len();
+    let size = faces.len();
+    if size == 0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let shift = layers - 1;
     let generators = size.checked_mul(layers).ok_or_else(layer_storage_error)?;
     if generators > MAX_PIVOT_CELLS / 4 {
         return Err(layer_storage_error());
     }
     model.spend(size + sort_work(generators))?;
-    let face_count: usize = complex.boundary.iter().map(Vec::len).sum();
-    let moved = conjugate
+    let moved = reflection
         .iter()
         .enumerate()
         .filter(|&(index, &image)| index != image)
         .count();
-    // A generator has at most 2*MAX_RANK cubical faces and two conjugation terms.
-    let entries = layers * face_count + 2 * shift * moved;
-    if 9 * generators + entries > MAX_LAYER_STORAGE {
+    let fixed_storage = 9 * generators + 2 * shift * moved;
+    let storage = faces
+        .iter()
+        .map(Vec::len)
+        .try_fold(0usize, usize::checked_add)
+        .and_then(|entries| entries.checked_mul(layers))
+        .and_then(|entries| entries.checked_add(fixed_storage));
+    if storage.is_none_or(|storage| storage > MAX_LAYER_STORAGE) {
         return Err(layer_storage_error());
     }
 
-    let grade = |index: usize| {
-        let cube = &complex.cells[index % size];
-        (cube.weight, cube.degree() + (shift - index / size))
-    };
+    let grade = |index: usize| grade_at(index % size, shift - index / size);
     let mut order: Vec<_> = (0..generators).collect();
+    // The base cell index breaks ties within each layer and total degree.
     order.sort_unstable_by_key(|&index| (grade(index), index));
     let mut positions = vec![0; generators];
     for (position, &index) in order.iter().enumerate() {
@@ -219,8 +300,8 @@ fn extend(
     for index in order {
         let layer = index / size;
         let cell = index % size;
-        let faces = &complex.boundary[cell];
-        let has_twist = layer < shift && conjugate[cell] != cell;
+        let faces = &faces[cell];
+        let has_twist = layer < shift && reflection[cell] != cell;
         let terms = faces.len() + 2 * usize::from(has_twist);
         model.spend(1 + sort_work(terms))?;
         let mut column = Vec::with_capacity(terms);
@@ -228,7 +309,7 @@ fn extend(
         if has_twist {
             let next = (layer + 1) * size;
             column.push(positions[next + cell]);
-            column.push(positions[next + conjugate[cell]]);
+            column.push(positions[next + reflection[cell]]);
         }
         column.sort_unstable();
         grades.push(grade(index));
@@ -289,7 +370,16 @@ mod tests {
         assert_eq!(complex.cells[0].anchor, [0, 0, 0, 0, 0]);
         assert_eq!(complex.cells[conjugate[0]].anchor, [2, 1, 1, 1, 1]);
 
-        let (grades, boundary) = success(extend(&mut model, &complex, &conjugate, 3, 2));
+        let (grades, boundary) = success(extend(
+            &mut model,
+            &complex.boundary,
+            &conjugate,
+            3,
+            |cell, column| {
+                let cube = &complex.cells[cell];
+                (cube.weight, cube.degree() + column)
+            },
+        ));
         assert_eq!(grades.len(), 3 * complex.cells.len());
         for (index, faces) in boundary.iter().enumerate() {
             let mut second_boundary = Vec::new();

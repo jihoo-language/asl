@@ -17,6 +17,7 @@ use crate::model::DiffFamily;
 use crate::motivic::Grade as MotivicGrade;
 use crate::odd_cobar::FactorLiteral;
 use crate::odd_massey::Operation as OddSystemOp;
+use crate::plumbing::pages::PageGrade as PlumbPageGrade;
 use crate::real_extensions::Operation as RealExtOp;
 use crate::real_rho::{self, Operation as RealRhoOp};
 use crate::rho_bock;
@@ -1006,6 +1007,7 @@ pub(crate) enum ExprForm {
     PlumbCorrection(Label, Vec<i128>),
     PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
+    PlumbPage(Label, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -1336,6 +1338,7 @@ pub(crate) enum StatementForm {
     PlumbSublevel(Label, i128, Vec<i128>),
     PlumbBarcode(Label, i128, Vec<i128>),
     PlumbInvolutiveBarcode(Label, usize, i128, Vec<i128>),
+    PlumbSpectral(Label, usize, i128, Vec<i128>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15292,17 +15295,17 @@ impl<'src> Parser<'src> {
                     StatementForm::PlumbSublevel(name, level, characteristic)
                 }
             }
-            Token::Word("plumbInvolutiveBarcode") => {
+            Token::Word(command @ ("plumbInvolutiveBarcode" | "plumbSpectral")) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
-                let name = self.label()?;
-                self.expect(Token::Comma)?;
-                let (layers, _) = self.number()?;
-                self.expect(Token::Comma)?;
-                let level = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                let (name, layers, level) = self.plumbing_layered_parameters()?;
                 self.expect(Token::RBracket)?;
                 let characteristic = self.plumbing_vector("characteristic vector")?;
-                StatementForm::PlumbInvolutiveBarcode(name, layers, level, characteristic)
+                if command == "plumbSpectral" {
+                    StatementForm::PlumbSpectral(name, layers, level, characteristic)
+                } else {
+                    StatementForm::PlumbInvolutiveBarcode(name, layers, level, characteristic)
+                }
             }
             Token::Word(command @ ("shkuranishi" | "shkuranishiEq" | "shkuranishiDims")) => {
                 self.sheaf_kuranishi_statement(command)?
@@ -25900,6 +25903,23 @@ impl<'src> Parser<'src> {
                     );
                     return expr(span, form, 0);
                 }
+                if matches!(name.text.as_str(), "plumbPage" | "plumbDifferentialRank")
+                    && self.eat(Token::LBracket)?
+                {
+                    let (plumbing, layers, height) = self.plumbing_layered_parameters()?;
+                    let grade = self.plumbing_page_grade()?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = ExprForm::PlumbPage(
+                        plumbing,
+                        layers,
+                        height,
+                        grade,
+                        name.text == "plumbDifferentialRank",
+                        characteristic,
+                    );
+                    return expr(span, form, 0);
+                }
                 if matches!(name.text.as_str(), "plumbWeight" | "plumbSquare")
                     && self.token() == Token::LBracket
                 {
@@ -27266,6 +27286,25 @@ impl<'src> Parser<'src> {
         let name = self.label()?;
         self.expect(Token::RBracket)?;
         Ok(name)
+    }
+
+    fn plumbing_layered_parameters(&mut self) -> Result<(Label, usize, i128)> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (layers, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
+        Ok((name, layers, height))
+    }
+
+    fn plumbing_page_grade(&mut self) -> Result<PlumbPageGrade> {
+        self.expect(Token::Comma)?;
+        let (page, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let (layer, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let (degree, _) = self.number()?;
+        Ok(PlumbPageGrade { page, layer, degree })
     }
 
     fn plumbing_vector(&mut self, label: &str) -> Result<Vec<i128>> {
