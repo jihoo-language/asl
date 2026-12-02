@@ -4643,6 +4643,16 @@ For composable classes $f$, $g$ and $h$ of degrees $a,b,c$, ASL takes their sign
 
 The rank-zero triangle for multiplication by six has bracket $1+6\mathbb Z$. The example certifies membership of seven and excludes zero by reduction modulo six. A second example with a torsion target has a nonzero final primitive whose differential is twelve times the target generator. A rank-one example gives a nonzero singleton bracket in the sign twist. [Integral Toda bracket example](examples/elementary-abelian-toda.asl)
 
+#### Homotopy fibers of twisted morphisms
+
+`eabTwFiber B(f);` evaluates a closed degree-zero raw map `f` from `K` to `L` of character $\zeta$ and registers `B` as a named twisted complex. Use `eabTwExtRep(x)` to select the representative of an Ext class before defining its fiber. In degree $q$ and twist $\alpha$, the fiber is $L^{q-1}_\alpha\oplus K^q_{\alpha+\zeta}$ with $D(y,x)=(-D_Ly+fx,D_Kx)$. The shifted target slots come first and the source slots follow. The constructor checks closure of the defining map, the new shifts, and the curvature of the actual carrier. The same named carrier works with the ordinary twisted cochain operations and as a raw Hom or Ext endpoint.
+
+`eabTwFiberProjection[B]` gives $p:B\to K$ of degree zero and character $\zeta$. `eabTwFiberInclusion[B]` gives $i:L\to B$ of degree one and character zero. The raw maps `eabTwFiberHomotopy[B]` and `eabTwFiberLift[B]` give $H(y,x)=y$ and $J(x)=(0,x)$, respectively. Their signed Hom differentials satisfy $\partial H=f\circ p$ and $\partial J=i\circ f$. The projection after inclusion is zero. These identities are checked on the matrices.
+
+`eabTwFiberTriangle[B,q,alpha];` reports the five adjacent cohomology groups of the sequence $H^{q-1}(L)\to H^q(B)\to H^q(K)\to H^q(L)\to H^{q+1}(B)$, with the $K$ twist shifted by $\zeta$. It gives sparse column images in the target Smith generators, with free coordinates before torsion. It verifies exactness at all three middle groups by lifting kernel vectors and relations to integer matrices. For the rank-zero degree-one object, the fiber of multiplication by six has $H^2=\mathbb Z/6$, and inclusion induces reduction modulo six.
+
+`eabTwFiberGauge[Old,New](w)` takes a degree-minus-one raw Hom cochain $W$ with the defining endpoints and character. It verifies $f'=f+\partial W$ by taking the Hom differential of the triangular map $(y,x)\mapsto(y+Wx,x)$. It also verifies the opposite map with $-W$ and both strict inverse composites. The example computes a genuinely nonzero $W$ with nonzero differential, acts on the ordinary fiber cochains, and uses the induced isomorphism inside a finite abstraction. [Homotopy fiber example](examples/elementary-abelian-homotopy-fiber.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

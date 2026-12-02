@@ -39,6 +39,7 @@ use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
+use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use filtration::pages as tw_page;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
@@ -862,6 +863,7 @@ pub(crate) struct Model {
     types: Vec<TypeInfo>,
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
+    eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
     eab_tw_ext_groups: HashMap<morphisms::Grade, Rc<morphisms::Group>>,
     eab_tw_filtrations: HashMap<Rc<str>, (Rc<str>, Rc<filtration::Filtration>)>,
@@ -1077,6 +1079,7 @@ impl Model {
             types: Vec::new(),
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
+            eab_tw_fibers: HashMap::new(),
             eab_tw_groups: HashMap::new(),
             eab_tw_ext_groups: HashMap::new(),
             eab_tw_filtrations: HashMap::new(),
@@ -1754,6 +1757,24 @@ impl Model {
         self.allocate(1 + complex.cells())?;
         self.eab_twists.insert(name.text.into(), Rc::new(complex));
         Ok(())
+    }
+
+    pub(crate) fn define_eab_tw_fiber(&mut self, name: Label, fiber: fiber::Fiber) -> Result<()> {
+        self.check_new_eab_twist(&name)?;
+        if name.text != fiber.name().as_ref() {
+            return Err(Error::new(name.span, "homotopy fiber registration requires its own name"));
+        }
+        self.allocate(2 + fiber.object().cells() + fiber.metadata_cells())?;
+        self.eab_twists.insert(fiber.name().clone(), fiber.object().clone());
+        self.eab_tw_fibers.insert(fiber.name().clone(), Rc::new(fiber));
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_fiber(&self, name: &Label) -> Result<Rc<fiber::Fiber>> {
+        self.eab_tw_fibers
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| Error::new(name.span, format!("unknown homotopy fiber '{}'", name.text)))
     }
 
     pub(crate) fn eab_twist(&self, name: &Label) -> Result<Rc<twisted::Twist>> {

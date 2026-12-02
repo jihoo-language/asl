@@ -51,6 +51,7 @@ use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
+use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use dickson::margolis;
@@ -1086,6 +1087,7 @@ enum TypedForm {
     DicksonMul(Box<[TypedExpr; 2]>),
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
+    EAbTwFiberGauge(Box<[Rc<fiber::Fiber>; 2]>, Box<TypedExpr>),
     EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
     EAbTwHomEntry(morphisms::Grade, [usize; 2], Box<TypedExpr>),
     EAbTwHomUnary(crate::syntax::EAbTwHomOp, morphisms::Grade, Box<TypedExpr>),
@@ -2515,6 +2517,18 @@ impl Engine {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
                 let report = self.model.eab_tw_ext_group(&grade)?.summary()?;
                 format!("eabTwExtDims[{}, {}, {}, {}] = {report}", grade.source, grade.target, grade.degree, grade.twist)
+            }
+            StatementForm::EAbTwFiber(name, input) => {
+                self.define_eab_tw_fiber(name, *input)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwFiberTriangle(spec) => {
+                let fiber = self.model.eab_tw_fiber(&spec.name)?;
+                let report = fiber.triangle_report(&mut self.model, spec.degree, spec.twist)?;
+                format!(
+                    "eabTwFiberTriangle[{}, {}, {}] = {report}",
+                    spec.name.text, spec.degree, spec.twist
+                )
             }
             StatementForm::EAbTwDims(spec, witness) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
@@ -15206,6 +15220,44 @@ impl Engine {
         }
     }
 
+    fn define_eab_tw_fiber(&mut self, name: Label, input: ParsedExpr) -> Result<()> {
+        self.model.check_new_eab_twist(&name)?;
+        let input = self.checker().expr(input)?;
+        let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else {
+            return Err(Error::new(
+                input.span,
+                "eabTwFiber requires an EAbTwHom cochain. Lift an Ext class with eabTwExtRep.",
+            ));
+        };
+        if grade.degree != 0 {
+            return Err(Error::new(input.span, "eabTwFiber requires a degree-zero defining morphism"));
+        }
+        let grade = grade.clone();
+        let (source, target) = self.model.eab_tw_hom_objects(&grade);
+        let Value::EAbTwHom(value) = self.eval(&input)? else { unreachable!() };
+        let fiber = fiber::Fiber::build(
+            &mut self.model,
+            name.text.as_str().into(),
+            source,
+            target,
+            grade,
+            value,
+        )?;
+        self.model.define_eab_tw_fiber(name, fiber)
+    }
+
+    fn eval_eab_tw_fiber_gauge(
+        &mut self,
+        [source, target]: &[Rc<fiber::Fiber>; 2],
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else { unreachable!() };
+        let grade = grade.clone();
+        let Value::EAbTwHom(homotopy) = self.eval(input)? else { unreachable!() };
+        let map = source.gauge(&mut self.model, target, (&grade, &homotopy))?;
+        Ok(Value::EAbTwHom(map.persist(&mut self.model)?))
+    }
+
     fn eval_eab_tw_top(
         &mut self, operation: crate::syntax::EAbTwTopOp, grade: &filtration::Grade, input: &TypedExpr,
     ) -> Result<Value> {
@@ -21119,6 +21171,7 @@ impl Engine {
                 self.eval_eab_map_operation(*operation, inputs)
             }
             TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
+            TypedForm::EAbTwFiberGauge(fibers, input) => self.eval_eab_tw_fiber_gauge(fibers, input),
             TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
             TypedForm::EAbTwHomEntry(grade, [row, column], input) => {
                 let Value::EAbCochain(value) = self.eval(input)? else { unreachable!() };
@@ -23280,6 +23333,8 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwExtGen(..)
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
+            | ExprForm::EAbTwFiberCanonical(..)
+            | ExprForm::EAbTwFiberGauge(..)
             | ExprForm::EAbTwTop(..)
             | ExprForm::EAbTwPageGenerator(..)
             | ExprForm::EAbTwPageOperation(..)
@@ -29617,9 +29672,32 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwHomBinary(op, Box::new([left, right]))))
     }
 
+    fn expr_eab_tw_fiber_gauge(
+        &mut self,
+        [source, target]: [Label; 2],
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        let source = self.model.eab_tw_fiber(&source)?;
+        let target = self.model.eab_tw_fiber(&target)?;
+        let grade = source.gauge_input_grade(&target)?;
+        let wanted = self.model.eab_tw_hom_type(grade, false)?;
+        let input = self.expr(input)?;
+        self.require_type(wanted, &input, "eabTwFiberGauge")?;
+        let output = source.gauge_output_grade(&target);
+        let ty = self.model.eab_tw_hom_type(output, false)?;
+        Ok((ty, TypedForm::EAbTwFiberGauge(Box::new([source, target]), Box::new(input))))
+    }
+
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
+            ExprForm::EAbTwFiberCanonical(kind, name) => {
+                let fiber = self.model.eab_tw_fiber(&name)?;
+                let (grade, value) = fiber.canonical(self.model, kind)?;
+                let ty = self.model.eab_tw_hom_type(grade, false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(value.persist(self.model)?))))
+            }
+            ExprForm::EAbTwFiberGauge(names, input) => self.expr_eab_tw_fiber_gauge(*names, *input),
             ExprForm::EAbTwPageGenerator(spec, index) => {
                 let grade = self.model.eab_tw_page_grade(
                     &spec.name, spec.r, spec.p, spec.degree, spec.twist,

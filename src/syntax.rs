@@ -1851,6 +1851,8 @@ pub(crate) enum ExprForm {
     EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
     EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
     EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
+    EAbTwFiberCanonical(crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical, Label),
+    EAbTwFiberGauge(Box<[Label; 2]>, Box<ParsedExpr>),
     EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
@@ -2184,6 +2186,8 @@ pub(crate) struct Statement {
 
 pub(crate) enum StatementForm {
     EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwFiber(Label, Box<ParsedExpr>),
+    EAbTwFiberTriangle(Box<EAbTwSpec>),
     EAbTwFiltration(Label, Label, Vec<usize>),
     EAbTwTopProfile(Box<EAbTwSpec>),
     EAbTwTopWitness(Label, Box<ParsedExpr>),
@@ -16345,6 +16349,18 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwExtDims(Box::new(spec))
             }
+            Token::Word("eabTwFiber") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwFiber(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwFiberTriangle") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwFiberTriangle(spec)
+            }
             Token::Word(name @ ("eabTwDims" | "eabTwWitness")) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27681,6 +27697,16 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_essential_expression(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabTwFiberProjection" | "eabTwFiberInclusion" | "eabTwFiberHomotopy"
+                            | "eabTwFiberLift" | "eabTwFiberGauge",
+                        Token::LBracket
+                    )
+                ) {
+                    return self.eab_tw_fiber_expression(&name.text, span, nest);
+                }
                 if self.token() == Token::LParen {
                     use EAbTwHiddenOp as Hidden;
                     let operation = match name.text.as_str() {
@@ -30020,6 +30046,33 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbTwTop(op, filter, Box::new(input)), depth)
+    }
+
+    fn eab_tw_fiber_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical;
+        self.expect(Token::LBracket)?;
+        let first = self.label()?;
+        let kind = match name {
+            "eabTwFiberProjection" => Canonical::Projection,
+            "eabTwFiberInclusion" => Canonical::Inclusion,
+            "eabTwFiberHomotopy" => Canonical::Homotopy,
+            "eabTwFiberLift" => Canonical::Lift,
+            "eabTwFiberGauge" => {
+                self.expect(Token::Comma)?;
+                let second = self.label()?;
+                self.expect(Token::RBracket)?;
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                return expr(
+                    span,
+                    ExprForm::EAbTwFiberGauge(Box::new([first, second]), Box::new(input)),
+                    depth,
+                );
+            }
+            _ => unreachable!(),
+        };
+        self.expect(Token::RBracket)?;
+        expr(span, ExprForm::EAbTwFiberCanonical(kind, first), 0)
     }
 
     fn eab_tw_spec(&mut self) -> Result<EAbTwSpec> {
