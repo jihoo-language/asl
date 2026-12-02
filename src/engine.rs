@@ -1070,6 +1070,7 @@ enum TypedForm {
     Constant(Value),
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerProduct(Box<[TypedExpr; 2]>),
+    SingerProductNull(Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Cobar(CobarOp, Box<TypedExpr>),
     RestrictAlgebra(Profile, Box<TypedExpr>),
@@ -6010,6 +6011,21 @@ impl Engine {
                 format!(
                     "rvHitInvariantKameko[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
                     result.source, result.target, result.rank, result.kernel
+                )
+            }
+            StatementForm::SingerIndecomposables(rank, degree) => {
+                let grade = singer::Grade::new(rank, degree)?;
+                let data = singer::decomposition::data(&mut self.model, grade)?;
+                format!(
+                    "singerIndecomposables[{rank},{degree}] = domain={}, decomposable={}, indecomposable={}, ext={}, ext_decomposable={}, ext_indecomposable={}, image={}, kernel={}",
+                    data.domain,
+                    data.domain_decomposable,
+                    data.domain_indecomposable,
+                    data.target,
+                    data.target_decomposable,
+                    data.target_indecomposable,
+                    data.image,
+                    data.kernel
                 )
             }
             StatementForm::RvSingerSq0Data(selected, degree, index) => {
@@ -14060,6 +14076,12 @@ impl Engine {
                         self.model.allocate(image.len())?;
                         Ok(Value::Class(image.into()))
                     }
+                    SingerUnary::Indecomposable => {
+                        let normal =
+                            singer::decomposition::normal(&mut self.model, grade, &support)?;
+                        self.model.allocate(normal.len())?;
+                        Ok(Value::Class(normal.into()))
+                    }
                 }
             }
             TypedForm::SingerProduct(operands) => {
@@ -14081,6 +14103,27 @@ impl Engine {
                 let product = singer::product(&mut self.model, (&left, &a), (&right, &b), &target)?;
                 self.model.allocate(product.len())?;
                 Ok(Value::Class(product.into()))
+            }
+            TypedForm::SingerProductNull(operands) => {
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(left_grade), Kind::Singer(right_grade)] =
+                    [self.model.kind(left.ty), self.model.kind(right.ty)]
+                else {
+                    unreachable!()
+                };
+                let (left_grade, right_grade) = (*left_grade, *right_grade);
+                let (Value::Class(a), Value::Class(b)) = (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let words = singer::decomposition::product_null(
+                    &mut self.model,
+                    (left_grade, &a),
+                    (right_grade, &b),
+                )?;
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
             }
             TypedForm::SetReflectExtend {
                 reflection,
@@ -24439,6 +24482,10 @@ impl Checker<'_> {
                     SingerUnary::Cobar => self.model.cobar_type(rank, total)?,
                     SingerUnary::Image => self.model.ext_type(rank, total)?,
                     SingerUnary::Sq0 => self.model.singer_type(grade.sq0()?)?,
+                    SingerUnary::Indecomposable => {
+                        singer::decomposition::require_positive_rank(grade)?;
+                        input.ty
+                    }
                 };
                 Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
             }
@@ -24451,6 +24498,16 @@ impl Checker<'_> {
                     .product(self.singer_operand(&right, "singerProduct")?)?;
                 let ty = self.model.singer_type(grade)?;
                 Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
+            }
+            ExprForm::SingerProductNull(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let left_grade = self.singer_operand(&left, "singerProductNull")?;
+                let right_grade = self.singer_operand(&right, "singerProductNull")?;
+                let (s, t) = singer::decomposition::null_bidegree(left_grade, right_grade)?;
+                let ty = self.model.cobar_type(s, t)?;
+                Ok((ty, TypedForm::SingerProductNull(Box::new([left, right]))))
             }
             ExprForm::ExtAnGenerator(n, s, t, index, at) => {
                 let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;

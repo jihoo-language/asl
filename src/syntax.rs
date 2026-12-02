@@ -834,6 +834,7 @@ pub(crate) enum SingerUnary {
     Cobar,
     Image,
     Sq0,
+    Indecomposable,
 }
 
 impl SingerUnary {
@@ -842,6 +843,7 @@ impl SingerUnary {
             Self::Cobar => "singerCobar",
             Self::Image => "singerImage",
             Self::Sq0 => "singerSq0",
+            Self::Indecomposable => "singerIndecomposable",
         }
     }
 }
@@ -850,6 +852,7 @@ pub(crate) enum ExprForm {
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerProduct(Box<[ParsedExpr; 2]>),
+    SingerProductNull(Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
     Postnikov(Box<crate::rv_crossed::postnikov::Expression>),
     DrinfeldDouble(Box<crate::rv_crossed::drinfeld_double::Expression>),
@@ -1758,6 +1761,7 @@ pub(crate) enum StatementForm {
     RvKamekoRank(Vec<usize>, usize),
     RvSingerData(Vec<usize>, usize),
     RvSingerSq0Data(Vec<usize>, usize, usize),
+    SingerIndecomposables(usize, usize),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -19113,6 +19117,13 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
+            Token::Word("singerIndecomposables") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (rank, degree) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerIndecomposables(rank, degree)
+            }
             Token::Word("rvSingerSq0Data") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -25583,18 +25594,28 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::SingerGenerator(rank, degree, index, at), 0);
                 }
-                if name.text == "singerProduct" && self.token() == Token::LParen {
+                if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
+                    && self.token() == Token::LParen
+                {
                     let arguments = self.paren_pair(nest)?;
                     let depth = arguments[0].depth.max(arguments[1].depth) + 1;
-                    return expr(span, ExprForm::SingerProduct(Box::new(arguments)), depth);
+                    let form = if name.text == "singerProduct" {
+                        ExprForm::SingerProduct(Box::new(arguments))
+                    } else {
+                        ExprForm::SingerProductNull(Box::new(arguments))
+                    };
+                    return expr(span, form, depth);
                 }
-                if matches!(name.text.as_str(), "singerCobar" | "singerImage" | "singerSq0")
-                    && self.token() == Token::LParen
+                if matches!(
+                    name.text.as_str(),
+                    "singerCobar" | "singerImage" | "singerSq0" | "singerIndecomposable"
+                ) && self.token() == Token::LParen
                 {
                     let action = match name.text.as_str() {
                         "singerCobar" => SingerUnary::Cobar,
                         "singerImage" => SingerUnary::Image,
-                        _ => SingerUnary::Sq0,
+                        "singerSq0" => SingerUnary::Sq0,
+                        _ => SingerUnary::Indecomposable,
                     };
                     let input = self.paren_expr(nest)?;
                     let depth = input.depth + 1;
