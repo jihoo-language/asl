@@ -1339,6 +1339,15 @@ pub(crate) enum StatementForm {
     PlumbBarcode(Label, i128, Vec<i128>),
     PlumbInvolutiveBarcode(Label, usize, i128, Vec<i128>),
     PlumbSpectral(Label, Option<usize>, usize, i128, Vec<i128>),
+    PlumbJoinWitness {
+        name: Label,
+        copies: usize,
+        layers: usize,
+        height: i128,
+        grade: PlumbPageGrade,
+        index: usize,
+        characteristic: Vec<i128>,
+    },
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15302,6 +15311,25 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 let characteristic = self.plumbing_vector("characteristic vector")?;
                 StatementForm::PlumbSpectral(name, Some(copies), layers, height, characteristic)
+            }
+            Token::Word("plumbJoinWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (name, copies, layers, height) = self.plumbing_join_parameters()?;
+                let grade = self.plumbing_page_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbJoinWitness {
+                    name,
+                    copies,
+                    layers,
+                    height,
+                    grade,
+                    index,
+                    characteristic,
+                }
             }
             Token::Word(command @ ("plumbInvolutiveBarcode" | "plumbSpectral")) => {
                 self.advance()?;

@@ -8,6 +8,7 @@ pub(crate) mod join;
 pub(crate) mod pages;
 pub(crate) mod persistence;
 pub(crate) mod sublevel;
+pub(crate) mod witness;
 
 pub(crate) const MAX_RANK: usize = 16;
 

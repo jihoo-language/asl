@@ -2376,6 +2376,35 @@ impl Engine {
                 };
                 format!("{label} = {}", spectral.report())
             }
+            StatementForm::PlumbJoinWitness {
+                name,
+                copies,
+                layers,
+                height,
+                grade,
+                index,
+                characteristic,
+            } => {
+                let plumbing = self.model.plumbing(&name)?;
+                let certificate = crate::plumbing::witness::transgression(
+                    &mut self.model,
+                    &plumbing,
+                    &characteristic,
+                    copies,
+                    layers,
+                    height,
+                    grade,
+                    index,
+                )?;
+                format!(
+                    "plumbJoinWitness[{},{copies},{layers},{height},{},{},{},{index}] = {}",
+                    name.text,
+                    grade.page,
+                    grade.layer,
+                    grade.degree,
+                    certificate.report()
+                )
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {

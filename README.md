@@ -4074,6 +4074,14 @@ A join cell is a tuple of cells or empty faces with at least one occupied factor
 
 In the example, the star's level-zero sublevel consists of two exchanged minima. Seven copies form the boundary of the seven-dimensional cross-polytope, a sphere $S^6$ with the antipodal action. With $N=8$ the reduction gives a single rank-one $d_7$ from $(0,0)$ to $(7,6)$, and both endpoint bidegrees vanish on $E_8$. [Equivariant join example](examples/plumbing-joins.asl)
 
+### Chain witnesses for plumbing transgressions
+
+`plumbJoinWitness[P,m,N,h,r,j,q,b]{k};` prints a chain certificate for the $b$-th independent outgoing $d_r$ at layer $j$ and internal degree $q$. The index $b$ starts at zero and follows the order of the killing columns in persistence reduction. Use $m=1$ for the original cubical sublevel. The sublevel must be nonempty and $j+r<N$.
+
+Over $\mathbb F_2$, each lift $X_i$ is a sorted list of cells in degree $q+i$. ASL checks $\partial X_0=0$ and $\partial X_i=(1+J)X_{i-1}$ for $1\le i<r$. The target is $Y=(1+J)X_{r-1}$. The detector lists the `(layer, cell)` coordinates where a linear functional $\lambda$ on total degree $q-j-1$ is 1. Its support lies in layers $j+1$ through $j+r$. ASL checks that $\lambda$ vanishes on $D$ of every degree-$q-j$ generator from layer $j+1$ onward and that $\lambda(u^{j+r}Y)=1$. This pairing certifies a nonzero target on page $r$.
+
+For one copy, cubical cell IDs start at zero in order of geometric weight, dimension, lexicographic anchor, and direction mask. The mask uses bit $i$ for direction $i$. For multiple copies, let $s$ be the number of cubical cells. Decode join cell $a$ by writing $a+1$ in base $s+1$, with factor zero in the least significant digit. Digit zero is the empty face and digit $c+1$ is cubical cell $c$. In the fourfold join example, cell 3 has code 4 with digits $(1,1,0,0)$, so it joins the first minimum in factor zero with the first minimum in factor one. [Chain witness example](examples/plumbing-witness.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
