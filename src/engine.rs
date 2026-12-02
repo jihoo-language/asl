@@ -50,6 +50,16 @@ use crate::elliptic_gluing;
 use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
+use crate::elementary_cochains::{self as eab, dickson};
+use crate::elementary_cochains::twisted_complex::morphisms::fiber;
+use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
+use crate::elementary_cochains::sphere::bicone;
+use crate::elementary_cochains::twisted_complex::{self as twisted, external, filtration, morphisms};
+use morphisms::deformation::hom as def_hom;
+use dickson::margolis;
+use eab::twisted_complex::filtration::pages as tw_page;
+use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial;
+use monomial::{base as tw_base, external as tw_external_jet};
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -191,7 +201,9 @@ use crate::rv_newton;
 use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel};
-use crate::rv_poly;
+use crate::rv_poly::hit::transfer::domain::hochschild as singer_hoch;
+use crate::rv_poly::hit::transfer::domain::hochschild::relative as singer_relative;
+use crate::rv_poly::{self, hit::transfer::domain as singer};
 use crate::rv_qconnection;
 use crate::rv_qgr;
 use crate::rv_qp_quad::{self, Element as QuadElement, Field as QuadField, Unary as QuadUnary};
@@ -233,9 +245,10 @@ use crate::sheaf_support::{Grade as SupportGrade, Operation as SupportOp, Suppor
 use crate::stable_marks::{Reduction as StableCurve, Tree as StableTree};
 use crate::steenrod;
 use crate::syntax::BarFamilySpec;
-use crate::syntax::MixedSpec;
+use crate::syntax::{MixedSpec, PlumbBorelSpec};
 use crate::syntax::RvHHSpec;
 use crate::syntax::RvNCSpec;
+use crate::syntax::{SingerCupOp, SingerHochPageOp, SingerHochTowerOp};
 use crate::syntax::{
     BinaryOp, BpExtOp, BpHeightOp, BpHeightSpec, BpRelOp, ClassForm, CyclicForm, Entries, ExprForm,
     JetHomSpec, JetOp, JetPageSpec, JetPathArg, Label, MapMaySpec, ParsedExpr, ParsedType, QSpec,
@@ -244,7 +257,10 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{TlOp, WzwOp};
+use crate::syntax::{
+    SingerCoherence, SingerHigher, SingerHochOp, SingerRepaired, SingerUnary, SingerWindowOp, TlOp,
+    WzwOp,
+};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -253,7 +269,9 @@ use crate::vbock;
 use crate::{bp, bp_classes, bp_ext, bp_polynomial::Polynomial as BpPolynomial, bp_rel};
 use crate::{mixed, mixed_page};
 use crate::{sheaf_serre, sheaf_stalk, sheaf_truncate};
+use hoch_page::tower as hoch_tower;
 use period::{amice, disc, mazur_tate};
+use singer_hoch::page as hoch_page;
 
 pub(crate) struct Engine {
     model: Model,
@@ -269,6 +287,68 @@ struct LGDefectMap {
     map: TypedExpr,
 }
 
+fn eab_tw_page_geometry(
+    model: &Model,
+    spec: &crate::syntax::EAbTwPageMapSpec,
+) -> Result<tw_page::maps::Geometry> {
+    Ok(tw_page::maps::Geometry {
+        source: model.eab_tw_page_endpoint(&spec.source)?,
+        target: model.eab_tw_page_endpoint(&spec.target)?,
+        shift: spec.shift,
+    })
+}
+
+fn sphere_grade(model: &mut Model, spec: crate::syntax::ParsedSphereGrade) -> Result<eab::sphere::Grade> {
+    let indices = q_koszul::indices(model, spec.indices)?;
+    let base = eab::Grade::new(indices, spec.degree, spec.twist)?;
+    eab::sphere::Grade::new(model, base, spec.characters.into())
+}
+
+fn plumb_borel_maps(
+    model: &mut Model,
+    spec: &PlumbBorelSpec,
+) -> Result<crate::plumbing::borel::transfer::Maps> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::transfer::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
+}
+
+fn plumb_tate(
+    model: &mut Model,
+    spec: &PlumbBorelSpec<i128>,
+) -> Result<crate::plumbing::borel::tate::Group> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::tate::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
+}
+
+fn plumb_borel(model: &mut Model, spec: &PlumbBorelSpec) -> Result<crate::plumbing::borel::Group> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
+}
+
 #[derive(Clone, Copy)]
 struct Binding {
     index: usize,
@@ -279,6 +359,14 @@ struct TypedExpr {
     span: Span,
     ty: TypeId,
     kind: TypedForm,
+}
+
+struct CheckedPageMap {
+    geometry: tw_page::maps::Geometry,
+    grade: morphisms::Grade,
+    source: tw_page::Grade,
+    target: tw_page::Grade,
+    inputs: [TypedExpr; 2],
 }
 
 enum CobarOp {
@@ -1017,6 +1105,57 @@ enum PostnikovAction {
 }
 
 enum TypedForm {
+    ParDicksonMul(Box<[TypedExpr; 2]>),
+    ParDicksonUnary(crate::syntax::ParDicksonOp, Box<TypedExpr>),
+    DicksonMul(Box<[TypedExpr; 2]>),
+    DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
+    DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
+    EAbTwPageMap(Box<CheckedPageMap>),
+    EAbTwFiberGauge(Box<[Rc<fiber::Fiber>; 2]>, Box<TypedExpr>),
+    EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
+    EAbTwHomEntry(morphisms::Grade, [usize; 2], Box<TypedExpr>),
+    EAbTwHomUnary(crate::syntax::EAbTwHomOp, morphisms::Grade, Box<TypedExpr>),
+    EAbTwMorseTransfer(bool, Box<[Rc<morphisms::morse::Morse>]>, Box<[TypedExpr]>),
+    EAbTwHomBinary(crate::syntax::EAbTwHomBinary, Box<[TypedExpr; 2]>),
+    EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
+    EAbTwHomExternal(Box<[Label; 2]>, Box<[TypedExpr; 2]>),
+    EAbTwCross(Label, Box<[TypedExpr; 2]>),
+    EAbTwTor(crate::syntax::EAbTwTorOp, Box<crate::syntax::EAbTwTorSpec>, Option<Box<[TypedExpr; 2]>>),
+    EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
+    EAbIsParabolic(eab::Grade, Box<TypedExpr>),
+    EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
+    EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
+    EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
+    EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
+    EAbTwGaugeTransport(crate::syntax::EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[TypedExpr]>),
+    EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
+    EAbTwBaseMap(tw_base::Grade, Box<[TypedExpr]>),
+    EAbTwBaseUnary(crate::syntax::EAbTwBaseUnary, Box<TypedExpr>),
+    EAbTwBaseBinary(crate::syntax::EAbTwBaseBinary, Box<[TypedExpr; 2]>),
+    EAbTwMultiDef(monomial::Grade, Vec<(monomial::Exponent, TypedExpr)>),
+    EAbTwMultiExternal(Box<[Label; 2]>, Box<[TypedExpr; 2]>),
+    EAbTwMultiExternalIso(bool, Box<[Label; 2]>),
+    EAbTwMultiBaseMap(Box<[Label; 2]>, Box<TypedExpr>),
+    EAbTwMultiOp(Box<crate::syntax::EAbTwMultiOp>, Box<TypedExpr>),
+    EAbTwMultiExtend(Label, Vec<usize>, Box<[TypedExpr; 2]>),
+    EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
+    EAbDefSeries(def_hom::Grade, Vec<(usize, TypedExpr)>),
+    EAbDefOperation(crate::syntax::EAbDefOp, def_hom::Grade, Box<TypedExpr>),
+    EAbDefCompose(Box<[(TypedExpr, def_hom::Grade); 2]>),
+    EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
+    EAbTwDefTransfer(crate::syntax::EAbTwDefTransferOp, Label, Box<TypedExpr>, Option<Box<TypedExpr>>),
+    EAbTwDefBinary(crate::syntax::EAbTwDefPair, Box<[TypedExpr; 2]>),
+    EAbTwTodaBase(Box<[TypedExpr; 3]>),
+    EAbTwTodaCandidate(crate::syntax::EAbTwTodaOp, Box<[TypedExpr; 4]>),
+    EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
+    EAbPullback(eab::pullback::Map, Box<TypedExpr>),
+    EAbMapOperation(crate::syntax::EAbMapOp, Box<[TypedExpr]>),
+    EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
+    EAbSphereOperation(crate::syntax::SphereOperation, eab::sphere::Grade, Box<TypedExpr>),
+    EAbSpherePack(Box<[TypedExpr; 2]>),
+    EAbBiOperation(crate::syntax::EAbBiOp, bicone::Grade, Box<TypedExpr>),
+    EAbBiGauge(Box<[bicone::Grade; 2]>, Box<[TypedExpr; 2]>),
+    EAbBiTransgression(crate::syntax::EAbBiTransgressionOp, Label, Box<TypedExpr>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -1068,6 +1207,24 @@ enum TypedForm {
     Local(usize),
     Point(usize),
     Constant(Value),
+    SingerHochOperation(SingerHochOp, singer_hoch::Grade, Box<TypedExpr>),
+    SingerHochCup(SingerCupOp, Box<[TypedExpr; 2]>),
+    SingerHHMasseyOrigin(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 3]>),
+    SingerHHMasseyCandidate(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 4]>),
+    SingerHochTower(SingerHochTowerOp, hoch_page::Grade, Box<TypedExpr>),
+    SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
+    SingerHochTertiary(singer_hoch::Grade),
+    SingerWindowOperation(SingerWindowOp, singer_relative::Grade, Box<TypedExpr>),
+    SingerUnary(SingerUnary, Box<TypedExpr>),
+    SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
+    SingerHigher(SingerHigher, Box<[TypedExpr]>),
+    SingerRepaired(SingerRepaired, Box<[TypedExpr; 4]>),
+    SingerQuarticCount(Box<TypedExpr>, Box<[TypedExpr; 4]>),
+    SingerQuarticSelect(bool, i128, Box<TypedExpr>, Box<[TypedExpr; 4]>),
+    SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
+    SingerProduct(Box<[TypedExpr; 2]>),
+    SingerProductNull(Box<[TypedExpr; 2]>),
+    SingerSymmetry(crate::syntax::SingerSymmetry, Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Cobar(CobarOp, Box<TypedExpr>),
     RestrictAlgebra(Profile, Box<TypedExpr>),
@@ -1514,6 +1671,8 @@ enum TypedForm {
     RvMComponent(Box<TypedExpr>),
     RvKoszulTerm(usize, Rc<RvIdeal>, Box<TypedExpr>),
     RvHasse(Vec<usize>, Box<TypedExpr>),
+    RvHit(crate::syntax::HitOperation, usize, usize, Box<TypedExpr>),
+    RvHitInvariantQ(usize, usize, Box<TypedExpr>),
     RvVanish(BinaryField, Vec<usize>, Box<TypedExpr>),
     RvInMinors(TypeId, q_koszul::Indices, usize, Box<TypedExpr>),
     RvIdeal(RvIdealOp, Rc<RvIdeal>, Box<TypedExpr>),
@@ -2285,6 +2444,653 @@ impl Engine {
 
     fn run_statement(&mut self, statement: StatementForm) -> Result<Option<String>> {
         let line = match statement {
+            StatementForm::DeclarePlumbing(name, weights, edges) => {
+                self.model.define_plumbing(name, &weights, &edges)?;
+                return Ok(None);
+            }
+            StatementForm::DicksonMargDims(indices, k, degree) => {
+                let grade = self.checker().dickson_margolis_grade(indices, k, degree)?;
+                let group = self.model.dickson_margolis_group(&grade)?;
+                let result = group.dimensions();
+                format!(
+                    "dicksonMargolis[{:?},{k},{degree}] = ambient {}, outgoing {}, incoming {}, homology {}",
+                    grade.chain.indices, result.ambient, result.outgoing, result.incoming, result.homology
+                )
+            }
+            StatementForm::DicksonMargWitness(k, input) => {
+                let input = self.checker().expr(*input)?;
+                let chain = self.checker().dickson_grade(&input, "dicksonMargolisWitness")?.clone();
+                let grade = margolis::Grade::new(chain, k)?;
+                let Value::Dickson(support) = self.eval(&input)? else { unreachable!() };
+                let witness = margolis::witness(&mut self.model, &grade, &support)?;
+                format!("dicksonMargolisWitness[{k}] = {}", witness.report(&mut self.model)?)
+            }
+            StatementForm::EAbParabolic(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::parabolic::Parabolic::build(&mut self.model, &grade)?;
+                format!("eabParabolic[{:?}, {degree}, {twist}] = {}", grade.indices, space.report())
+            }
+            StatementForm::EAbParabolicWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabParabolicWitness requires an EAbH class"));
+                };
+                let grade = grade.clone();
+                let Value::EAbH(class) = self.eval(&input)? else { unreachable!() };
+                let witness = eab::parabolic::witness(&mut self.model, &grade, &class)?;
+                format!("eabParabolicWitness = {}", witness.report())
+            }
+            StatementForm::EAbEssentialDims(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::essential::Essential::build(&mut self.model, &grade)?;
+                format!(
+                    "eabEssential[{:?}, {degree}, {twist}] = {}",
+                    grade.indices,
+                    space.report()
+                )
+            }
+            StatementForm::EAbEssentialWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "eabEssentialWitness requires an EAbH class",
+                    ));
+                };
+                let grade = grade.clone();
+                let Value::EAbH(class) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let witness = eab::essential::witness(&mut self.model, &grade, &class)?;
+                format!("eabEssentialWitness = {}", witness.report())
+            }
+            StatementForm::EAbSphereReport(spec, gysin) => {
+                let grade = sphere_grade(&mut self.model, spec)?;
+                let group = eab::sphere::Group::build(&mut self.model, &grade)?;
+                let parameters = format!("{:?}, {:?}, {}, {}", grade.base.indices,
+                    grade.characters(), grade.base.degree, grade.base.twist);
+                if gysin {
+                    let [before, between, after] = group.gysin(&mut self.model)?;
+                    let fiber_degree = grade.fiber_grade().map_or_else(|| "negative".into(), |f| f.degree.to_string());
+                    format!("eabSphereGysin[{parameters}] = fiber degree {fiber_degree}, Euler-inclusion checks {before}, inclusion-integration checks {between}, integration-Euler checks {after}, verified = yes")
+                } else {
+                    format!("eabSphereDims[{parameters}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::EAbTwFiltration(name, complex, levels) => {
+                self.model.define_eab_tw_filtration(name, complex, levels)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwTopProfile(spec) => {
+                let filtration = self.model.eab_tw_filtration(&spec.name)?;
+                let report = filtration.profile(&mut self.model, spec.degree, spec.twist)?;
+                format!("eabTwTopProfile[{}, {}, {}] ={report}", spec.name.text, spec.degree, spec.twist)
+            }
+            StatementForm::EAbTwTopWitness(name, input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwTopWitness requires an EAbH class"));
+                };
+                let grade = grade.clone();
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let Value::EAbH(value) = self.eval(&input)? else { unreachable!() };
+                let report = filtration.witness(&mut self.model, &grade, &value)?;
+                format!("eabTwTopWitness[{}] = {report}", name.text)
+            }
+            StatementForm::EAbTwExternal(name, factors) => {
+                self.model.define_eab_tw_external(name, factors)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwKunneth(spec) => {
+                let (_, product) = self.model.eab_tw_external(&spec.name)?;
+                let twists = product.axes().split(spec.twist)?;
+                let report = external::kunneth::compute(&mut self.model, &product, spec.degree, twists)?.report()?;
+                format!("eabTwKunneth[{}, {}, {}] = {report}", spec.name.text, spec.degree, spec.twist)
+            }
+            StatementForm::EAbTwDefine(definition) => {
+                self.define_eab_twist(*definition)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwDefTransferCompare(name, input) => {
+                use morphisms::deformation::transfer::target_grade;
+
+                const COMMAND: &str = "eabTwDefTransferCompare";
+                let (input, grade) = self.checker().typed_deformation(*input, COMMAND)?;
+                let contraction = self.model.eab_tw_contraction(&name)?;
+                target_grade(&contraction.contraction(), &grade).map_err(|error| error.at(name.span))?;
+                let value = self.eval_deformation_transfer(&name, &input)?;
+                format!("{COMMAND} = {}", value.report())
+            }
+            StatementForm::EAbTwGaugeTransportWitness(op, name, inputs) => {
+                use crate::syntax::EAbTwGaugeTransportOp::*;
+                use morphisms::deformation::transfer::gauges::RelativeDecision;
+                let (_, inputs) = self.checker().typed_eab_tw_gauge_transport(op, name.as_ref(), None, inputs)?;
+                let report = match self.eval_eab_tw_gauge_transport_homotopy(op, name.as_ref(), &inputs)? {
+                    RelativeDecision::Homotopy(value) => value.report(&mut self.model)?,
+                    RelativeDecision::Obstruction(value) => value.report(&mut self.model)?,
+                };
+                let command = match op {
+                    Homotopy => "eabTwGaugeHomotopy",
+                    _ => op.name(),
+                };
+                format!("{command}Witness = {report}")
+            }
+            StatementForm::EAbTwGaugeWitness(inputs) => {
+                use morphisms::gauge::{self, Decision};
+                let [first, second] = *inputs;
+                let (first, _) = self.checker().typed_deformation(first, "eabTwGaugeWitness")?;
+                let second = self.checker().expr(second)?;
+                self.checker().require_type(first.ty, &second, "eabTwGaugeWitness")?;
+                let source = self.eval_deformation(&first)?;
+                let target = self.eval_deformation(&second)?;
+                let report = match gauge::solve(&mut self.model, source, target)? {
+                    Decision::Gauge(value) => value.report(&mut self.model)?,
+                    Decision::Obstruction(detector) => detector.report(&mut self.model)?,
+                };
+                format!("eabTwGaugeWitness = {report}")
+            }
+            StatementForm::EAbTwMonomialBase(name, characters, maxima) => {
+                self.model
+                    .define_eab_tw_monomial(name, characters, maxima)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwBaseData(input) => {
+                let input = self.checker().expr(*input)?;
+                if !matches!(self.model.kind(input.ty), Kind::EAbTwBaseMap(..)) {
+                    return Err(Error::new(input.span, "eabTwBaseData requires an EAbTwBaseMap"));
+                }
+                let Value::EAbTwBaseMap(map) = self.eval(&input)? else { unreachable!() };
+                format!("eabTwBaseData[{}, {}] = {}", map.grade().source, map.grade().target, map.report(&mut self.model)?)
+            }
+            StatementForm::EAbTwMonomialData(name) => {
+                let shape = self.model.eab_tw_monomial(&name)?;
+                self.model.spend(shape.cells())?;
+                format!("eabTwMonomialData[{}] = {}", name.text, shape.report()?)
+            }
+            StatementForm::EAbTwMonomialProduct(name, first, second) => {
+                let shape = self.model.eab_tw_monomial(&name)?;
+                let product = shape.product(&mut self.model, &first, &second)?;
+                format!(
+                    "eabTwMonomialProduct[{}] = {}",
+                    name.text,
+                    product.map_or_else(|| "0".into(), |powers| format!("{powers:?}"))
+                )
+            }
+            StatementForm::EAbTwMultiNext(powers, input) => {
+                let (input, _) = self.checker().typed_multi_jet(*input, "eabTwMultiNext")?;
+                let jet = self.eval_multi_jet(&input)?;
+                jet.shape().check_border(&mut self.model, &powers)?;
+                let group = self.model.eab_tw_ext_group(&jet.grade().hom_grade(
+                    jet.shape(),
+                    &powers,
+                    2,
+                )?)?;
+                format!(
+                    "eabTwMultiNext = {}",
+                    jet.report(&mut self.model, &powers, &group)?
+                )
+            }
+            StatementForm::EAbTwMultiModel(name, input) => {
+                self.model.check_new_eab_twist(&name)?;
+                let (input, _) = self.checker().typed_multi_jet(*input, "eabTwMultiModel")?;
+                let jet = self.eval_multi_jet(&input)?;
+                self.model.define_eab_tw_multi_regular(name, jet)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwDefNext(input) => {
+                let (input, _) = self.checker().typed_deformation(*input, "eabTwDefNext")?;
+                let jet = self.eval_deformation(&input)?;
+                let group = self
+                    .model
+                    .eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order + 1, 2))?;
+                format!("eabTwDefNext = {}", jet.report(&mut self.model, &group)?)
+            }
+            StatementForm::EAbTwDefModel(name, input) => {
+                self.model.check_new_eab_twist(&name)?;
+                let (input, _) = self.checker().typed_deformation(*input, "eabTwDefModel")?;
+                let jet = self.eval_deformation(&input)?;
+                let complex = jet.materialize(&mut self.model)?;
+                self.model.define_eab_twist(name, complex)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwTodaData(inputs) => {
+                let (inputs, _) = self.checker().toda_inputs(*inputs, "eabTwTodaData")?;
+                let report = self.with_toda(inputs.each_ref(), |model, bracket| bracket.report(model))?;
+                format!("eabTwTodaData = {report}")
+            }
+            StatementForm::EAbTwTodaWitness(inputs) => {
+                let (inputs, _) = self.checker().toda_candidate(*inputs, "eabTwTodaWitness")?;
+                let [f, g, h, candidate] = inputs.each_ref();
+                let Value::EAbTwExt(candidate) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let report = self.with_toda([f, g, h], |model, bracket| {
+                    bracket.certify(model, &candidate)?.report()
+                })?;
+                format!("eabTwTodaWitness = {report}")
+            }
+            StatementForm::EAbDefObject(name, input) => {
+                let input = self.checker().expr(*input)?;
+                if !matches!(self.model.kind(input.ty), Kind::EAbTwDef(..)) {
+                    return Err(Error::new(
+                        input.span,
+                        "eabTwDefObject requires an EAbTwDef jet",
+                    ));
+                }
+                let Value::EAbTwDef(jet) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                self.model.define_eab_def_object(name, jet)?;
+                return Ok(None);
+            }
+            StatementForm::EAbDefDims(spec, index) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let group = self.model.eab_def_ext_group(&grade)?;
+                let (source, target, degree, twist) =
+                    (&grade.source, &grade.target, grade.degree, grade.twist);
+                if let Some(index) = index {
+                    let witness = group.torsion_witness(&mut self.model, index)?;
+                    format!(
+                        "eabDefWitness[{source}, {target}, {degree}, {twist}, {index}] = {}",
+                        witness.report()?
+                    )
+                } else {
+                    format!(
+                        "eabDefDims[{source}, {target}, {degree}, {twist}] = {}",
+                        group.summary()?
+                    )
+                }
+            }
+            StatementForm::EAbTwExtDims(spec) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let report = self.model.eab_tw_ext_group(&grade)?.summary()?;
+                format!("eabTwExtDims[{}, {}, {}, {}] = {report}", grade.source, grade.target, grade.degree, grade.twist)
+            }
+            StatementForm::EAbTwOctahedron(spec) => {
+                self.define_eab_tw_octahedron(*spec)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwOctReport(name) => {
+                let octahedron = self.model.eab_tw_octahedron(&name)?;
+                format!("eabTwOctReport[{}] = {}", name.text, octahedron.report())
+            }
+            StatementForm::EAbTwPerturbation(spec) => {
+                self.define_eab_tw_perturbation(*spec)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwPerturbationData(name) => {
+                let perturbation = self.model.eab_tw_perturbation(&name)?;
+                let report = perturbation.report(&mut self.model)?;
+                format!("eabTwPerturbData[{}] = {report}", name.text)
+            }
+            StatementForm::EAbTwMorse(name, source, matching) => {
+                self.model.define_eab_tw_morse(name, source, &matching)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwMorseData(name) => {
+                let morse = self.model.eab_tw_morse(&name)?;
+                format!(
+                    "eabTwMorseData[{}] = {}",
+                    name.text,
+                    morse.report(&mut self.model)?
+                )
+            }
+            StatementForm::EAbTwFiber(name, input) => {
+                self.define_eab_tw_fiber(name, *input)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwFiberTriangle(spec) => {
+                let fiber = self.model.eab_tw_fiber(&spec.name)?;
+                let report = fiber.triangle_report(&mut self.model, spec.degree, spec.twist)?;
+                format!(
+                    "eabTwFiberTriangle[{}, {}, {}] = {report}",
+                    spec.name.text, spec.degree, spec.twist
+                )
+            }
+            StatementForm::EAbTwDims(spec, witness) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_group(&grade)?;
+                let (name, q, alpha) = (&grade.name, grade.degree, grade.twist);
+                if let Some(index) = witness {
+                    let report = group.witness(&mut self.model, index)?.report()?;
+                    format!("eabTwWitness[{name}, {q}, {alpha}, {index}] = {report}")
+                } else {
+                    format!("eabTwDims[{name}, {q}, {alpha}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::EAbTwAbutment(spec) => {
+                use eab::twisted_complex::filtration::abutment;
+                let filtration = self.model.eab_tw_filtration(&spec.name)?;
+                let (name, degree, twist) = (spec.name.text, spec.degree, spec.twist);
+                let result = abutment::report(
+                    &mut self.model, filtration, name.as_str().into(), degree, twist,
+                )?;
+                format!("eabTwAbutment[{name}, {degree}, {twist}] = {result}")
+            }
+            StatementForm::EAbTwHiddenReport(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwHiddenExtension requires an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let certificate = self.eab_tw_hidden_certificate(&grade, &input)?;
+                format!("eabTwHiddenExtension = {}", certificate.report()?)
+            }
+            StatementForm::EAbTwPageDims(spec) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                let page = self.model.eab_tw_page(&grade)?;
+                let (name, r, p, n, alpha) = (&grade.name, grade.r, grade.p, grade.degree, grade.twist);
+                format!("eabTwPageDims[{name}, {r}, {p}, {n}, {alpha}] = {}", page.summary()?)
+            }
+            StatementForm::EAbTwPageWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwPageWitness requires an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let source = self.model.eab_tw_page(&grade)?;
+                let target = self.model.eab_tw_page(&grade.differential()?)?;
+                let Value::EAbTwH(value) = self.eval(&input)? else { unreachable!() };
+                format!("eabTwPageWitness = {}", source.witness(&mut self.model, &target, &value)?)
+            }
+            StatementForm::EAbTwPageMapWitness(spec, inputs) => {
+                let checked = self.checker().check_eab_tw_page_map(&spec, *inputs)?;
+                let (map, value, source, target) = self.eval_eab_tw_page_map_inputs(&checked)?;
+                let report = checked.geometry.witness(
+                    &mut self.model, (&checked.grade, &map), &source, &target, &value,
+                )?;
+                format!(
+                    "eabTwPageMapWitness[{}, {}, {}] = {report}",
+                    spec.source.text, spec.target.text, spec.shift,
+                )
+            }
+            StatementForm::EAbTwPageHomotopy(spec, inputs) => {
+                let (geometry, r, p) = *spec;
+                let report = self.eval_eab_tw_page_homotopy(&geometry, r, p, *inputs)?;
+                format!(
+                    "eabTwPageHomotopy[{}, {}, {}, {r}, {p}] = {report}",
+                    geometry.source.text, geometry.target.text, geometry.shift,
+                )
+            }
+            StatementForm::EAbTwObstruction(name, level, input) => {
+                use eab::twisted_complex::filtration::obstruction;
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(top) = self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "eabTwObstruction requires an EAbH top class",
+                    ));
+                };
+                let top = top.clone();
+                let Value::EAbH(value) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let analysis =
+                    obstruction::compute(&mut self.model, &filtration, level, &top, &value)?;
+                format!(
+                    "eabTwObstruction[{}, {level}] = {}",
+                    name.text,
+                    analysis.report()?
+                )
+            }
+            StatementForm::EAbHDims(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let group = eab::cohomology::Group::build(&mut self.model, &grade)?;
+                format!("eabHDims[{:?}, {degree}, {twist}] = {}", grade.indices, group.summary()?)
+            }
+            StatementForm::EAbMapData(spec) => {
+                let grade = eab_map_grade(&mut self.model, *spec)?;
+                format!(
+                    "eabMapData[{:?}, {:?}, {}, {}] = {}",
+                    grade.source, grade.target, grade.alpha, grade.beta, grade.report()
+                )
+            }
+            StatementForm::EAbKoszulPair(name, data, input) => {
+                self.define_eab_bi_pair(name, *data, *input)?;
+                return Ok(None);
+            }
+            StatementForm::EAbBiDims(spec) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                format!(
+                    "eabBiDims[{}, {}, {}] = {}",
+                    grade.pair,
+                    grade.degree,
+                    grade.twist,
+                    self.model.eab_bi_group(&grade)?.summary()?
+                )
+            }
+            StatementForm::EAbBiWitness(spec, index) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let witness = group.witness(&mut self.model, index)?.report()?;
+                format!(
+                    "eabBiWitness[{}, {}, {}, {index}] = {witness}",
+                    grade.pair, grade.degree, grade.twist
+                )
+            }
+            StatementForm::EAbBiTransgression(name, input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(source) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabBiTransgression requires an EAbH class"));
+                };
+                let source = source.clone();
+                let pair = self.model.eab_bi_pair(&name)?;
+                let Value::EAbH(class) = self.eval(&input)? else { unreachable!() };
+                let analysis = bicone::transgression::analyze(&mut self.model, &pair, &source, &class)?;
+                let report = analysis.report(&mut self.model, source.width())?;
+                format!("eabBiTransgression[{}] = {report}", name.text)
+            }
+            StatementForm::PlumbForm(name) => {
+                let plumbing = self.model.plumbing(&name)?;
+                format!(
+                    "plumbForm[{}] = rank {}, det {}",
+                    name.text,
+                    plumbing.rank(),
+                    plumbing.determinant()
+                )
+            }
+            StatementForm::PlumbClass(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let (residues, self_conjugate) = plumbing.class(&mut self.model, &k)?;
+                let conjugate = if self_conjugate { "yes" } else { "no" };
+                format!(
+                    "plumbClass[{}] = {residues:?} / {}, self-conjugate = {conjugate}",
+                    name.text,
+                    plumbing.determinant()
+                )
+            }
+            StatementForm::PlumbSublevel(name, level, k) => {
+                use crate::plumbing::sublevel;
+                let plumbing = self.model.plumbing(&name)?;
+                let vertices = sublevel::vertices(&mut self.model, &plumbing, &k, level)?;
+                let (minimum, minimizers) = sublevel::extrema(&vertices)
+                    .map_or_else(|| ("none".into(), 0), |(w, n)| (w.to_string(), n));
+                format!(
+                    "plumbSublevel[{},{level}] = vertices {}, min {minimum}, minimizers {minimizers}",
+                    name.text,
+                    vertices.len()
+                )
+            }
+            StatementForm::PlumbBarcode(name, cutoff, k) => {
+                use crate::plumbing::persistence;
+                let plumbing = self.model.plumbing(&name)?;
+                let barcode = persistence::barcode(&mut self.model, &plumbing, &k, cutoff)?;
+                let intervals: Vec<_> = barcode
+                    .bars
+                    .iter()
+                    .map(|bar| {
+                        let interval = persistence::interval(bar.birth, bar.death, barcode.cutoff);
+                        format!("H{} {interval}", bar.degree)
+                    })
+                    .collect();
+                format!(
+                    "plumbBarcode[{},{}] = [{}]",
+                    name.text,
+                    barcode.cutoff,
+                    intervals.join(", ")
+                )
+            }
+            StatementForm::PlumbInvolutiveBarcode(name, layers, cutoff, k) => {
+                use crate::plumbing::{involution, persistence};
+                let plumbing = self.model.plumbing(&name)?;
+                let barcode = involution::barcode(&mut self.model, &plumbing, &k, layers, cutoff)?;
+                let cutoff = barcode.cutoff();
+                let intervals: Vec<_> = barcode
+                    .bars()
+                    .map(|(degree, birth, death)| {
+                        let interval = persistence::interval(birth, death, cutoff);
+                        format!("H{degree} {interval}")
+                    })
+                    .collect();
+                format!(
+                    "plumbInvolutiveBarcode[{},{layers},{cutoff}] = [{}]",
+                    name.text,
+                    intervals.join(", ")
+                )
+            }
+            StatementForm::PlumbSpectral(name, copies, layers, height, k) => {
+                use crate::plumbing::{join, pages};
+                let plumbing = self.model.plumbing(&name)?;
+                let (label, spectral) = if let Some(copies) = copies {
+                    (
+                        format!(
+                            "plumbJoinSpectral[{},{copies},{layers},{height}]",
+                            name.text
+                        ),
+                        join::spectral(&mut self.model, &plumbing, &k, copies, layers, height)?,
+                    )
+                } else {
+                    (
+                        format!("plumbSpectral[{},{layers},{height}]", name.text),
+                        pages::spectral(&mut self.model, &plumbing, &k, layers, height)?,
+                    )
+                };
+                format!("{label} = {}", spectral.report())
+            }
+            StatementForm::PlumbBorelTransfer(spec, index) => {
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text,
+                    spec.copies,
+                    spec.height,
+                    spec.degree,
+                    spec.twist.sign(),
+                );
+                if let Some(index) = index {
+                    let plumbing = self.model.plumbing(&spec.name)?;
+                    let witness = crate::plumbing::borel::transfer::witness(
+                        &mut self.model,
+                        &plumbing,
+                        &spec.characteristic,
+                        spec.copies,
+                        spec.height,
+                        spec.degree,
+                        spec.twist,
+                        index,
+                    )?;
+                    format!(
+                        "plumbBorelNormWitness[{parameters},{index}] = {}",
+                        witness.report()
+                    )
+                } else {
+                    let maps = plumb_borel_maps(&mut self.model, &spec)?;
+                    format!(
+                        "plumbBorelTransfer[{parameters}] = {}",
+                        maps.report(&mut self.model)?
+                    )
+                }
+            }
+            StatementForm::PlumbBorel(specification, index) => {
+                let group = plumb_borel(&mut self.model, &specification)?;
+                let spec = *specification;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let witness = group.torsion_witness(&mut self.model, index)?;
+                    let report = group.witness_report(&mut self.model, &witness)?;
+                    format!("plumbBorelWitness[{parameters},{index}] = {report}")
+                } else {
+                    format!("plumbBorelZ[{parameters}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::PlumbTate(spec, index) => {
+                let group = plumb_tate(&mut self.model, &spec)?;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let report = group.witness_report(&mut self.model, index)?;
+                    format!("plumbTateWitness[{parameters},{index}] = {report}")
+                } else {
+                    format!("plumbTateZ[{parameters}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::PlumbTateLocalization(spec, index) => {
+                let plumbing = self.model.plumbing(&spec.name)?;
+                let localization = crate::plumbing::borel::tate::localization::compute(
+                    &mut self.model,
+                    &plumbing,
+                    &spec.characteristic,
+                    spec.copies,
+                    spec.height,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let report = localization.contract_report(&mut self.model, index)?;
+                    format!("plumbTateContract[{parameters},{index}] = {report}")
+                } else {
+                    let report = localization.summary(&mut self.model)?;
+                    format!("plumbTateLocalization[{parameters}] = {report}")
+                }
+            }
+            StatementForm::PlumbJoinWitness {
+                name,
+                copies,
+                layers,
+                height,
+                grade,
+                index,
+                characteristic,
+            } => {
+                let plumbing = self.model.plumbing(&name)?;
+                let certificate = crate::plumbing::witness::transgression(
+                    &mut self.model,
+                    &plumbing,
+                    &characteristic,
+                    copies,
+                    layers,
+                    height,
+                    grade,
+                    index,
+                )?;
+                format!(
+                    "plumbJoinWitness[{},{copies},{layers},{height},{},{},{},{index}] = {}",
+                    name.text,
+                    grade.page,
+                    grade.layer,
+                    grade.degree,
+                    certificate.report()
+                )
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {
@@ -5305,6 +6111,24 @@ impl Engine {
                 let rank = self.model.adams(ty)?.rank();
                 format!("extdim[{s}, {t}] = {rank}")
             }
+            StatementForm::SingerGauge(rank, degree, witness) => {
+                let gauge = singer::coherence::gauge::compute(&mut self.model, rank, degree)?;
+                let (name, report) = if witness {
+                    ("singerGaugeWitness", gauge.witness())
+                } else {
+                    ("singerGauge", gauge.summary())
+                };
+                format!("{name}[{rank},{degree}] = {report}")
+            }
+            StatementForm::SingerJointGauge(rank, degree, witness) => {
+                let gauge = singer::coherence::gauge::joint::compute(&mut self.model, rank, degree)?;
+                let (name, report) = if witness {
+                    ("singerJointWitness", gauge.witness())
+                } else {
+                    ("singerJointGauge", gauge.summary())
+                };
+                format!("{name}[{rank},{degree}] = {report}")
+            }
             StatementForm::ExtAnDimension(n, s, t) => {
                 let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
                 let rank = self.model.adams(ty)?.rank();
@@ -5851,6 +6675,170 @@ impl Engine {
                 let base = self.checker().q_endpoint(*spec.base)?;
                 let selected = q_koszul::indices(&mut self.model, spec.selected)?;
                 self.model.show_rv_minors(base, selected, size)?
+            }
+            StatementForm::RvHitDimension(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let dimensions =
+                    rv_poly::hit::Quotient::build(&mut self.model, selected.len(), degree)?
+                        .dimensions();
+                format!(
+                    "rvHitDimension[{selected:?},{degree}] = ordinary {}, hit {}, quotient {}",
+                    dimensions.ordinary, dimensions.hit, dimensions.quotient
+                )
+            }
+            StatementForm::RvKamekoRank(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::kameko_rank(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvKamekoRank[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
+                    result.source, result.target, result.rank, result.kernel
+                )
+            }
+            StatementForm::RvHitInvariants(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let space =
+                    rv_poly::hit::invariants::Invariants::build(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvHitInvariants[{selected:?},{degree}] = quotient {}, invariants {}",
+                    space.quotient().dimensions().quotient, space.rank()
+                )
+            }
+            StatementForm::RvHitInvariantKameko(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result =
+                    rv_poly::hit::invariants::kameko_rank(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvHitInvariantKameko[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
+                    result.source, result.target, result.rank, result.kernel
+                )
+            }
+            StatementForm::SingerHigherLocus(candidate, operands) => {
+                use singer::coherence::higher::locus;
+                let name = if candidate.is_some() {
+                    "singerHigherChoice"
+                } else {
+                    "singerHigherLocus"
+                };
+                let mut checker = self.checker();
+                let (operands, grades) = checker.singer_higher_operands(operands, name)?;
+                let grade = locus::bidegree(&grades)?;
+                if let Some(candidate) = candidate {
+                    let candidate = checker.singer_locus_candidate(*candidate, grade, name)?;
+                    let Value::Class(candidate) = self.eval(&candidate)? else {
+                        unreachable!()
+                    };
+                    let matrix = self.singer_higher_locus(&operands)?;
+                    format!(
+                        "{name} = {}",
+                        matrix.choice(&mut self.model, &candidate)?.report()
+                    )
+                } else {
+                    let matrix = self.singer_higher_locus(&operands)?;
+                    format!("{name} = {}", matrix.summary(&mut self.model)?)
+                }
+            }
+            StatementForm::SingerRepairData(operands) => {
+                use singer::coherence::repair;
+                let (operands, _) = self.checker().singer_quartet(*operands, "singerRepairData")?;
+                let values = self.singer_quartet(&operands)?;
+                let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+                let repair = repair::prepare(&mut self.model, inputs)?;
+                format!("singerRepairData = {}", repair.report(&mut self.model)?)
+            }
+            StatementForm::SingerQuarticDistribution(operands) => {
+                let (operands, _) = self
+                    .checker()
+                    .singer_quartet(*operands, "singerQuarticDistribution")?;
+                let calculator = self.singer_quartic(&operands)?;
+                format!("singerQuarticDistribution = {}", calculator.summary(&mut self.model)?)
+            }
+            StatementForm::SingerQuarticWitness(index, arguments) => {
+                let (candidate, inputs) = self
+                    .checker()
+                    .singer_quartic_candidate(*arguments, "singerQuarticWitness")?;
+                let witness = self.singer_quartic_selection(index, &candidate, &inputs)?;
+                format!("singerQuarticWitness = {}", witness.report())
+            }
+            StatementForm::SingerHochTowerData(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::SingerHochPage(grade) = *self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "singerHochTowerData requires a Singer Hochschild page class",
+                    ));
+                };
+                let Value::Class(support) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let data = hoch_tower::compute(&mut self.model, grade, &support)?;
+                format!("singerHochTowerData = {}", data.report())
+            }
+            StatementForm::SingerHochPageDims(grade) => {
+                let (dimension, rank) = hoch_page::dimensions(&mut self.model, grade)?;
+                let chain = grade.chain;
+                format!("singerHochPageDims[{},{},{},{},{},{}] = dimension {dimension}, differential rank {rank}", chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p)
+            }
+            StatementForm::SingerHHMasseyChoice(operands) => self.singer_massey_choice(operands)?,
+            StatementForm::SingerHHWindowData(grade) => {
+                let data = singer_relative::data(&mut self.model, grade)?;
+                format!(
+                    "singerHHWindowData[{},{},{},{},{},{}] = small {}, large {}, relative next {}, restriction {}, connecting {}, exact yes",
+                    grade.small.rank,
+                    grade.small.stem,
+                    grade.large.rank,
+                    grade.large.stem,
+                    grade.shift,
+                    grade.arity,
+                    data.small,
+                    data.large,
+                    data.relative_next,
+                    data.restriction,
+                    data.connecting
+                )
+            }
+            StatementForm::SingerHochDims(grade) => {
+                let dims = self.model.singer_hoch_homology(grade)?.dimensions();
+                format!(
+                    "singerHochDims[{},{},{},{}] = cochains {}, cycles {}, boundaries {}, cohomology {}",
+                    grade.rank, grade.stem, grade.shift, grade.arity,
+                    dims.cochains, dims.cycles, dims.boundaries, dims.cohomology
+                )
+            }
+            StatementForm::SingerIndecomposables(rank, degree) => {
+                let grade = singer::Grade::new(rank, degree)?;
+                let data = singer::decomposition::data(&mut self.model, grade)?;
+                format!(
+                    "singerIndecomposables[{rank},{degree}] = domain={}, decomposable={}, indecomposable={}, ext={}, ext_decomposable={}, ext_indecomposable={}, image={}, kernel={}",
+                    data.domain,
+                    data.domain_decomposable,
+                    data.domain_indecomposable,
+                    data.target,
+                    data.target_decomposable,
+                    data.target_indecomposable,
+                    data.image,
+                    data.kernel
+                )
+            }
+            StatementForm::RvSingerSq0Data(selected, degree, index) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::transfer::frobenius::certify(
+                    &mut self.model,
+                    selected.len(),
+                    degree,
+                    index,
+                )?;
+                format!(
+                    "rvSingerSq0Data[{selected:?},{degree},{index}] = {}",
+                    result.report()
+                )
+            }
+            StatementForm::RvSingerData(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::transfer::data(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvSingerData[{selected:?},{degree}] = domain {}, image {}, kernel {}, Ext rank {}",
+                    result.domain, result.image, result.kernel, result.ext_rank
+                )
             }
             StatementForm::JetDimension(spec) => {
                 let name = spec.chain.path.text.clone();
@@ -13844,6 +14832,1671 @@ impl Engine {
         }
     }
 
+    fn eval_singer_hh<const N: usize>(
+        &mut self,
+        operands: &[TypedExpr; N],
+    ) -> Result<[(singer_hoch::Grade, Rc<[usize]>); N]> {
+        let mut result = Vec::with_capacity(N);
+        for operand in operands {
+            let Kind::SingerHH(grade) = *self.model.kind(operand.ty) else {
+                unreachable!()
+            };
+            let Value::Class(support) = self.eval(operand)? else {
+                unreachable!()
+            };
+            result.push((grade, support));
+        }
+        Ok(result.try_into().unwrap_or_else(|_| unreachable!()))
+    }
+
+    fn eval_singer_massey_origin(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: &[TypedExpr; 3],
+    ) -> Result<Value> {
+        use crate::syntax::SingerHHMasseyOp;
+        use singer_hoch::massey;
+        let values = self.eval_singer_hh(operands)?;
+        let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        let output = match operation {
+            SingerHHMasseyOp::Cochain => massey::cochain(&mut self.model, inputs)?,
+            SingerHHMasseyOp::Class => massey::cohomology(&mut self.model, inputs)?,
+            _ => unreachable!(),
+        };
+        self.model.allocate(output.len())?;
+        Ok(Value::Class(output.into()))
+    }
+
+    fn eval_singer_massey_candidate(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: &[TypedExpr; 4],
+    ) -> Result<Value> {
+        use crate::syntax::SingerHHMasseyOp;
+        use singer_hoch::massey;
+        let values = self.eval_singer_hh(operands)?;
+        let [candidate, x, y, z] = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        match operation {
+            SingerHHMasseyOp::Contains => {
+                let contains = massey::contains(&mut self.model, candidate, [x, y, z])?;
+                Ok(Value::Point(usize::from(contains)))
+            }
+            SingerHHMasseyOp::Lift => {
+                let words = massey::lift(&mut self.model, candidate, [x, y, z])?;
+                self.model.allocate(words.len())?;
+                Ok(Value::Class(words.into()))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn singer_massey_choice(&mut self, operands: Box<[ParsedExpr; 4]>) -> Result<String> {
+        let (_, typed) = self.checker().singer_massey_candidate(operands, "singerHHMasseyChoice")?;
+        let values = self.eval_singer_hh(&typed)?;
+        let [candidate, x, y, z] = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        let choice = singer_hoch::massey::choice(&mut self.model, candidate, [x, y, z])?;
+        Ok(format!("singerHHMasseyChoice = {}", choice.report()))
+    }
+
+    fn eval_sphere(
+        &mut self,
+        operation: crate::syntax::SphereOperation,
+        grade: &eab::sphere::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::SphereOperation as Op;
+        use eab::{cohomology as h, sphere as s};
+
+        let value = self.eval(input)?;
+        let model = &mut self.model;
+        match (operation, value) {
+            (Op::BaseOnly, Value::EAbCochain(base)) => {
+                let pair = s::Cochain { base, ..s::Cochain::default() };
+                Ok(Value::EAbSphereCochain(pair.persist(model)?))
+            }
+            (Op::Base, Value::EAbSphereCochain(pair)) => Ok(Value::EAbCochain(pair.base.clone())),
+            (Op::Fiber, Value::EAbSphereCochain(pair)) => Ok(Value::EAbCochain(pair.fiber.clone())),
+            (Op::Differential, Value::EAbSphereCochain(pair)) => {
+                let cone = s::Cone::build(model, grade)?;
+                let result = cone.differential(model, grade.base.degree, &pair)?;
+                Ok(Value::EAbSphereCochain(result.persist(model)?))
+            }
+            (Op::Class, Value::EAbSphereCochain(pair)) => {
+                let class = s::Group::build(model, grade)?.project(model, &pair)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Representative, Value::EAbSphereH(class)) => {
+                let pair = s::Group::build(model, grade)?.representative(model, &class)?;
+                Ok(Value::EAbSphereCochain(pair.persist(model)?))
+            }
+            (Op::Primitive, Value::EAbSphereCochain(pair)) => {
+                let lift = s::Group::build(model, grade)?.primitive(model, &pair)?;
+                Ok(Value::EAbSphereCochain(lift.persist(model)?))
+            }
+            (Op::Inclusion, Value::EAbH(class)) => {
+                let class = s::Group::build(model, grade)?.include(model, &class)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Integration, Value::EAbSphereH(class)) => {
+                let class = s::Group::build(model, grade)?.integrate(model, &class)?
+                    .ok_or_else(|| Error::plain("sphere fiber cohomology has negative degree"))?;
+                Ok(Value::EAbH(h::persist(model, class)?))
+            }
+            (Op::EulerBeforeNull, Value::EAbH(class)) => {
+                let lift = s::Group::build(model, grade)?.euler_before_null(model, &class)?;
+                Ok(Value::EAbSphereCochain(lift.persist(model)?))
+            }
+            (Op::EulerAfterNull, Value::EAbSphereH(class)) => {
+                let lift = s::Group::build(model, grade)?.euler_after_null(model, &class)?;
+                Ok(Value::EAbCochain(eab::persist(model, lift)?))
+            }
+            (Op::Negate, Value::EAbSphereH(class)) => {
+                let class = s::Group::build(model, grade)?.negate(model, &class)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Negate, Value::EAbSphereCochain(pair)) => {
+                Ok(Value::EAbSphereCochain(pair.negate(model)?.persist(model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_sphere_pack(&mut self, [left, right]: &[TypedExpr; 2]) -> Result<Value> {
+        let [Value::EAbCochain(base), Value::EAbCochain(fiber)] = [self.eval(left)?, self.eval(right)?]
+        else { unreachable!() };
+        let value = eab::sphere::Cochain { base, fiber };
+        Ok(Value::EAbSphereCochain(value.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_cup(
+        &mut self,
+        operation: crate::syntax::EAbCupOp,
+        [(left, a), (right, b)]: &[(TypedExpr, eab::Grade); 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbCupOp::{Cohomology, Raw, SwapNull};
+        use eab::{cohomology as h, cup};
+
+        let lhs = self.eval(left)?;
+        let rhs = self.eval(right)?;
+        match (operation, lhs, rhs) {
+            (Cohomology, Value::EAbH(lhs), Value::EAbH(rhs)) => {
+                let class = cup::class_product(&mut self.model, (a, &lhs), (b, &rhs))?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            (Raw | SwapNull, Value::EAbCochain(lhs), Value::EAbCochain(rhs)) => {
+                let cochain = match operation {
+                    Raw => cup::product(&mut self.model, (a, &lhs), (b, &rhs))?,
+                    SwapNull => cup::swap_null(&mut self.model, (a, &lhs), (b, &rhs))?,
+                    Cohomology => unreachable!(),
+                };
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_map(&mut self, input: &TypedExpr) -> Result<(eab::maps::Grade, eab::maps::Rows)> {
+        let Kind::EAbMap(grade) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let grade = grade.clone();
+        let Value::EAbMap(rows) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok((grade, rows))
+    }
+
+    fn eval_eab_map_operation(
+        &mut self,
+        operation: crate::syntax::EAbMapOp,
+        inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use crate::syntax::EAbMapOp::*;
+        use eab::maps;
+
+        let (grade, rows) = self.eval_eab_map(&inputs[0])?;
+        let output = match operation {
+            CochainPull | ClassPull => {
+                let map = grade.pullback(&mut self.model, &rows)?;
+                return self.eval_eab_pullback(&map, &inputs[1]);
+            }
+            Compose => {
+                let (next, next_rows) = self.eval_eab_map(&inputs[1])?;
+                maps::compose(&mut self.model, (&grade, &rows), (&next, &next_rows))?
+            }
+            Heap => {
+                let (_, middle) = self.eval_eab_map(&inputs[1])?;
+                let (_, right) = self.eval_eab_map(&inputs[2])?;
+                maps::heap(&mut self.model, &grade, [&rows, &middle, &right])?
+            }
+            Inverse => maps::inverse(&mut self.model, &grade, &rows)?,
+        };
+        Ok(Value::EAbMap(maps::persist(&mut self.model, output)?))
+    }
+
+    fn eval_dickson_margolis(
+        &mut self,
+        operation: crate::syntax::DicksonMargOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::DicksonMargOp::{Class, Milnor, Primitive, Representative};
+        let value = self.eval(input)?;
+        let support = match (operation, self.model.kind(input.ty), value) {
+            (Representative, Kind::DicksonMarg(grade), Value::Class(class)) => {
+                let grade = grade.clone();
+                self.model.dickson_margolis_group(&grade)?.representative(&mut self.model, &class)?
+            }
+            (Milnor(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                margolis::action(&mut self.model, &grade, k, &support)?
+            }
+            (Primitive(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = margolis::Grade::new(grade.clone(), k)?;
+                margolis::primitive(&mut self.model, &grade, &support)?
+            }
+            (Class(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = margolis::Grade::new(grade.clone(), k)?;
+                let class = self.model.dickson_margolis_group(&grade)?.project(&mut self.model, &support)?;
+                self.model.allocate(class.len())?;
+                return Ok(Value::Class(class.into()));
+            }
+            _ => unreachable!(),
+        };
+        Ok(Value::Dickson(rv_poly::persist(&mut self.model, support)?))
+    }
+
+    fn eval_par_dickson(
+        &mut self,
+        operation: crate::syntax::ParDicksonOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Resolvent, Restrict};
+        use dickson::parabolic as par;
+        let value = self.eval(input)?;
+        let support = match (operation, self.model.kind(input.ty), value) {
+            (Expand, Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let p = par::expand(&mut self.model, &grade, &support)?;
+                return Ok(Value::RVPoly(rv_poly::persist(&mut self.model, p)?));
+            }
+            (Decompose(chi), Kind::RVPoly(indices, degree), Value::RVPoly(poly)) => {
+                let grade = par::Grade::new(indices.clone(), chi, *degree)?;
+                par::decompose(&mut self.model, &grade, &poly)?
+            }
+            (Restrict(chi), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                par::restrict(&mut self.model, &grade, &support, chi)?
+            }
+            (Integral(tau), Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let class = par::integral(&mut self.model, &grade, &support, tau)?;
+                return Ok(Value::EAbH(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?));
+            }
+            (OfClass(chi), Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                par::of_class(&mut self.model, &grade, &class, chi)?
+            }
+            (Resolvent(operation), Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let result = operation.apply(&mut self.model, &grade, &support)?;
+                return Ok(Value::Dickson(rv_poly::persist(&mut self.model, result)?));
+            }
+            _ => unreachable!(),
+        };
+        Ok(Value::ParDickson(rv_poly::persist(
+            &mut self.model,
+            support,
+        )?))
+    }
+
+    fn eval_dickson_unary(
+        &mut self,
+        operation: crate::syntax::DicksonUnary,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::DicksonUnary::{Decompose, Expand, Integral, OfClass};
+        let value = self.eval(input)?;
+        match (operation, self.model.kind(input.ty), value) {
+            (Expand, Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                let value = dickson::expand(&mut self.model, &grade, &support)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, value)?))
+            }
+            (Decompose, Kind::RVPoly(indices, degree), Value::RVPoly(polynomial)) => {
+                let grade = dickson::Grade::new(indices.clone(), *degree)?;
+                let value = dickson::decompose(&mut self.model, &grade, &polynomial)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            (Integral, Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                let class = dickson::integral(&mut self.model, &grade, &support)?;
+                Ok(Value::EAbH(eab::cohomology::persist(&mut self.model, class)?))
+            }
+            (OfClass, Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                let value = dickson::of_class(&mut self.model, &grade, &class)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_pullback(&mut self, map: &eab::pullback::Map, input: &TypedExpr) -> Result<Value> {
+        let value = self.eval(input)?;
+        match (self.model.kind(input.ty), value) {
+            (Kind::EAbCochain(grade), Value::EAbCochain(support)) => {
+                let grade = grade.clone();
+                let output = map.cochain(&mut self.model, &grade, &support)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, output)?))
+            }
+            (Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                let output = map.class(&mut self.model, &grade, &class)?;
+                Ok(Value::EAbH(eab::cohomology::persist(&mut self.model, output)?))
+            }
+            (Kind::RVPoly(_, degree), Value::RVPoly(polynomial)) => {
+                let degree = *degree;
+                let output = map.polynomial(&mut self.model, &polynomial, degree)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, output)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_essential(
+        &mut self,
+        operation: crate::syntax::EAbEssentialOp,
+        grade: &eab::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbEssentialOp::{Membership, Quotient};
+        let Value::EAbH(class) = self.eval(input)? else {
+            unreachable!()
+        };
+        match operation {
+            Membership => Ok(Value::Point(usize::from(
+                eab::essential::witness(&mut self.model, grade, &class)?.is_essential(),
+            ))),
+            Quotient => {
+                let quotient = eab::essential::dickson_quotient(&mut self.model, grade, &class)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, quotient)?))
+            }
+        }
+    }
+
+    fn define_eab_bi_pair(
+        &mut self,
+        name: Label,
+        [labels, left, right]: [Vec<usize>; 3],
+        input: ParsedExpr,
+    ) -> Result<()> {
+        self.model.check_new_eab_bi_pair(&name)?;
+        let input = self.checker().expr(input)?;
+        let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+            return Err(Error::new(input.span, "eabKoszulPair filler must be an EAbCochain cochain"));
+        };
+        let grade = grade.clone();
+        let Value::EAbCochain(filler) = self.eval(&input)? else { unreachable!() };
+        let labels = q_koszul::indices(&mut self.model, labels)?;
+        let pair = bicone::Pair::build(&mut self.model, labels, [left.into(), right.into()], &grade, filler)?;
+        self.model.define_eab_bi_pair(name, pair)
+    }
+
+    fn eval_eab_bi_operation(
+        &mut self,
+        operation: crate::syntax::EAbBiOp,
+        grade: &bicone::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbBiOp::{Class, Differential, Negate, Representative};
+        use eab::cohomology as h;
+
+        match (operation, self.eval(input)?) {
+            (Differential, Value::EAbBiCochain(value)) => {
+                let pair = self.model.eab_bi_pair_for(grade);
+                let result = pair.differential(&mut self.model, grade.degree, grade.twist, &value)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbBiCochain(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.project(&mut self.model, &value)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            (Representative, Value::EAbBiH(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.representative(&mut self.model, &value)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbBiCochain(value)) => {
+                let result = value.scale(&mut self.model, -1)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbBiH(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.negate(&mut self.model, &value)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_bi_transgression(
+        &mut self,
+        operation: crate::syntax::EAbBiTransgressionOp,
+        name: &Label,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use bicone::transgression;
+        use crate::syntax::EAbBiTransgressionOp::{CanLift, Lift, Obstruction, Reduce};
+        use eab::cohomology as h;
+
+        let Kind::EAbH(source) = self.model.kind(input.ty) else { unreachable!() };
+        let source = source.clone();
+        let pair = self.model.eab_bi_pair(name)?;
+        let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
+        if matches!(operation, Reduce) {
+            let result = transgression::reduce(&mut self.model, &pair, &source, &class)?;
+            return Ok(Value::EAbH(h::persist(&mut self.model, result)?));
+        }
+        let analysis = transgression::analyze(&mut self.model, &pair, &source, &class)?;
+        match operation {
+            Obstruction => {
+                let result = analysis.obstruction(&mut self.model)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, result)?))
+            }
+            Lift => {
+                analysis.lift_cochain()?;
+                let grade = transgression::lift_grade(&pair, name.text.as_str().into(), &source)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let result = analysis.lift(&mut self.model, &group, &source, &class)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            CanLift => Ok(Value::Point(usize::from(analysis.can_lift()))),
+            Reduce => unreachable!(),
+        }
+    }
+
+    fn eval_eab_bi_gauge(
+        &mut self,
+        [source, target]: &[bicone::Grade; 2],
+        [input, filler]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        let Kind::EAbCochain(filler_grade) = self.model.kind(filler.ty) else { unreachable!() };
+        let filler_grade = filler_grade.clone();
+        let (Value::EAbBiH(class), Value::EAbCochain(filler)) = (self.eval(input)?, self.eval(filler)?) else {
+            unreachable!()
+        };
+        let source = self.model.eab_bi_group(source)?;
+        let target = self.model.eab_bi_group(target)?;
+        let result = source.gauge(&mut self.model, &target, &class, (&filler_grade, &filler))?;
+        Ok(Value::EAbBiH(eab::cohomology::persist(&mut self.model, result)?))
+    }
+
+    fn eval_eab_bi_add(
+        &mut self,
+        ty: TypeId,
+        left: &eab::cohomology::Class,
+        right: &eab::cohomology::Class,
+    ) -> Result<Value> {
+        let Kind::EAbBiH(grade) = self.model.kind(ty) else { unreachable!() };
+        let grade = grade.clone();
+        let group = self.model.eab_bi_group(&grade)?;
+        let result = group.add(&mut self.model, left, right)?;
+        Ok(Value::EAbBiH(eab::cohomology::persist(&mut self.model, result)?))
+    }
+
+    fn eval_tw_obstruction_lift(
+        &mut self,
+        grade: &eab::twisted_complex::filtration::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use eab::twisted_complex::filtration::obstruction;
+        let Kind::EAbH(top) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let top = top.clone();
+        let filtration = self.model.eab_tw_filtration_for(grade);
+        let Value::EAbH(value) = self.eval(input)? else {
+            unreachable!()
+        };
+        let cochain =
+            obstruction::compute(&mut self.model, &filtration, grade.level, &top, &value)?
+                .lift()?;
+        Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_h(
+        &mut self,
+        op: crate::syntax::EAbHUnary,
+        grade: &eab::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbHUnary::{Bockstein, Class, Primitive, Representative, Scale};
+        use eab::cohomology as h;
+
+        let value = self.eval(input)?;
+        match (op, value) {
+            (Class, Value::EAbCochain(cochain)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbH(class)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+            }
+            (Primitive, Value::EAbCochain(cochain)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let primitive = group.primitive(&mut self.model, &cochain)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, primitive)?))
+            }
+            (Bockstein(_, class), Value::RVPoly(polynomial)) => {
+                let cochain = h::bockstein(&mut self.model, grade, &polynomial)?;
+                if class {
+                    let group = h::Group::build(&mut self.model, &grade.next()?)?;
+                    let class = group.project(&mut self.model, &cochain)?;
+                    Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+                } else {
+                    Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+                }
+            }
+            (Scale(factor), Value::EAbH(class)) => {
+                let class = h::scale_class(&mut self.model, &class, factor)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn define_eab_twist(&mut self, definition: crate::syntax::EAbTwDeclaration) -> Result<()> {
+        let crate::syntax::EAbTwDeclaration { name, indices, summands, entries } = definition;
+        self.model.check_new_eab_twist(&name)?;
+        let indices = q_koszul::indices(&mut self.model, indices)?;
+        let complex = twisted::Twist::layout(indices, summands)?;
+        let mut locations = std::collections::BTreeSet::new();
+        for (row, column, input) in &entries {
+            complex.entry_grade(*row, *column).map_err(|error| error.at(input.span))?;
+            if !locations.insert((*row, *column)) {
+                return Err(Error::new(input.span, format!("repeated twisted entry ({row}, {column})")));
+            }
+        }
+        let mut coefficients = Vec::with_capacity(entries.len());
+        let mut storage = complex.cells();
+        for (row, column, input) in entries {
+            let grade = complex.entry_grade(row, column)?;
+            let input = self.checker().expr(input)?;
+            if !matches!(self.model.kind(input.ty), Kind::EAbCochain(actual) if actual == &grade) {
+                return Err(Error::new(input.span, format!(
+                    "twisted entry ({row}, {column}) requires EAbCochain({:?}, {}, {})",
+                    grade.indices, grade.degree, grade.twist,
+                )));
+            }
+            let Value::EAbCochain(cochain) = self.eval(&input)? else { unreachable!() };
+            storage += 8 + eab::cells(&cochain);
+            crate::integer_smith::storage(storage)?;
+            coefficients.push(twisted::Entry { row, column, grade, cochain });
+        }
+        let complex = complex.with_entries(&mut self.model, coefficients).map_err(|error| error.at(name.span))?;
+        self.model.define_eab_twist(name, complex)
+    }
+
+    fn eval_multi_external(&mut self, [name, base]: &[Label; 2], inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let (names, product) = self.model.eab_tw_external(name)?;
+        let shape = self.model.eab_tw_monomial(base)?;
+        let left = self.eval_multi_jet(&inputs[0])?;
+        let right = self.eval_multi_jet(&inputs[1])?;
+        let product = tw_external_jet::NamedProduct {
+            name: &name.text, factors: names.each_ref().map(AsRef::as_ref), product: &product,
+        };
+        let result = tw_external_jet::jet(&mut self.model, product, [&left, &right], shape, base.text.as_str().into())?;
+        Ok(Value::EAbTwMultiDef(tw_external_jet::persist(&mut self.model, result)?))
+    }
+
+    fn eval_multi_external_iso(&mut self, inverse: bool, [grid, target]: &[Label; 2]) -> Result<Value> {
+        let grid_model = self.model.eab_tw_multi_regular(grid)?;
+        let (target_names, target_product) = self.model.eab_tw_external(target)?;
+        let names = target_names.each_ref().map(|name| Label { text: name.to_string(), span: target.span });
+        let left = self.model.eab_tw_multi_regular(&names[0])?;
+        let right = self.model.eab_tw_multi_regular(&names[1])?;
+        let base = Label { text: grid_model.jet().grade().object.to_string(), span: grid.span };
+        let (base_names, base_product) = self.model.eab_tw_external(&base)?;
+        let bases = tw_external_jet::NamedProduct {
+            name: &base.text, factors: base_names.each_ref().map(AsRef::as_ref), product: &base_product,
+        };
+        let product = tw_external_jet::NamedProduct {
+            name: &target.text, factors: target_names.each_ref().map(AsRef::as_ref), product: &target_product,
+        };
+        let [forward, backward] = tw_external_jet::realization_isomorphism(
+            &mut self.model, &grid_model, bases, product, [&left, &right],
+        )?;
+        let selected = if inverse { backward } else { forward };
+        Ok(Value::EAbTwHom(selected.persist(&mut self.model)?))
+    }
+
+    fn eval_multi_base_map(&mut self, [source, target]: &[Label; 2], input: &TypedExpr) -> Result<Value> {
+        let source = self.model.eab_tw_multi_regular(source)?;
+        let target = self.model.eab_tw_multi_regular(target)?;
+        let Value::EAbTwBaseMap(map) = self.eval(input)? else { unreachable!() };
+        let result = tw_external_jet::base_change_map(&mut self.model, &map, &source, &target)?;
+        Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+    }
+
+    fn eval_multi_jet(&mut self, input: &TypedExpr) -> Result<Rc<monomial::Jet>> {
+        let Value::EAbTwMultiDef(jet) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok(jet)
+    }
+
+    fn eval_eab_tw_base_map(&mut self, grade: &tw_base::Grade, inputs: &[TypedExpr]) -> Result<Value> {
+        let mut images = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let Value::EAbTwBasePoly(poly) = self.eval(input)? else { unreachable!() };
+            images.push(poly);
+        }
+        let source = self.model.eab_tw_base_shape(&grade.source);
+        let target = self.model.eab_tw_base_shape(&grade.target);
+        let map = tw_base::BaseMap::new(&mut self.model, grade.clone(), source, target, images)?;
+        Ok(Value::EAbTwBaseMap(map.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_tw_base_unary(&mut self, op: crate::syntax::EAbTwBaseUnary, input: &TypedExpr) -> Result<Value> {
+        use crate::syntax::EAbTwBaseUnary::*;
+        match (op, self.eval(input)?) {
+            (Get(index), Value::EAbTwBaseMap(map)) => Ok(Value::EAbTwBasePoly(map.image(index)?.clone())),
+            (Inverse, Value::EAbTwBaseMap(map)) => {
+                Ok(Value::EAbTwBaseMap(map.inverse(&mut self.model)?.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwBasePoly(poly)) => {
+                Ok(Value::EAbTwBasePoly(poly.negate(&mut self.model)?.persist(&mut self.model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_base_binary(&mut self, op: crate::syntax::EAbTwBaseBinary, [left, right]: &[TypedExpr; 2]) -> Result<Value> {
+        use crate::syntax::EAbTwBaseBinary::*;
+        match (op, self.eval(left)?, self.eval(right)?) {
+            (Compose, Value::EAbTwBaseMap(first), Value::EAbTwBaseMap(then)) => {
+                Ok(Value::EAbTwBaseMap(first.compose(&mut self.model, &then)?.persist(&mut self.model)?))
+            }
+            (Substitute, Value::EAbTwBaseMap(map), Value::EAbTwBasePoly(poly)) => {
+                Ok(Value::EAbTwBasePoly(map.substitute(&mut self.model, &poly)?.persist(&mut self.model)?))
+            }
+            (Multiply, Value::EAbTwBasePoly(first), Value::EAbTwBasePoly(then)) => {
+                let Kind::EAbTwBasePoly(grade) = self.model.kind(left.ty) else { unreachable!() };
+                let shape = self.model.eab_tw_base_shape(&grade.base);
+                Ok(Value::EAbTwBasePoly(first.multiply(&mut self.model, &shape, &then)?.persist(&mut self.model)?))
+            }
+            (Change, Value::EAbTwBaseMap(map), Value::EAbTwMultiDef(jet)) => {
+                Ok(Value::EAbTwMultiDef(map.change_jet(&mut self.model, &jet)?.persist(&mut self.model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_multi_operation(
+        &mut self,
+        op: &crate::syntax::EAbTwMultiOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwMultiOp::{
+            Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize,
+        };
+        let jet = self.eval_multi_jet(input)?;
+        let group = |model: &mut Model, powers: &[usize]| {
+            model.eab_tw_ext_group(&jet.grade().hom_grade(jet.shape(), powers, 2)?)
+        };
+        match op {
+            Coeff(powers) => Ok(Value::EAbTwHom(
+                jet.coefficient(powers)?.cloned().unwrap_or_default(),
+            )),
+            Restrict(base) => {
+                let shape = self.model.eab_tw_monomial(base)?;
+                let result = jet.restrict(&mut self.model, base.text.as_str().into(), shape)?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
+            Obstruction(powers) => Ok(Value::EAbTwHom(
+                jet.border_obstruction(&mut self.model, powers)?
+                    .persist(&mut self.model)?,
+            )),
+            Class(powers) => {
+                let group = group(&mut self.model, powers)?;
+                let class = jet.border_class(&mut self.model, powers, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Primitive(powers) => {
+                let group = group(&mut self.model, powers)?;
+                Ok(Value::EAbTwHom(
+                    jet.primitive(&mut self.model, powers, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+            Lift(base, powers) => {
+                let shape = self.model.eab_tw_monomial(base)?;
+                let group = group(&mut self.model, powers)?;
+                let result = jet.lift(
+                    &mut self.model,
+                    base.text.as_str().into(),
+                    shape,
+                    powers,
+                    &group,
+                )?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
+            Specialize(character, order, direction) => {
+                let result = jet.specialize(&mut self.model, *character, *order, direction)?;
+                self.model
+                    .allocate(result.coefficients().iter().map(|a| a.cells()).sum())?;
+                Ok(Value::EAbTwDef(result.persist(&mut self.model)?))
+            }
+        }
+    }
+
+    fn eval_deformation(
+        &mut self,
+        input: &TypedExpr,
+    ) -> Result<Rc<morphisms::deformation::Deformation>> {
+        let Value::EAbTwDef(jet) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok(jet)
+    }
+
+    fn eval_deformation_transfer(&mut self, name: &Label, input: &TypedExpr) -> Result<morphisms::deformation::transfer::Transfer> {
+        let contraction = self.model.eab_tw_contraction(name)?;
+        let jet = self.eval_deformation(input)?;
+        morphisms::deformation::transfer::Transfer::build(&mut self.model, &contraction.contraction(), &jet)
+    }
+
+    fn eval_deformation_transfer_op(&mut self, op: crate::syntax::EAbTwDefTransferOp, name: &Label, input: &TypedExpr, next: Option<&TypedExpr>) -> Result<Value> {
+        use crate::syntax::EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+
+        let transfer = self.eval_deformation_transfer(name, input)?;
+        match op {
+            Jet => Ok(Value::EAbTwDef(transfer.into_jet(&mut self.model)?)),
+            Map(arrow, index) => {
+                let (_, matrix) = transfer.map(arrow, index)?;
+                Ok(Value::EAbTwHom(matrix.as_ref().clone().persist(&mut self.model)?))
+            }
+            Correction => Ok(Value::EAbTwHom(transfer.correction().clone().persist(&mut self.model)?)),
+            Next => {
+                let Value::EAbTwHom(next) = self.eval(next.expect("typed next coefficient"))? else { unreachable!() };
+                let matrix = transfer.next(&mut self.model, &next)?;
+                Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+            }
+        }
+    }
+
+    fn eval_formal_gauge(&mut self, input: &TypedExpr) -> Result<Rc<morphisms::gauge::Gauge>> {
+        let Value::EAbTwGauge(gauge) = self.eval(input)? else { unreachable!() };
+        Ok(gauge)
+    }
+
+    fn eval_eab_tw_gauge_transport_homotopy(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, inputs: &[TypedExpr],
+    ) -> Result<morphisms::deformation::transfer::gauges::RelativeDecision> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::gauges::{self, RelativeDecision};
+        if matches!(op, Homotopy | Homotopic) {
+            let first = self.eval_formal_gauge(&inputs[0])?;
+            let second = self.eval_formal_gauge(&inputs[1])?;
+            return gauges::relative(&mut self.model, &first, &second);
+        }
+        let contraction = self.model.eab_tw_contraction(name.expect("typed contraction name"))?;
+        let contraction = contraction.contraction();
+        let value = match op {
+            Composition => {
+                let first = self.eval_formal_gauge(&inputs[0])?;
+                let then = self.eval_formal_gauge(&inputs[1])?;
+                gauges::composition(&mut self.model, &contraction, &first, &then)?
+            }
+            TransferLift => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let gauge = self.eval_formal_gauge(&inputs[2])?;
+                gauges::transfer_lift(&mut self.model, &contraction, &source, &target, &gauge)?
+            }
+            LiftTransfer => {
+                let gauge = self.eval_formal_gauge(&inputs[0])?;
+                gauges::lift_transfer(&mut self.model, &contraction, &gauge)?
+            }
+            _ => unreachable!(),
+        };
+        Ok(RelativeDecision::Homotopy(value))
+    }
+
+    fn eval_eab_tw_gauge_transport(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, index: Option<usize>, inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::gauges::{self, RelativeDecision};
+        if matches!(op, Transfer | Lift) {
+            let contraction = self.model.eab_tw_contraction(name.expect("typed contraction name"))?;
+            let contraction = contraction.contraction();
+            let value = if matches!(op, Transfer) {
+                let gauge = self.eval_formal_gauge(&inputs[0])?;
+                gauges::transfer(&mut self.model, &contraction, &gauge)?
+            } else {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let gauge = self.eval_formal_gauge(&inputs[2])?;
+                gauges::lift(&mut self.model, &contraction, source, target, &gauge)?
+            };
+            return Ok(Value::EAbTwGauge(value.persist(&mut self.model)?));
+        }
+        let decision = self.eval_eab_tw_gauge_transport_homotopy(op, name, inputs)?;
+        if matches!(op, Homotopic) {
+            return Ok(Value::Point(usize::from(matches!(decision, RelativeDecision::Homotopy(_)))));
+        }
+        match decision {
+            RelativeDecision::Homotopy(value) => {
+                Ok(Value::EAbTwHom(value.coefficient(&mut self.model, index.expect("typed homotopy coefficient"))?))
+            }
+            RelativeDecision::Obstruction(_) => Err(Error::plain("formal gauges have no relative homotopy")),
+        }
+    }
+
+    fn eval_eab_tw_gauge(&mut self, op: crate::syntax::EAbTwGaugeOp, inputs: &[TypedExpr]) -> Result<Value> {
+        use crate::syntax::EAbTwGaugeOp::*;
+        use morphisms::gauge::{self, Decision, Gauge};
+        let value = match op {
+            Build => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let mut coefficients = Vec::with_capacity(inputs.len() - 2);
+                for input in &inputs[2..] {
+                    let Value::EAbTwHom(coefficient) = self.eval(input)? else { unreachable!() };
+                    coefficients.push(coefficient);
+                }
+                Gauge::new(&mut self.model, source, target, coefficients)?
+            }
+            Identity => {
+                let jet = self.eval_deformation(&inputs[0])?;
+                Gauge::identity(&mut self.model, jet)?
+            }
+            Compose => {
+                let left = self.eval_formal_gauge(&inputs[0])?;
+                let right = self.eval_formal_gauge(&inputs[1])?;
+                left.compose(&mut self.model, &right)?
+            }
+            Inverse => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                value.inverse(&mut self.model)?
+            }
+            Solve | Exists => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let decision = gauge::solve(&mut self.model, source, target)?;
+                if matches!(op, Exists) {
+                    return Ok(Value::Point(usize::from(matches!(decision, Decision::Gauge(_)))));
+                }
+                match decision {
+                    Decision::Gauge(value) => value,
+                    Decision::Obstruction(detector) => return Err(Error::plain(detector.report(&mut self.model)?)),
+                }
+            }
+            Coefficient(index) => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                let matrix = if index == 0 {
+                    morphisms::identity(&mut self.model, value.source().object())?.persist(&mut self.model)?
+                } else {
+                    value.coefficient(index)?.clone()
+                };
+                return Ok(Value::EAbTwHom(matrix));
+            }
+            Source | Target => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                let jet = if matches!(op, Source) { value.source() } else { value.target() };
+                return Ok(Value::EAbTwDef(jet.clone()));
+            }
+        };
+        Ok(Value::EAbTwGauge(value.persist(&mut self.model)?))
+    }
+
+    fn eval_deformation_unary(
+        &mut self,
+        op: crate::syntax::EAbTwDefOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let jet = self.eval_deformation(input)?;
+        let group = |model: &mut Model| {
+            model.eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order + 1, 2))
+        };
+        match op {
+            Coeff(index) => Ok(Value::EAbTwHom(jet.coefficient(index)?.clone())),
+            Truncate(order) => Ok(Value::EAbTwDef(
+                jet.truncate(&mut self.model, order)?
+                    .persist(&mut self.model)?,
+            )),
+            Obstruction => Ok(Value::EAbTwHom(
+                jet.obstruction(&mut self.model)?.persist(&mut self.model)?,
+            )),
+            Class => {
+                let group = group(&mut self.model)?;
+                let class = jet.obstruction_class(&mut self.model, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Primitive => {
+                let group = group(&mut self.model)?;
+                Ok(Value::EAbTwHom(
+                    jet.primitive(&mut self.model, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+            Lift => {
+                let group = group(&mut self.model)?;
+                Ok(Value::EAbTwDef(
+                    jet.lift(&mut self.model, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+        }
+    }
+
+    fn eval_deformation_binary(
+        &mut self,
+        op: crate::syntax::EAbTwDefPair,
+        [first, second]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwDefPair::{Difference, Extend, Gauge};
+        let jet = self.eval_deformation(first)?;
+        if matches!(op, Extend) {
+            let Value::EAbTwHom(coefficient) = self.eval(second)? else {
+                unreachable!()
+            };
+            return Ok(Value::EAbTwDef(
+                jet.extend(&mut self.model, coefficient)?
+                    .persist(&mut self.model)?,
+            ));
+        }
+        let second = self.eval_deformation(second)?;
+        let group = self
+            .model
+            .eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order, 1))?;
+        match op {
+            Difference => {
+                let class = jet.difference_class(&mut self.model, &second, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Gauge => Ok(Value::EAbTwHom(
+                jet.gauge(&mut self.model, &second, &group)?
+                    .persist(&mut self.model)?,
+            )),
+            Extend => unreachable!(),
+        }
+    }
+
+    fn eab_tw_hidden_certificate(
+        &mut self, grade: &tw_page::Grade, input: &TypedExpr,
+    ) -> Result<eab::twisted_complex::filtration::abutment::Certificate> {
+        use eab::twisted_complex::filtration::abutment;
+        let filtration = self.model.eab_tw_page_filtration(grade);
+        let Value::EAbTwH(value) = self.eval(input)? else { unreachable!() };
+        abutment::extension(&mut self.model, filtration, grade, &value)
+    }
+
+    fn eval_eab_tw_hidden(
+        &mut self, operation: crate::syntax::EAbTwHiddenOp, grade: &tw_page::Grade, input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHiddenOp as Hidden;
+        let certificate = self.eab_tw_hidden_certificate(grade, input)?;
+        let lift = match operation {
+            Hidden::Class => {
+                let class = eab::cohomology::persist(&mut self.model, certificate.into_class())?;
+                return Ok(Value::EAbTwH(class));
+            }
+            Hidden::Lift => certificate.into_lift(),
+            Hidden::RawLift => certificate.into_raw_lift(),
+            Hidden::LowerLift => certificate.into_lower()?,
+            Hidden::CompareNull => certificate.into_comparison_null()?,
+            Hidden::OrderNull => certificate.into_order_null()?,
+        };
+        Ok(Value::EAbTwCochain(lift.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_tw_page(
+        &mut self,
+        operation: crate::syntax::EAbTwPageOp,
+        grade: &tw_page::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwPageOp::{Class, Differential, Negate, Representative};
+        use eab::cohomology as h;
+        let page = self.model.eab_tw_page(grade)?;
+        match (operation, self.eval(input)?) {
+            (Class, Value::EAbTwCochain(chain)) => {
+                let class = page.project(&mut self.model, &chain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let chain = page.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(chain.persist(&mut self.model)?))
+            }
+            (Differential, Value::EAbTwH(class)) => {
+                let target = self.model.eab_tw_page(&grade.differential()?)?;
+                let class = page.differential(&mut self.model, &target, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let negated = page.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, negated)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn define_eab_tw_perturbation(&mut self, spec: crate::syntax::TwistedPerturbationSpec) -> Result<()> {
+        use crate::elementary_cochains::twisted_complex::morphisms::perturbation::{Certificate, Perturbation};
+        use crate::syntax::{TwistedPerturbationCertificate, TwistedPerturbationSpec};
+
+        let TwistedPerturbationSpec { reduced, source, contraction, delta, certificate } = spec;
+        self.model.check_new_eab_tw_perturbation(&reduced, &source)?;
+        let input = self.model.eab_tw_contraction(&contraction)?;
+        let old = input.contraction();
+        let delta = self.checker().expr(delta)?;
+        let delta_grade = self.eab_tw_perturbation_grade(&delta, old.source_name(), 1, "perturbation")?;
+        let inverse;
+        let cert = match certificate {
+            TwistedPerturbationCertificate::Nilpotent(n) => Certificate::Nilpotent(n),
+            TwistedPerturbationCertificate::Inverse(expression) => {
+                let expression = self.checker().expr(expression)?;
+                let grade = self.eab_tw_perturbation_grade(&expression, old.source_name(), 0, "inverse")?;
+                let Value::EAbTwHom(matrix) = self.eval(&expression)? else { unreachable!() };
+                inverse = (grade, matrix);
+                Certificate::Inverse((&inverse.0, &inverse.1))
+            }
+        };
+        let Value::EAbTwHom(delta) = self.eval(&delta)? else { unreachable!() };
+        let data = Perturbation::build(
+            &mut self.model,
+            source.text.as_str().into(),
+            reduced.text.as_str().into(),
+            old,
+            (&delta_grade, &delta),
+            cert,
+        ).map_err(|error| error.at(reduced.span))?;
+        self.model.define_eab_tw_perturbation(reduced, &source, data)
+    }
+
+    fn eab_tw_perturbation_grade(
+        &self,
+        value: &TypedExpr,
+        source: &str,
+        degree: i128,
+        part: &str,
+    ) -> Result<morphisms::Grade> {
+        match self.model.kind(value.ty) {
+            Kind::EAbTwHom(grade)
+                if grade.source.as_ref() == source && grade.target.as_ref() == source
+                    && grade.degree == degree && grade.twist == 0 =>
+            {
+                Ok(grade.clone())
+            }
+            _ => Err(Error::new(
+                value.span,
+                format!("expected EAbTwHom({source}, {source}, {degree}, 0) for the {part}"),
+            )),
+        }
+    }
+
+    fn define_eab_tw_octahedron(&mut self, spec: crate::syntax::TwistedOctahedronSpec) -> Result<()> {
+        let crate::syntax::TwistedOctahedronSpec { name, composite, nested, first, second } = spec;
+        self.model.check_new_eab_tw_octahedron(&name, &composite, &nested)?;
+        let first = self.model.eab_tw_fiber(&first)?;
+        let second = self.model.eab_tw_fiber(&second)?;
+        let value = octahedron::Octahedron::build(
+            &mut self.model,
+            first,
+            second,
+            composite.text.as_str().into(),
+            nested.text.as_str().into(),
+        ).map_err(|error| error.at(name.span))?;
+        self.model.define_eab_tw_octahedron(name, &composite, &nested, value)
+    }
+
+    fn define_eab_tw_fiber(&mut self, name: Label, input: ParsedExpr) -> Result<()> {
+        self.model.check_new_eab_twist(&name)?;
+        let input = self.checker().expr(input)?;
+        let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else {
+            return Err(Error::new(
+                input.span,
+                "eabTwFiber requires an EAbTwHom cochain. Lift an Ext class with eabTwExtRep.",
+            ));
+        };
+        if grade.degree != 0 {
+            return Err(Error::new(input.span, "eabTwFiber requires a degree-zero defining morphism"));
+        }
+        let grade = grade.clone();
+        let (source, target) = self.model.eab_tw_hom_objects(&grade);
+        let Value::EAbTwHom(value) = self.eval(&input)? else { unreachable!() };
+        let fiber = fiber::Fiber::build(
+            &mut self.model,
+            name.text.as_str().into(),
+            source,
+            target,
+            grade,
+            value,
+        )?;
+        self.model.define_eab_tw_fiber(name, fiber)
+    }
+
+    fn eval_eab_tw_page_map_inputs(
+        &mut self,
+        checked: &CheckedPageMap,
+    ) -> Result<(
+        Rc<morphisms::Cochain>,
+        Rc<eab::cohomology::Class>,
+        Rc<tw_page::Page>,
+        Rc<tw_page::Page>,
+    )> {
+        let [map, value] = &checked.inputs;
+        let (Value::EAbTwHom(map), Value::EAbTwH(value)) = (self.eval(map)?, self.eval(value)?) else {
+            unreachable!()
+        };
+        let source = self.model.eab_tw_page(&checked.source)?;
+        let target = self.model.eab_tw_page(&checked.target)?;
+        Ok((map, value, source, target))
+    }
+
+    fn eval_eab_tw_page_map(&mut self, checked: &CheckedPageMap) -> Result<Value> {
+        let (map, value, source, target) = self.eval_eab_tw_page_map_inputs(checked)?;
+        let image = checked.geometry.act(
+            &mut self.model, (&checked.grade, &map), &source, &target, &value,
+        )?;
+        Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, image)?))
+    }
+
+    fn eval_eab_tw_page_homotopy(
+        &mut self,
+        spec: &crate::syntax::EAbTwPageMapSpec,
+        r: i128,
+        p: i128,
+        [f, g, w, z]: [ParsedExpr; 4],
+    ) -> Result<String> {
+        let geometry = eab_tw_page_geometry(&self.model, spec)?;
+        let mut checker = self.checker();
+        let f = checker.expr(f)?;
+        let g = checker.expr(g)?;
+        let w = checker.expr(w)?;
+        let z = checker.expr(z)?;
+        let f_grade = checker.mapping_grade(&f, false, "eabTwPageHomotopy")?;
+        let g_grade = checker.mapping_grade(&g, false, "eabTwPageHomotopy")?;
+        let w_grade = checker.mapping_grade(&w, false, "eabTwPageHomotopy")?;
+        let Kind::EAbTwCochain(raw) = self.model.kind(z.ty) else {
+            return Err(Error::new(z.span, "eabTwPageHomotopy requires a raw twisted cochain numerator"));
+        };
+        if raw.name != geometry.source.object {
+            return Err(Error::new(z.span, "eabTwPageHomotopy numerator requires the named source complex"));
+        }
+        let source = tw_page::Grade::new(geometry.source.name.clone(), r, p, raw.degree, raw.twist)?;
+        let target = geometry.map_grade(&f_grade, &source)?;
+        let (Value::EAbTwHom(f), Value::EAbTwHom(g), Value::EAbTwHom(w), Value::EAbTwCochain(z)) =
+            (self.eval(&f)?, self.eval(&g)?, self.eval(&w)?, self.eval(&z)?)
+        else {
+            unreachable!()
+        };
+        let source = self.model.eab_tw_page(&source)?;
+        let target = self.model.eab_tw_page(&target)?;
+        geometry.homotopy(
+            &mut self.model,
+            [(&f_grade, &f), (&g_grade, &g), (&w_grade, &w)],
+            &source,
+            &target,
+            &z,
+        )
+    }
+
+    fn eval_eab_tw_fiber_gauge(
+        &mut self,
+        [source, target]: &[Rc<fiber::Fiber>; 2],
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else { unreachable!() };
+        let grade = grade.clone();
+        let Value::EAbTwHom(homotopy) = self.eval(input)? else { unreachable!() };
+        let map = source.gauge(&mut self.model, target, (&grade, &homotopy))?;
+        Ok(Value::EAbTwHom(map.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_tw_top(
+        &mut self, operation: crate::syntax::EAbTwTopOp, grade: &filtration::Grade, input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTopOp::*;
+        use eab::cohomology as h;
+
+        let filtration = self.model.eab_tw_filtration_for(grade);
+        let value = self.eval(input)?;
+        match (operation, value) {
+            (Lift | TotalLift | Survives, Value::EAbH(class)) => {
+                let target = filtration.top_degree(grade.degree, grade.twist)?;
+                if matches!(operation, Survives) {
+                    let survives = filtration.survives(&mut self.model, grade.level, &target, &class)?;
+                    return Ok(Value::Point(usize::from(survives)));
+                }
+                let lift = filtration.lift(&mut self.model, grade.level, &target, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, lift)?))
+            }
+            (Project, Value::EAbTwH(class)) => {
+                let value = filtration.project(&mut self.model, grade.level, grade.degree, grade.twist, &class)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, value)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Differential, Value::EAbTwCochain(cochain)) => {
+                let slice = filtration.slice(&mut self.model, grade.level)?;
+                let d = slice.twist().differential(&mut self.model, grade.degree, grade.twist, &cochain)?;
+                Ok(Value::EAbTwCochain(d.persist(&mut self.model)?))
+            }
+            (Component(slot), Value::EAbTwCochain(cochain)) => {
+                let slots = filtration.slots_at(grade.level)?;
+                let local = slots.binary_search(&slot).map_err(|_| Error::plain("summand is absent from the filtration slice"))?;
+                Ok(Value::EAbCochain(cochain.component(local)))
+            }
+            (Negate, Value::EAbTwCochain(cochain)) => {
+                let value = cochain.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let class = group.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_toda_operand(
+        &mut self,
+        input: &TypedExpr,
+    ) -> Result<(Rc<morphisms::Group>, Rc<eab::cohomology::Class>)> {
+        let Kind::EAbTwExt(grade) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let grade = grade.clone();
+        let Value::EAbTwExt(class) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok((self.model.eab_tw_ext_group(&grade)?, class))
+    }
+
+    fn with_toda<T>(
+        &mut self,
+        [f, g, h]: [&TypedExpr; 3],
+        output: impl FnOnce(&mut Model, morphisms::toda::Bracket<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let f = self.eval_toda_operand(f)?;
+        let g = self.eval_toda_operand(g)?;
+        let h = self.eval_toda_operand(h)?;
+        let bracket = morphisms::toda::Bracket::build(
+            &mut self.model,
+            [(&f.0, &f.1), (&g.0, &g.1), (&h.0, &h.1)],
+        )?;
+        output(&mut self.model, bracket)
+    }
+
+    fn eval_toda_candidate(
+        &mut self,
+        operation: crate::syntax::EAbTwTodaOp,
+        [f, g, h, candidate]: [&TypedExpr; 4],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTodaOp::{Contains, Null, U, V};
+        let Value::EAbTwExt(candidate) = self.eval(candidate)? else {
+            unreachable!()
+        };
+        self.with_toda([f, g, h], |model, bracket| {
+            if matches!(operation, Contains) {
+                return Ok(Value::Point(usize::from(
+                    bracket.contains(model, &candidate)?,
+                )));
+            }
+            let [u, v, w] = bracket.certify(model, &candidate)?.fillers()?;
+            let cochain = match operation {
+                U => u,
+                V => v,
+                Null => w,
+                Contains => unreachable!(),
+            };
+            Ok(Value::EAbTwHom(cochain.persist(model)?))
+        })
+    }
+
+    fn eval_eab_tw_morse_transfer(
+        &mut self,
+        coherence: bool,
+        reductions: &[Rc<morphisms::morse::Morse>],
+        inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use morphisms::morse_transfer;
+        let mut matrices = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else { unreachable!() };
+            let grade = grade.clone();
+            let (source, target) = self.model.eab_tw_hom_objects(&grade);
+            let Value::EAbTwHom(matrix) = self.eval(input)? else { unreachable!() };
+            matrices.push((source, target, grade, matrix));
+        }
+        let reductions = reductions.iter().map(Rc::as_ref).collect::<Vec<_>>();
+        let arrows = matrices.iter().map(|(source, target, grade, matrix)| {
+            Ok((morphisms::Hom::new(source, target, grade)?, matrix.as_ref()))
+        }).collect::<Result<Vec<_>>>()?;
+        let matrix = if coherence {
+            morse_transfer::coherence(&mut self.model, &reductions, &arrows)?
+        } else {
+            morse_transfer::transfer(&mut self.model, &reductions, &arrows)?
+        };
+        Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_def_series(
+        &mut self,
+        grade: &def_hom::Grade,
+        coefficients: &[(usize, TypedExpr)],
+    ) -> Result<Value> {
+        let (source, target) = self.model.eab_def_hom_objects(grade);
+        let hom = def_hom::Hom::new(&source, &target, grade)?;
+        let mut terms = Vec::with_capacity(coefficients.len());
+        for (index, coefficient) in coefficients {
+            let Value::EAbTwHom(matrix) = self.eval(coefficient)? else {
+                unreachable!()
+            };
+            terms.push((*index, matrix));
+        }
+        let series = def_hom::Series::from_coefficients(&mut self.model, hom, terms)?;
+        Ok(Value::EAbDefHom(series.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_def_operation(
+        &mut self,
+        operation: crate::syntax::EAbDefOp,
+        grade: &def_hom::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbDefOp as Op;
+        use eab::cohomology as h;
+        let (source, target) = self.model.eab_def_hom_objects(grade);
+        let hom = def_hom::Hom::new(&source, &target, grade)?;
+        match (operation, self.eval(input)?) {
+            (Op::Coefficient(index), Value::EAbDefHom(value)) => {
+                Ok(Value::EAbTwHom(value.coefficient(index)))
+            }
+            (Op::Differential, Value::EAbDefHom(value)) => {
+                let output = hom.differential(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::TimesT, Value::EAbDefHom(value)) => {
+                let output = hom.multiply_t(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Negate, Value::EAbDefHom(value)) => {
+                let output = value.negate(&mut self.model)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Class, Value::EAbDefHom(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let class = group.project(&mut self.model, &value)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            (Op::Representative, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = group.representative(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Primitive, Value::EAbDefHom(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = group.primitive(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::TimesT, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = self
+                    .model
+                    .eab_def_ext_group(&grade.times_t(hom.character()))?;
+                let class = group.multiply_t(&mut self.model, &value, &output)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            (Op::Negate, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let class = group.negate(&mut self.model, &value)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_def_compose(
+        &mut self,
+        [(first, f_grade), (then, g_grade)]: &[(TypedExpr, def_hom::Grade); 2],
+    ) -> Result<Value> {
+        match (self.eval(first)?, self.eval(then)?) {
+            (Value::EAbDefHom(f), Value::EAbDefHom(g)) => {
+                let (source, middle) = self.model.eab_def_hom_objects(f_grade);
+                let (same_middle, target) = self.model.eab_def_hom_objects(g_grade);
+                let first = def_hom::Hom::new(&source, &middle, f_grade)?;
+                let then = def_hom::Hom::new(&same_middle, &target, g_grade)?;
+                let output = def_hom::compose(&mut self.model, (first, &f), (then, &g))?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Value::EAbDefExt(f), Value::EAbDefExt(g)) => {
+                let first = self.model.eab_def_ext_group(f_grade)?;
+                let then = self.model.eab_def_ext_group(g_grade)?;
+                let output = self.model.eab_def_ext_group(&f_grade.compose(g_grade)?)?;
+                let class =
+                    def_hom::compose_classes(&mut self.model, (&first, &f), (&then, &g), &output)?;
+                Ok(Value::EAbDefExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_hom_unary(
+        &mut self,
+        operation: crate::syntax::EAbTwHomOp,
+        grade: &morphisms::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
+        use eab::cohomology as h;
+        let (source, target) = self.model.eab_tw_hom_objects(grade);
+        let hom = morphisms::Hom::new(&source, &target, grade)?;
+        match (operation, self.eval(input)?) {
+            (Get(row, column), Value::EAbTwHom(matrix)) => {
+                Ok(Value::EAbCochain(hom.entry(&matrix, row, column)?))
+            }
+            (Differential, Value::EAbTwHom(matrix)) => {
+                let result = hom.differential(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Primitive, Value::EAbTwHom(matrix)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.primitive(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwHom(matrix)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.project(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwExt(h::persist(&mut self.model, result)?))
+            }
+            (Representative, Value::EAbTwExt(class)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwHom(matrix)) => {
+                let result = matrix.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwExt(class)) => {
+                let result = self.model.eab_tw_ext_group(grade)?.negate(&mut self.model, &class)?;
+                Ok(Value::EAbTwExt(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_hom_binary(
+        &mut self,
+        operation: crate::syntax::EAbTwHomBinary,
+        [first, then]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHomBinary::{Act, Compose};
+        let (left, right) = (self.eval(first)?, self.eval(then)?);
+        let grade = match self.model.kind(first.ty) {
+            Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) => grade.clone(),
+            _ => unreachable!(),
+        };
+        match (operation, left, right) {
+            (Compose(false), Value::EAbTwHom(f), Value::EAbTwHom(g)) => {
+                let Kind::EAbTwHom(next) = self.model.kind(then.ty) else { unreachable!() };
+                let next = next.clone();
+                let (source, middle) = self.model.eab_tw_hom_objects(&grade);
+                let (from_middle, target) = self.model.eab_tw_hom_objects(&next);
+                let f_type = morphisms::Hom::new(&source, &middle, &grade)?;
+                let g_type = morphisms::Hom::new(&from_middle, &target, &next)?;
+                let result = morphisms::compose(&mut self.model, (f_type, &f), (g_type, &g))?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Compose(true), Value::EAbTwExt(f), Value::EAbTwExt(g)) => {
+                let Kind::EAbTwExt(next) = self.model.kind(then.ty) else { unreachable!() };
+                let next = next.clone();
+                let output = self.model.eab_tw_ext_group(&grade.compose(&next)?)?;
+                let first = self.model.eab_tw_ext_group(&grade)?;
+                let second = self.model.eab_tw_ext_group(&next)?;
+                let result = morphisms::compose_classes(&mut self.model, (&first, &f), (&second, &g), &output)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(&mut self.model, result)?))
+            }
+            (Act(false), Value::EAbTwHom(f), Value::EAbTwCochain(value)) => {
+                let Kind::EAbTwCochain(input) = self.model.kind(then.ty) else { unreachable!() };
+                let input = input.clone();
+                let (source, target) = self.model.eab_tw_hom_objects(&grade);
+                let hom = morphisms::Hom::new(&source, &target, &grade)?;
+                let result = hom.act(&mut self.model, &f, &input, &value)?;
+                Ok(Value::EAbTwCochain(result.persist(&mut self.model)?))
+            }
+            (Act(true), Value::EAbTwExt(f), Value::EAbTwH(value)) => {
+                let Kind::EAbTwH(input) = self.model.kind(then.ty) else { unreachable!() };
+                let input = input.clone();
+                let map = self.model.eab_tw_ext_group(&grade)?;
+                let source = self.model.eab_tw_group(&input)?;
+                let target = self.model.eab_tw_group(&grade.action_grade(&input)?)?;
+                let result = morphisms::act_on_classes(&mut self.model, (&map, &f), (&source, &input, &value), &target)?;
+                Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_hom_external(&mut self, products: &[Label; 2], inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let records = [
+            self.model.eab_tw_external(&products[0])?,
+            self.model.eab_tw_external(&products[1])?,
+        ];
+        let declared = named_external_products(products, &records);
+        let grades = inputs.each_ref().map(|input| match self.model.kind(input.ty) {
+            Kind::EAbTwHom(grade) => grade.clone(),
+            _ => unreachable!(),
+        });
+        let [(a, aa), (b, bb)] = grades.each_ref().map(|grade| self.model.eab_tw_hom_objects(grade));
+        let Value::EAbTwHom(f) = self.eval(&inputs[0])? else { unreachable!() };
+        let Value::EAbTwHom(g) = self.eval(&inputs[1])? else { unreachable!() };
+        let (_, matrix) = morphisms::external::tensor(
+            &mut self.model,
+            declared,
+            [
+                (morphisms::Hom::new(&a, &aa, &grades[0])?, &f),
+                (morphisms::Hom::new(&b, &bb, &grades[1])?, &g),
+            ],
+        ).map_err(|error| error.at(products[0].span))?;
+        Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_tw_cross(&mut self, name: &Label, inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let (_, product) = self.model.eab_tw_external(name)?;
+        let grades = inputs.each_ref().map(|input| match self.model.kind(input.ty) {
+            Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) => grade.clone(),
+            _ => unreachable!(),
+        });
+        let [left, right] = &grades;
+        let a = self.eval(&inputs[0])?;
+        let b = self.eval(&inputs[1])?;
+        match (a, b) {
+            (Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
+                let cross = product.cross(
+                    &mut self.model, (left.degree, left.twist, &a), (right.degree, right.twist, &b),
+                )?;
+                Ok(Value::EAbTwCochain(cross.persist(&mut self.model)?))
+            }
+            (Value::EAbTwH(a), Value::EAbTwH(b)) => {
+                let (degree, twist) = product.grade([left.degree, right.degree], [left.twist, right.twist])?;
+                let grade = self.model.eab_tw_grade(name, degree, twist)?;
+                let left = self.model.eab_tw_group(left)?;
+                let right = self.model.eab_tw_group(right)?;
+                let target = self.model.eab_tw_group(&grade)?;
+                let cross = product.cross_classes(&mut self.model, (&left, &a), (&right, &b), &target)?;
+                Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, cross)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_tor(
+        &mut self,
+        operation: crate::syntax::EAbTwTorOp,
+        spec: &crate::syntax::EAbTwTorSpec,
+        inputs: Option<&[TypedExpr; 2]>,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTorOp::{Class, Cycle, Primitive};
+        let (_, product) = self.model.eab_tw_external(&spec.name)?;
+        let twists = product.axes().split(spec.twist)?;
+        let address = external::kunneth::Address { degrees: spec.degrees, indices: spec.indices };
+        let cochains = if let Some([x, y]) = inputs {
+            let Value::EAbTwCochain(x) = self.eval(x)? else { unreachable!() };
+            let Value::EAbTwCochain(y) = self.eval(y)? else { unreachable!() };
+            [Some(x), Some(y)]
+        } else {
+            [None, None]
+        };
+        let lift = external::kunneth::tor(&mut self.model, &product, address, twists,
+            cochains.each_ref().map(Option::as_deref))?;
+        match operation {
+            Cycle => Ok(Value::EAbTwCochain(lift.cycle.persist(&mut self.model)?)),
+            Class => Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, lift.class)?)),
+            Primitive => Ok(Value::EAbTwCochain(lift.primitive.persist(&mut self.model)?)),
+        }
+    }
+
+    fn eval_eab_tw(
+        &mut self,
+        operation: crate::syntax::EAbTwOp,
+        grade: &twisted::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
+        use eab::cohomology as h;
+        let value = self.eval(input)?;
+        match (operation, value) {
+            (Embed(slot), Value::EAbCochain(support)) => {
+                Ok(Value::EAbTwCochain(twisted::Cochain::in_slot(slot, support).persist(&mut self.model)?))
+            }
+            (Component(slot), Value::EAbTwCochain(cochain)) => Ok(Value::EAbCochain(cochain.component(slot))),
+            (Differential, Value::EAbTwCochain(cochain)) => {
+                let complex = self.model.eab_tw_for(grade);
+                let cochain = complex.differential(&mut self.model, grade.degree, grade.twist, &cochain)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Primitive, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let primitive = group.primitive(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwCochain(primitive.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwCochain(cochain)) => {
+                let result = cochain.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let result = group.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval(&mut self, expr: &TypedExpr) -> Result<Value> {
         self.eval_inner(expr).map_err(|error| error.at(expr.span))
     }
@@ -13855,6 +16508,323 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerHHMasseyOrigin(operation, operands) => {
+                self.eval_singer_massey_origin(*operation, operands)
+            }
+            TypedForm::SingerHHMasseyCandidate(operation, operands) => {
+                self.eval_singer_massey_candidate(*operation, operands)
+            }
+            TypedForm::SingerHochCup(operation, operands) => {
+                use singer_hoch::cup;
+                let [left, right] = operands.as_ref();
+                let [Value::Class(x), Value::Class(y)] =
+                    [self.eval(left)?, self.eval(right)?]
+                else {
+                    unreachable!()
+                };
+                let result = match (operation, self.model.kind(left.ty), self.model.kind(right.ty)) {
+                    (SingerCupOp::Cochain, Kind::SingerHoch(a), Kind::SingerHoch(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::cochain(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    (SingerCupOp::Cohomology, Kind::SingerHH(a), Kind::SingerHH(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::cohomology(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    (SingerCupOp::Page, Kind::SingerHochPage(a), Kind::SingerHochPage(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::pages(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    _ => unreachable!(),
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerHochTower(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let data = hoch_tower::compute(&mut self.model, *grade, &support)?;
+                let result = match operation {
+                    SingerHochTowerOp::Partial => data.partial,
+                    SingerHochTowerOp::Boundary => data.shell,
+                    SingerHochTowerOp::Witness => data.witness,
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerHochPageOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                match operation {
+                    SingerHochPageOp::Differential => {
+                        hoch_page::differential(&mut self.model, *grade, &support)
+                    }
+                    SingerHochPageOp::Lift => hoch_page::lift(&mut self.model, *grade, &support),
+                    SingerHochPageOp::Class { .. } => {
+                        hoch_page::class(&mut self.model, *grade, &support)
+                    }
+                }
+            }
+            TypedForm::SingerHochOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match operation {
+                    SingerHochOp::Differential => self
+                        .model
+                        .singer_hoch_differential(*grade)?
+                        .apply(&mut self.model, &support)?,
+                    SingerHochOp::Class => self
+                        .model
+                        .singer_hoch_homology(*grade)?
+                        .project(&mut self.model, &support)?,
+                    SingerHochOp::Representative => self
+                        .model
+                        .singer_hoch_homology(*grade)?
+                        .representative(&mut self.model, &support)?,
+                    SingerHochOp::Primitive => {
+                        let incoming = self.model.singer_hoch_differential(grade.previous()?)?;
+                        singer_hoch::primitive(&mut self.model, &incoming, &support)?
+                    }
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerHochTertiary(grade) => {
+                let space = self.model.singer_hoch_space(*grade)?;
+                let differential = self.model.singer_hoch_differential(*grade)?;
+                let result = singer_hoch::tertiary(&mut self.model, &space, &differential)?;
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerWindowOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match operation {
+                    SingerWindowOp::RestrictCochain => self
+                        .model
+                        .singer_window_map(*grade)?
+                        .restrict(&mut self.model, &support)?,
+                    SingerWindowOp::ZeroExtend => self
+                        .model
+                        .singer_window_map(*grade)?
+                        .zero_extend(&mut self.model, &support)?,
+                    SingerWindowOp::RestrictClass => {
+                        singer_relative::restrict_class(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::RelativeClass => self
+                        .model
+                        .singer_relative(*grade)?
+                        .project(&mut self.model, &support)?,
+                    SingerWindowOp::RelativeRepresentative => self
+                        .model
+                        .singer_relative(*grade)?
+                        .representative(&mut self.model, &support)?,
+                    SingerWindowOp::Connect => {
+                        singer_relative::connect(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::ExtendCochain => {
+                        singer_relative::extend_cochain(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::Extend => {
+                        let cochain =
+                            singer_relative::extend_cochain(&mut self.model, *grade, &support)?;
+                        self.model
+                            .singer_hoch_homology(grade.larger())?
+                            .project(&mut self.model, &cochain)?
+                    }
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerUnary(operation, input) => {
+                let Kind::Singer(grade) = *self.model.kind(input.ty) else {
+                    unreachable!()
+                };
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let source = self.model.singer_domain(grade)?;
+                match operation {
+                    SingerUnary::Cobar => {
+                        let words = source.cobar(&mut self.model, &support)?;
+                        self.model.allocate(words.iter().map(cobar::word_cells).sum())?;
+                        Ok(Value::Cobar(words.into()))
+                    }
+                    SingerUnary::Image => {
+                        let words = source.cobar(&mut self.model, &support)?;
+                        adams::class(&mut self.model, expr.ty, &words)
+                    }
+                    SingerUnary::Sq0 => {
+                        let target = self.model.singer_domain(grade.sq0()?)?;
+                        let image = singer::sq0(&mut self.model, (&source, &support), &target)?;
+                        self.model.allocate(image.len())?;
+                        Ok(Value::Class(image.into()))
+                    }
+                    SingerUnary::Indecomposable => {
+                        let normal =
+                            singer::decomposition::normal(&mut self.model, grade, &support)?;
+                        self.model.allocate(normal.len())?;
+                        Ok(Value::Class(normal.into()))
+                    }
+                }
+            }
+            TypedForm::SingerCoherence(operation, operands) => {
+                use singer::coherence;
+                let grades = operands.each_ref().map(|operand| {
+                    let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
+                        unreachable!()
+                    };
+                    grade
+                });
+                let [a, b, c] = operands.as_ref();
+                let [Value::Class(a), Value::Class(b), Value::Class(c)] =
+                    [self.eval(a)?, self.eval(b)?, self.eval(c)?]
+                else {
+                    unreachable!()
+                };
+                let [x, y, z] = grades;
+                let inputs = [(x, a.as_ref()), (y, b.as_ref()), (z, c.as_ref())];
+                let words = match operation {
+                    SingerCoherence::Associator => coherence::associator(&mut self.model, inputs)?,
+                    SingerCoherence::Secondary => {
+                        return coherence::secondary(&mut self.model, inputs)
+                    }
+                    SingerCoherence::Null => coherence::null(&mut self.model, inputs)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
+            TypedForm::SingerProduct(operands) => {
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(left_grade), Kind::Singer(right_grade), Kind::Singer(grade)] = [
+                    self.model.kind(left.ty),
+                    self.model.kind(right.ty),
+                    self.model.kind(expr.ty),
+                ] else {
+                    unreachable!()
+                };
+                let [left_grade, right_grade, grade] = [*left_grade, *right_grade, *grade];
+                let (Value::Class(a), Value::Class(b)) = (self.eval(left)?, self.eval(right)?) else {
+                    unreachable!()
+                };
+                let left = self.model.singer_domain(left_grade)?;
+                let right = self.model.singer_domain(right_grade)?;
+                let target = self.model.singer_domain(grade)?;
+                let product = singer::product(&mut self.model, (&left, &a), (&right, &b), &target)?;
+                self.model.allocate(product.len())?;
+                Ok(Value::Class(product.into()))
+            }
+            TypedForm::SingerSymmetry(operation, operands) => {
+                use crate::syntax::SingerSymmetry;
+                use singer::coherence::symmetry;
+
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(a), Kind::Singer(b)] =
+                    [self.model.kind(left.ty), self.model.kind(right.ty)]
+                else {
+                    unreachable!()
+                };
+                let (a, b) = (*a, *b);
+                let (Value::Class(x), Value::Class(y)) = (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let left = (a, x.as_ref());
+                let right = (b, y.as_ref());
+                let words = match operation {
+                    SingerSymmetry::Cobar => symmetry::obstruction(&mut self.model, left, right)?,
+                    SingerSymmetry::Class => return symmetry::class(&mut self.model, left, right),
+                    SingerSymmetry::Null => symmetry::null(&mut self.model, left, right)?,
+                    SingerSymmetry::Swap => symmetry::swap(&mut self.model, left, right)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
+            TypedForm::SingerProductNull(operands) => {
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(left_grade), Kind::Singer(right_grade)] =
+                    [self.model.kind(left.ty), self.model.kind(right.ty)]
+                else {
+                    unreachable!()
+                };
+                let (left_grade, right_grade) = (*left_grade, *right_grade);
+                let (Value::Class(a), Value::Class(b)) = (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let words = singer::decomposition::product_null(
+                    &mut self.model,
+                    (left_grade, &a),
+                    (right_grade, &b),
+                )?;
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
+            TypedForm::SingerHigherContains(candidate, operands) => {
+                let Value::Class(candidate) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let matrix = self.singer_higher_locus(operands)?;
+                Ok(Value::Point(usize::from(
+                    matrix.contains(&mut self.model, &candidate)?,
+                )))
+            }
+            TypedForm::SingerRepaired(operation, operands) => {
+                use singer::coherence::repair;
+                let values = self.singer_quartet(operands)?;
+                let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+                let repair = repair::prepare(&mut self.model, inputs)?;
+                match operation {
+                    SingerRepaired::Cobar => {
+                        let words = repair.canonical(&mut self.model)?;
+                        self.model.allocate(words.iter().map(cobar::word_cells).sum())?;
+                        Ok(Value::Cobar(words.into()))
+                    }
+                    SingerRepaired::Class => repair.class(&mut self.model),
+                }
+            }
+            TypedForm::SingerQuarticCount(candidate, operands) => {
+                let Value::Class(coordinates) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let calculator = self.singer_quartic(operands)?;
+                let count = calculator.count(&mut self.model, &coordinates)?;
+                rv_lens::rational_value(&mut self.model, rv_lens::Rational::integer(count))
+            }
+            TypedForm::SingerQuarticSelect(null, index, candidate, operands) => {
+                let selection = self.singer_quartic_selection(*index, candidate, operands)?;
+                let words = if *null {
+                    selection.null
+                } else {
+                    selection.cobar
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
+            TypedForm::SingerHigher(operation, operands) => {
+                use singer::coherence::higher;
+                let values = self.singer_higher_values(operands)?;
+                let inputs: Vec<_> = values
+                    .iter()
+                    .map(|(grade, value)| (*grade, value.as_ref()))
+                    .collect();
+                let words = match operation {
+                    SingerHigher::Cobar => higher::obstruction(&mut self.model, &inputs)?,
+                    SingerHigher::Class => return higher::class(&mut self.model, &inputs),
+                    SingerHigher::Null => higher::null(&mut self.model, &inputs)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
             TypedForm::SetReflectExtend {
                 reflection,
                 source,
@@ -14052,6 +17022,85 @@ impl Engine {
                         };
                         let result = a.multiply_in(&mut self.model, &b, shape.reduction())?;
                         bp::persist(&mut self.model, result)
+                    }
+                    (BinaryOp::Add, Value::EAbSphereH(a), Value::EAbSphereH(b)) => {
+                        let Kind::EAbSphereH(grade) = self.model.kind(expr.ty) else { unreachable!() };
+                        let grade = grade.clone();
+                        let class = eab::sphere::Group::build(&mut self.model, &grade)?.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbSphereH(eab::cohomology::persist(&mut self.model, class)?))
+                    }
+                    (BinaryOp::Add, Value::EAbSphereCochain(a), Value::EAbSphereCochain(b)) => {
+                        let result = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbSphereCochain(result.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbH(a), Value::EAbH(b)) => {
+                        use eab::cohomology as h;
+                        let class = h::add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwBasePoly(a), Value::EAbTwBasePoly(b)) => {
+                        Ok(Value::EAbTwBasePoly(a.add(&mut self.model, &b)?.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbDefHom(a), Value::EAbDefHom(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbDefHom(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbDefExt(a), Value::EAbDefExt(b)) => {
+                        let Kind::EAbDefExt(grade) = self.model.kind(expr.ty) else {
+                            unreachable!()
+                        };
+                        let group = self.model.eab_def_ext_group(&grade.clone())?;
+                        let value = group.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbDefExt(eab::cohomology::persist(
+                            &mut self.model,
+                            value,
+                        )?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwHom(a), Value::EAbTwHom(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbTwHom(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwExt(a), Value::EAbTwExt(b)) => {
+                        let Kind::EAbTwExt(grade) = self.model.kind(expr.ty) else { unreachable!() };
+                        let group = self.model.eab_tw_ext_group(&grade.clone())?;
+                        let value = group.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbTwExt(eab::cohomology::persist(&mut self.model, value)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwH(a), Value::EAbTwH(b)) => {
+                        if let Kind::EAbTwPage(grade) = self.model.kind(expr.ty) {
+                            let page = self.model.eab_tw_page(&grade.clone())?;
+                            let value = page.add_classes(&mut self.model, &a, &b)?;
+                            return Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?));
+                        }
+                        let group = self.model.eab_tw_class_group(expr.ty)?;
+                        let value = group.add_classes(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?))
+                    }
+                    (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
+                        let support = eab::add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbCochain(eab::persist(&mut self.model, support)?))
+                    }
+                    (BinaryOp::Add, Value::ParDickson(a), Value::ParDickson(b)) => {
+                        let support = rv_poly::add(&mut self.model, &a, &b)?;
+                        Ok(Value::ParDickson(rv_poly::persist(
+                            &mut self.model,
+                            support,
+                        )?))
+                    }
+                    (BinaryOp::Add, Value::Dickson(a), Value::Dickson(b)) => {
+                        let value = rv_poly::add(&mut self.model, &a, &b)?;
+                        Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+                    }
+                    (BinaryOp::Add, Value::EAbBiH(a), Value::EAbBiH(b)) => {
+                        self.eval_eab_bi_add(expr.ty, &a, &b)
+                    }
+                    (BinaryOp::Add, Value::EAbBiCochain(a), Value::EAbBiCochain(b)) => {
+                        let result = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::RVPoly(a), Value::RVPoly(b)) => {
                         let polynomial = rv_poly::add(&mut self.model, &a, &b)?;
@@ -15038,6 +18087,14 @@ impl Engine {
                             _ => unreachable!(),
                         };
                         cohomology::act(&mut self.model, base, degree, &operation, class)
+                    }
+                    (BinaryOp::Act, Value::Operation(operation), Value::RVPoly(polynomial)) => {
+                        let image = rv_poly::steenrod_action::act(
+                            &mut self.model,
+                            &operation,
+                            &polynomial,
+                        )?;
+                        Ok(Value::RVPoly(rv_poly::persist(&mut self.model, image)?))
                     }
                     (BinaryOp::Cup, Value::Class(a), Value::Class(b)) => {
                         cohomology::cup(&mut self.model, left.ty, &a, right.ty, &b, expr.ty)
@@ -19056,6 +22113,194 @@ impl Engine {
                 )?;
                 rv_lens::rational_value(&mut self.model, scalar)
             }
+            TypedForm::EAbSphereOperation(operation, grade, input) => {
+                self.eval_sphere(*operation, grade, input)
+            }
+            TypedForm::EAbSpherePack(inputs) => self.eval_sphere_pack(inputs),
+            TypedForm::EAbBiOperation(operation, grade, input) => self.eval_eab_bi_operation(*operation, grade, input),
+            TypedForm::EAbBiGauge(grades, inputs) => self.eval_eab_bi_gauge(grades, inputs),
+            TypedForm::EAbBiTransgression(operation, name, input) => {
+                self.eval_eab_bi_transgression(*operation, name, input)
+            }
+            TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
+            TypedForm::EAbIsParabolic(grade, input) => {
+                let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
+                let witness = eab::parabolic::witness(&mut self.model, grade, &class)?;
+                Ok(Value::Point(usize::from(witness.is_fixed())))
+            }
+            TypedForm::EAbEssential(operation, grade, input) => {
+                self.eval_eab_essential(*operation, grade, input)
+            }
+            TypedForm::EAbTwHidden(operation, grade, input) => {
+                self.eval_eab_tw_hidden(*operation, grade, input)
+            }
+            TypedForm::EAbTwPageOperation(operation, grade, input) => self.eval_eab_tw_page(*operation, grade, input),
+            TypedForm::EAbTwPageMap(checked) => self.eval_eab_tw_page_map(checked),
+            TypedForm::EAbTwObstructionLift(grade, input) => {
+                self.eval_tw_obstruction_lift(grade, input)
+            }
+            TypedForm::EAbHOperation(operation, grade, input) => {
+                self.eval_eab_h(*operation, grade, input)
+            }
+            TypedForm::ParDicksonMul(operands) => {
+                let [left, right] = operands.as_ref();
+                let (Value::ParDickson(left), Value::ParDickson(right)) =
+                    (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let support = rv_poly::multiply(&mut self.model, &left, &right)?;
+                Ok(Value::ParDickson(rv_poly::persist(
+                    &mut self.model,
+                    support,
+                )?))
+            }
+            TypedForm::ParDicksonUnary(operation, input) => {
+                self.eval_par_dickson(*operation, input)
+            }
+            TypedForm::DicksonMul(operands) => {
+                let [left, right] = operands.as_ref();
+                let (Value::Dickson(left), Value::Dickson(right)) =
+                    (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!();
+                };
+                let value = rv_poly::multiply(&mut self.model, &left, &right)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            TypedForm::DicksonMargOp(operation, input) => self.eval_dickson_margolis(*operation, input),
+            TypedForm::DicksonUnary(operation, input) => self.eval_dickson_unary(*operation, input),
+            TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
+            TypedForm::EAbMapOperation(operation, inputs) => {
+                self.eval_eab_map_operation(*operation, inputs)
+            }
+            TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
+            TypedForm::EAbTwFiberGauge(fibers, input) => self.eval_eab_tw_fiber_gauge(fibers, input),
+            TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
+            TypedForm::EAbTwHomExternal(products, inputs) => self.eval_eab_tw_hom_external(products, inputs),
+            TypedForm::EAbTwCross(name, inputs) => self.eval_eab_tw_cross(name, inputs),
+            TypedForm::EAbTwTor(operation, spec, inputs) => self.eval_eab_tw_tor(*operation, spec, inputs.as_deref()),
+            TypedForm::EAbTwHomEntry(grade, [row, column], input) => {
+                let Value::EAbCochain(value) = self.eval(input)? else { unreachable!() };
+                let (source, target) = self.model.eab_tw_hom_objects(grade);
+                let hom = morphisms::Hom::new(&source, &target, grade)?;
+                let entry_grade = hom.required_entry(*row, *column)?;
+                let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
+                Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwGaugeTransport(op, name, index, inputs) => self.eval_eab_tw_gauge_transport(*op, name.as_ref(), *index, inputs),
+            TypedForm::EAbTwGauge(op, inputs) => self.eval_eab_tw_gauge(*op, inputs),
+            TypedForm::EAbTwBaseMap(grade, inputs) => self.eval_eab_tw_base_map(grade, inputs),
+            TypedForm::EAbTwBaseUnary(op, input) => self.eval_eab_tw_base_unary(*op, input),
+            TypedForm::EAbTwBaseBinary(op, inputs) => self.eval_eab_tw_base_binary(*op, inputs),
+            TypedForm::EAbTwMultiExternal(labels, inputs) => self.eval_multi_external(labels, inputs),
+            TypedForm::EAbTwMultiExternalIso(inverse, labels) => self.eval_multi_external_iso(*inverse, labels),
+            TypedForm::EAbTwMultiBaseMap(labels, input) => self.eval_multi_base_map(labels, input),
+            TypedForm::EAbTwMultiDef(grade, inputs) => {
+                let (complex, shape) = self.model.eab_tw_multi_objects(grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (powers, input) in inputs {
+                    let Value::EAbTwHom(matrix) = self.eval(input)? else {
+                        unreachable!()
+                    };
+                    coefficients.push((powers.clone(), matrix));
+                }
+                let jet = monomial::Jet::new(
+                    &mut self.model,
+                    complex,
+                    shape,
+                    grade.clone(),
+                    coefficients,
+                )?;
+                Ok(Value::EAbTwMultiDef(jet.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwMultiOp(operation, input) => {
+                self.eval_multi_operation(operation, input)
+            }
+            TypedForm::EAbTwMultiExtend(base, powers, inputs) => {
+                let [first, second] = inputs.as_ref();
+                let jet = self.eval_multi_jet(first)?;
+                let Value::EAbTwHom(coefficient) = self.eval(second)? else {
+                    unreachable!()
+                };
+                let shape = self.model.eab_tw_monomial(base)?;
+                let result = jet.extend(
+                    &mut self.model,
+                    base.text.as_str().into(),
+                    shape,
+                    powers,
+                    coefficient,
+                )?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwDef(grade, inputs) => {
+                let complex = self.model.eab_tw_def_object(grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for input in inputs {
+                    let Value::EAbTwHom(matrix) = self.eval(input)? else {
+                        unreachable!()
+                    };
+                    coefficients.push(matrix);
+                }
+                let jet = morphisms::deformation::Deformation::new(
+                    &mut self.model,
+                    complex,
+                    grade.clone(),
+                    coefficients,
+                )?;
+                Ok(Value::EAbTwDef(jet.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwDefUnary(op, input) => self.eval_deformation_unary(*op, input),
+            TypedForm::EAbTwDefTransfer(op, name, input, next) => {
+                self.eval_deformation_transfer_op(*op, name, input, next.as_deref())
+            }
+            TypedForm::EAbTwDefBinary(op, inputs) => self.eval_deformation_binary(*op, inputs),
+            TypedForm::EAbTwTodaBase(inputs) => {
+                self.with_toda(inputs.each_ref(), |model, bracket| {
+                    Ok(Value::EAbTwExt(eab::cohomology::persist(
+                        model,
+                        bracket.base,
+                    )?))
+                })
+            }
+            TypedForm::EAbTwTodaCandidate(operation, inputs) => {
+                self.eval_toda_candidate(*operation, inputs.each_ref())
+            }
+            TypedForm::EAbDefSeries(grade, coefficients) => {
+                self.eval_eab_def_series(grade, coefficients)
+            }
+            TypedForm::EAbDefOperation(operation, grade, input) => {
+                self.eval_eab_def_operation(*operation, grade, input)
+            }
+            TypedForm::EAbDefCompose(operands) => self.eval_eab_def_compose(operands),
+            TypedForm::EAbTwHomUnary(operation, grade, input) => {
+                self.eval_eab_tw_hom_unary(*operation, grade, input)
+            }
+            TypedForm::EAbTwMorseTransfer(coherence, reductions, inputs) => {
+                self.eval_eab_tw_morse_transfer(*coherence, reductions, inputs)
+            }
+            TypedForm::EAbTwHomBinary(operation, inputs) => {
+                self.eval_eab_tw_hom_binary(*operation, inputs)
+            }
+            TypedForm::EAbOperation(operation, grade, input) => {
+                use crate::syntax::EAbUnary;
+                let Value::EAbCochain(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let output = match operation {
+                    EAbUnary::Differential => eab::differential(&mut self.model, grade, &support)?,
+                    EAbUnary::Negate => eab::negate(&mut self.model, &support)?,
+                    EAbUnary::ModTwo => {
+                        let value = eab::mod_two(&mut self.model, &support)?;
+                        return Ok(Value::RVPoly(rv_poly::persist(&mut self.model, value)?));
+                    }
+                    EAbUnary::Coefficient(powers) => {
+                        let value = eab::coefficient(&mut self.model, grade, &support, powers)?;
+                        return rv_lens::rational_value(&mut self.model, rv_lens::Rational::integer(value));
+                    }
+                };
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, output)?))
+            }
             TypedForm::Khovanov(operation, input) => {
                 use khovanov::Operation;
                 let value = self.eval(input)?;
@@ -19837,6 +23082,38 @@ impl Engine {
                 };
                 let result = rv_poly::hasse(&mut self.model, &polynomial, orders)?;
                 Ok(Value::RVPoly(rv_poly::persist(&mut self.model, result)?))
+            }
+            TypedForm::RvHit(operation, width, degree, input) => {
+                use crate::syntax::HitOperation;
+                use rv_poly::hit;
+
+                let Value::RVPoly(polynomial) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match *operation {
+                    HitOperation::Normal => {
+                        hit::normal(&mut self.model, *width, *degree, &polynomial)?
+                    }
+                    HitOperation::Lift(power) => {
+                        hit::lift(&mut self.model, *width, *degree, power, &polynomial)?
+                    }
+                    HitOperation::Kameko => {
+                        hit::kameko(&mut self.model, *width, *degree, &polynomial)?
+                    }
+                };
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, result)?))
+            }
+            TypedForm::RvHitInvariantQ(width, degree, input) => {
+                let Value::RVPoly(polynomial) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let invariant = rv_poly::hit::invariants::is_invariant(
+                    &mut self.model,
+                    *width,
+                    *degree,
+                    &polynomial,
+                )?;
+                Ok(Value::Point(usize::from(invariant)))
             }
             TypedForm::RvVanish(field, point, input) => {
                 let Value::RVPoly(polynomial) = self.eval(input)? else {
@@ -20786,6 +24063,76 @@ impl Engine {
         }
     }
 
+    fn singer_higher_values(
+        &mut self,
+        operands: &[TypedExpr],
+    ) -> Result<Vec<(singer::Grade, Rc<[usize]>)>> {
+        operands
+            .iter()
+            .map(|operand| {
+                let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
+                    unreachable!()
+                };
+                let Value::Class(value) = self.eval(operand)? else {
+                    unreachable!()
+                };
+                Ok((grade, value))
+            })
+            .collect()
+    }
+
+    fn singer_quartet(
+        &mut self,
+        operands: &[TypedExpr; 4],
+    ) -> Result<[(singer::Grade, Rc<[usize]>); 4]> {
+        Ok(self
+            .singer_higher_values(operands)?
+            .try_into()
+            .unwrap_or_else(|_| unreachable!()))
+    }
+
+    fn singer_higher_locus(
+        &mut self,
+        operands: &[TypedExpr],
+    ) -> Result<singer::coherence::higher::locus::Locus> {
+        let values = self.singer_higher_values(operands)?;
+        let inputs: Vec<_> = values
+            .iter()
+            .map(|(grade, value)| (*grade, value.as_ref()))
+            .collect();
+        singer::coherence::higher::locus::compute(&mut self.model, &inputs)
+    }
+
+    fn singer_quartic(
+        &mut self,
+        operands: &[TypedExpr; 4],
+    ) -> Result<singer::coherence::repair::quadratic::Calculator> {
+        let values = self.singer_quartet(operands)?;
+        let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        singer::coherence::repair::quadratic::compute(&mut self.model, inputs)
+    }
+
+    fn singer_quartic_selection(
+        &mut self,
+        index: i128,
+        candidate: &TypedExpr,
+        operands: &[TypedExpr; 4],
+    ) -> Result<singer::coherence::repair::quadratic::unrank::Selection> {
+        let Value::Class(candidate) = self.eval(candidate)? else {
+            unreachable!()
+        };
+        let values = self.singer_quartet(operands)?;
+        let inputs = values
+            .each_ref()
+            .map(|(grade, support)| (*grade, support.as_ref()));
+        singer::coherence::repair::quadratic::unrank::select(
+            &mut self.model,
+            index,
+            &candidate,
+            inputs,
+        )
+    }
+
     fn scalar_arguments(&mut self, terms: &[TypedExpr]) -> Result<Vec<transfer::Input>> {
         terms
             .iter()
@@ -20857,6 +24204,12 @@ impl Engine {
     }
 }
 
+fn eab_map_grade(model: &mut Model, spec: crate::syntax::EAbMapSpec) -> Result<eab::maps::Grade> {
+    let source = q_koszul::indices(model, spec.source)?;
+    let target = q_koszul::indices(model, spec.target)?;
+    eab::maps::Grade::new(source, target, spec.alpha, spec.beta)
+}
+
 fn check_new_ideal(model: &Model, name: &Label) -> Result<()> {
     if model.rv_ideal_named(&name.text).is_some() {
         return Err(Error::new(
@@ -20922,6 +24275,192 @@ struct Checker<'a> {
     locals: Vec<(String, TypeId)>,
 }
 
+macro_rules! adams_expression {
+    () => {
+        ExprForm::CobarWord(..)
+            | ExprForm::MCobarWord(..)
+            | ExprForm::RMCobarWord(..)
+            | ExprForm::RhoLocWord(..)
+            | ExprForm::RhoLocOperation(..)
+            | ExprForm::RhoGenerator(..)
+            | ExprForm::RhoOperation(..)
+            | ExprForm::RhoMinOperation(..)
+            | ExprForm::RhoShift(..)
+            | ExprForm::RealComplex(..)
+            | ExprForm::RealRhoOperation(..)
+            | ExprForm::RhoNull(..)
+            | ExprForm::RealMassey(..)
+            | ExprForm::RealMasseyNull(..)
+            | ExprForm::RealTripleClass(..)
+            | ExprForm::TauShift(..)
+            | ExprForm::Realize(..)
+            | ExprForm::PCobarWord(..)
+            | ExprForm::PScale(..)
+            | ExprForm::PExtGenerator(..)
+            | ExprForm::PExtAnGenerator(..)
+            | ExprForm::PMayGenerator(..)
+            | ExprForm::PMayAnGenerator(..)
+            | ExprForm::PCeAnGenerator(..)
+            | ExprForm::RealBarTerm(..)
+            | ExprForm::RealExtension(..)
+            | ExprForm::RhoProductNull(..)
+            | ExprForm::RealBar(..)
+            | ExprForm::RMExtGenerator(..)
+            | ExprForm::RealRhoGenerator(..)
+            | ExprForm::MExtGenerator(..)
+            | ExprForm::ExtGenerator(..)
+            | ExprForm::ExtAnGenerator(..)
+            | ExprForm::RestrictAlgebra(..)
+            | ExprForm::CobarCup(..)
+            | ExprForm::ExtSquare(..)
+            | ExprForm::Nakamura(..)
+            | ExprForm::MayLiftTo(..)
+            | ExprForm::XExtGenerator(..)
+            | ExprForm::MapExtGenerator(..)
+            | ExprForm::MapExtIdentity(..)
+            | ExprForm::MapWord(..)
+    };
+}
+
+macro_rules! singer_expression {
+    () => {
+        ExprForm::SingerHochTower(..)
+            | ExprForm::SingerHochPageGenerator(..)
+            | ExprForm::SingerHochPageOperation(..)
+            | ExprForm::SingerRelGenerator(..)
+            | ExprForm::SingerWindowOperation(..)
+            | ExprForm::SingerHochGenerator(..)
+            | ExprForm::SingerHochTertiary(..)
+            | ExprForm::SingerHochOperation(..)
+            | ExprForm::SingerHochCup(..)
+            | ExprForm::SingerHHMasseyOrigin(..)
+            | ExprForm::SingerHHMasseyCandidate(..)
+            | ExprForm::SingerGenerator(..)
+            | ExprForm::SingerUnary(..)
+            | ExprForm::SingerCoherence(..)
+            | ExprForm::SingerHigherContains(..)
+            | ExprForm::SingerRepaired(..)
+            | ExprForm::SingerQuarticCount(..)
+            | ExprForm::SingerQuarticSelect(..)
+            | ExprForm::SingerHigher(..)
+            | ExprForm::SingerProduct(..)
+            | ExprForm::SingerProductNull(..)
+            | ExprForm::SingerSymmetry(..)
+            | ExprForm::RvSinger(..)
+    };
+}
+
+macro_rules! local_arithmetic_expression {
+    () => {
+        ExprForm::QpQuadElement(..)
+            | ExprForm::QpQuadUnary(..)
+            | ExprForm::QpQuadSpecialize(..)
+            | ExprForm::CMPi(..)
+            | ExprForm::CMTerm(..)
+            | ExprForm::CMUnary(..)
+            | ExprForm::UnramElement(..)
+            | ExprForm::UnramUnary(..)
+    };
+}
+
+macro_rules! eab_expression {
+    () => {
+        ExprForm::EAbTerm(..)
+            | ExprForm::EAbEuler(..)
+            | ExprForm::EAbOperation(..)
+            | ExprForm::EAbParabolicGenerator(..)
+            | ExprForm::EAbIsParabolic(..)
+            | ExprForm::EAbEssentialGenerator(..)
+            | ExprForm::EAbEssential(..)
+            | ExprForm::EAbTwObstructionLift(..)
+            | ExprForm::EAbHGenerator(..)
+            | ExprForm::EAbHOperation(..)
+            | ExprForm::EAbPullback(..)
+            | ExprForm::EAbMapLiteral(..)
+            | ExprForm::EAbMapId(..)
+            | ExprForm::EAbMapAt(..)
+            | ExprForm::EAbMapOperation(..)
+            | ExprForm::EAbCup(..)
+            | ExprForm::EAbSphereGenerator(..)
+            | ExprForm::EAbSpherePack(..)
+            | ExprForm::EAbSphereOperation(..)
+            | ExprForm::EAbBiGenerator(..)
+            | ExprForm::EAbBiTerm(..)
+            | ExprForm::EAbBiOperation(..)
+            | ExprForm::EAbBiTransgression(..)
+            | ExprForm::EAbBiGauge(..)
+    };
+}
+
+macro_rules! dickson_expression {
+    () => {
+        ExprForm::ParDicksonMonomial(..)
+            | ExprForm::ParDicksonMul(..)
+            | ExprForm::ParDicksonUnary(..)
+            | ExprForm::DicksonMonomial(..)
+            | ExprForm::DicksonMul(..)
+            | ExprForm::DicksonUnary(..)
+            | ExprForm::DicksonMargGen(..)
+            | ExprForm::DicksonMargOp(..)
+    };
+}
+
+fn named_external_products<'a>(
+    names: &'a [Label; 2],
+    products: &'a [([Rc<str>; 2], Rc<external::Product>); 2],
+) -> [morphisms::external::NamedProduct<'a>; 2] {
+    std::array::from_fn(|i| morphisms::external::NamedProduct {
+        name: &names[i].text,
+        factors: &products[i].0,
+        object: &products[i].1,
+    })
+}
+
+macro_rules! eab_tw_expression {
+    () => {
+        ExprForm::EAbTwCross(..) | ExprForm::EAbTwTor(..)
+            | ExprForm::EAbTwGenerator(..)
+            | ExprForm::EAbTwEmbed(..)
+            | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwDefTransfer(..)
+            | ExprForm::EAbTwGaugeTransport(..)
+            | ExprForm::EAbTwGauge(..)
+            | ExprForm::EAbTwBaseLiteral(..) | ExprForm::EAbTwBaseMap(..) | ExprForm::EAbTwBaseId(..)
+            | ExprForm::EAbTwBaseUnary(..) | ExprForm::EAbTwBaseBinary(..)
+            | ExprForm::EAbTwMultiDef(..)
+            | ExprForm::EAbTwMultiOp(..)
+            | ExprForm::EAbTwMultiExtend(..)
+            | ExprForm::EAbTwMultiExternal(..) | ExprForm::EAbTwMultiExternalIso(..) | ExprForm::EAbTwMultiBaseMap(..)
+            | ExprForm::EAbTwDef(..)
+            | ExprForm::EAbTwDefUnary(..)
+            | ExprForm::EAbTwDefBinary(..)
+            | ExprForm::EAbTwTodaBase(..)
+            | ExprForm::EAbTwTodaCandidate(..)
+            | ExprForm::EAbTwHomId(..)
+            | ExprForm::EAbTwHomEntry(..)
+            | ExprForm::EAbTwExtGen(..)
+            | ExprForm::EAbDefId(..)
+            | ExprForm::EAbDefGen(..)
+            | ExprForm::EAbDefSeries(..)
+            | ExprForm::EAbDefOperation(..)
+            | ExprForm::EAbDefCompose(..)
+            | ExprForm::EAbTwHomUnary(..)
+            | ExprForm::EAbTwHomBinary(..)
+            | ExprForm::EAbTwHomExternal(..) | ExprForm::EAbTwMonoidalMap(..)
+            | ExprForm::EAbTwOctMap(..)
+            | ExprForm::EAbTwMorseTransfer(..)
+            | ExprForm::EAbTwPerturbationMap(..)
+            | ExprForm::EAbTwMorseMap(..)
+            | ExprForm::EAbTwFiberCanonical(..)
+            | ExprForm::EAbTwFiberGauge(..)
+            | ExprForm::EAbTwTop(..)
+            | ExprForm::EAbTwPageGenerator(..)
+            | ExprForm::EAbTwPageOperation(..)
+            | ExprForm::EAbTwPageMap(..)
+            | ExprForm::EAbTwHidden(..)
+    };
+}
+
 macro_rules! rank_arithmetic_expression {
     () => {
         ExprForm::HeckeBasis(..)
@@ -20934,6 +24473,16 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::WzwScale(..)
             | ExprForm::LensTv(..)
             | ExprForm::WzwTv(..)
+            | ExprForm::PlumbWeight(..)
+            | ExprForm::PlumbSquare(..)
+            | ExprForm::PlumbBorel(..)
+            | ExprForm::PlumbTateRank(..)
+            | ExprForm::PlumbBorelTransferEntry(..)
+            | ExprForm::PlumbCorrection(..)
+            | ExprForm::PlumbPersistentRank(..)
+            | ExprForm::PlumbInvolutiveRank(..)
+            | ExprForm::PlumbPage(..)
+            | ExprForm::PlumbEuler(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -21174,6 +24723,14 @@ impl Checker<'_> {
             }
             TypeForm::CobarAn(n, s, t) => self.model.profile_cobar_type(Profile::An(n), s, t),
             TypeForm::Ext(s, t) => self.model.ext_type(s, t),
+            TypeForm::SingerHochPage(grade) => self.model.singer_hoch_page_type(grade),
+            TypeForm::SingerHoch(grade, cohomology) => {
+                self.model.singer_hoch_type(grade, cohomology)
+            }
+            TypeForm::SingerRelHH(grade) => self.model.singer_relative_type(grade),
+            TypeForm::Singer(rank, degree) => {
+                self.model.singer_type(singer::Grade::new(rank, degree)?)
+            }
             TypeForm::ExtAn(n, s, t) => self.model.profile_ext_type(Profile::An(n), s, t),
             TypeForm::XExt(base, s, t) => {
                 let base = self.ty(*base)?;
@@ -21687,6 +25244,88 @@ impl Checker<'_> {
             }
             TypeForm::CurveDiff(family, cover, modulus) => {
                 self.model.rv_curve_diff_type(family, &cover, modulus)
+            }
+            TypeForm::EAbSphere(spec, class) => {
+                let grade = sphere_grade(self.model, spec)?;
+                self.model.eab_sphere_type(grade, class)
+            }
+            TypeForm::EAbH(indices, degree, twist) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.eab_h_type(eab::Grade::new(indices, degree, twist)?)
+            }
+            TypeForm::EAbMap(spec) => {
+                let grade = eab_map_grade(self.model, *spec)?;
+                self.model.eab_map_type(grade)
+            }
+            TypeForm::EAbBi(spec, cohomology) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                self.model.eab_bi_type(grade, cohomology)
+            }
+            TypeForm::EAbTwPage(spec) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                self.model.eab_tw_page_type(grade)
+            }
+            TypeForm::EAbTwSlice(spec, cohomology) => {
+                let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
+                self.model.eab_tw_slice_type(grade, cohomology)
+            }
+            TypeForm::EAbTwGauge(object, character, order) => {
+                let grade = self.model.eab_tw_def_grade(&object, character, order)?;
+                self.model.eab_tw_gauge_type(grade)
+            }
+            TypeForm::EAbTwBasePoly(base, character) => {
+                self.model.eab_tw_monomial(&base)?;
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: base.text.into(), character })
+            }
+            TypeForm::EAbTwBaseMap(source, target) => {
+                self.model.eab_tw_monomial(&source)?;
+                self.model.eab_tw_monomial(&target)?;
+                self.model.eab_tw_base_map_type(tw_base::Grade { source: source.text.into(), target: target.text.into() })
+            }
+            TypeForm::EAbTwMultiDef(object, base) => {
+                let grade = self.model.eab_tw_multi_grade(&object, &base)?;
+                self.model.eab_tw_multi_type(grade)
+            }
+            TypeForm::EAbTwDef(object, character, order) => {
+                let grade = self.model.eab_tw_def_grade(&object, character, order)?;
+                self.model.eab_tw_def_type(grade)
+            }
+            TypeForm::EAbDefHom(spec, class) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                self.model.eab_def_hom_type(grade, class)
+            }
+            TypeForm::EAbTwHom(spec, cohomology) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                self.model.eab_tw_hom_type(grade, cohomology)
+            }
+            TypeForm::EAbTw(spec, cohomology) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                self.model.eab_tw_type(grade, cohomology)
+            }
+            TypeForm::EAbCochain(indices, degree, twist) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.eab_cochain_type(eab::Grade::new(indices, degree, twist)?)
+            }
+            TypeForm::DicksonMarg(indices, k, degree) => {
+                let grade = self.dickson_margolis_grade(indices, k, degree)?;
+                self.model.dickson_margolis_type(grade)
+            }
+            TypeForm::ParDickson(indices, chi, degree) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model
+                    .par_dickson_type(dickson::parabolic::Grade::new(indices, chi, degree)?)
+            }
+            TypeForm::Dickson(indices, degree) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model
+                    .dickson_type(dickson::Grade::new(indices, degree)?)
             }
             TypeForm::RVPoly(selected, degree) => {
                 let selected = q_koszul::indices(self.model, selected)?;
@@ -22282,8 +25921,14 @@ impl Checker<'_> {
         self.model.spend(1)?;
         // Keep the checker frames for distinct expression families separate.
         match expr {
+            eab_expression!() => self.expr_eab(expr),
+            dickson_expression!() => self.expr_dickson(expr),
+            eab_tw_expression!() => self.expr_eab_tw(expr),
             rank_arithmetic_expression!() => self.expr_rank_arithmetic(expr),
             bp_expression!() => self.expr_bp(expr, span),
+            adams_expression!() => self.expr_adams(expr, span),
+            singer_expression!() => self.expr_singer(expr),
+            local_arithmetic_expression!() => self.expr_local_arithmetic(expr, span),
             expr => self.expr_regular(expr, span),
         }
     }
@@ -22565,7 +26210,26 @@ impl Checker<'_> {
                     Kind::RVBar(..) | Kind::RVBarDual(..) => Value::RVBar([].into()),
                     Kind::RVKoszul(..) => Value::RVKoszul([].into()),
                     Kind::RVTor(..) => cohomology::zero(),
+                    Kind::ParDickson(..) => Value::ParDickson([].into()),
+                    Kind::Dickson(..) => Value::Dickson([].into()),
+                    Kind::DicksonMarg(..) => Value::Class([].into()),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
+                    Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
+                    Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbTwHom(..) => Value::EAbTwHom(Rc::default()),
+                    Kind::EAbTwBasePoly(..) => Value::EAbTwBasePoly(Rc::default()),
+                    Kind::EAbDefHom(..) => Value::EAbDefHom(Rc::default()),
+                    Kind::EAbDefExt(..) => Value::EAbDefExt(Rc::default()),
+                    Kind::EAbTwExt(..) => Value::EAbTwExt(Rc::default()),
+                    Kind::EAbTwSliceCochain(..) => Value::EAbTwCochain(Rc::default()),
+                    Kind::EAbTwSliceH(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbTwPage(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbCochain(..) => Value::EAbCochain([].into()),
+                    Kind::EAbH(..) => Value::EAbH(Rc::default()),
+                    Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
+                    Kind::EAbSphereCochain(..) => Value::EAbSphereCochain(Rc::default()),
+                    Kind::EAbBiCochain(..) => Value::EAbBiCochain(Rc::default()),
+                    Kind::EAbBiH(..) => Value::EAbBiH(Rc::default()),
                     Kind::ASDeRham(..) => Value::ASDeRham([].into()),
                     Kind::BinaryScalar(..) => Value::BinaryScalar(0),
                     Kind::Convolution(..) | Kind::Parabolic(..) | Kind::DiskHom(..) => odd_ext::zero(),
@@ -22752,6 +26416,9 @@ impl Checker<'_> {
                     Kind::RvTl(..) => rv_tl::zero(),
                     Kind::RVWzw(..) => rv_wzw::zero(),
                     Kind::RVLaurent(..) => rv_laurent::zero(),
+                    Kind::SingerHoch(..) | Kind::SingerHH(..) | Kind::SingerHochPage(..) => cohomology::zero(),
+                    Kind::SingerRelHH(..) => cohomology::zero(),
+                    Kind::Singer(..) => cohomology::zero(),
                     Kind::Cohomology(..) | Kind::Stable(..) | Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) | Kind::XExt(..) | Kind::MapExt(..) | Kind::May(..) | Kind::MayAn(..) | Kind::MapMay(..) | Kind::CeAn(..) => {
                         cohomology::zero()
                     }
@@ -22786,295 +26453,6 @@ impl Checker<'_> {
                     .map_err(|error| error.at(at))?;
                 let ty = self.model.cobar_type(s, t)?;
                 Ok((ty, TypedForm::Coact(n, index, Box::new(input))))
-            }
-            ExprForm::CobarWord(factors) => {
-                let ((s, t), value) = cobar::literal(self.model, factors)?;
-                let ty = self.model.cobar_type(s, t)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MCobarWord(coefficient, factors) => {
-                let (grade, value) = motivic::literal(self.model, coefficient, factors)?;
-                let ty = self.model.mcobar_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RMCobarWord(rho, tau, factors) => {
-                let (grade, value) = real_motivic::literal(self.model, rho, tau, factors)?;
-                let ty = self.model.real_cobar_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoLocWord(t, vertex, factors) => {
-                let (grade, value) = rho_localized::literal(self.model, t, vertex, factors)?;
-                let ty = self.model.rho_loc_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoLocOperation(operation, input) => {
-                let input = self.expr(*input)?;
-                let ty = match operation {
-                    RhoLocOp::Localize => {
-                        let Kind::RMCobar(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "an RMCobar cochain",
-                            ));
-                        };
-                        self.model.rho_loc_type(grade)?
-                    }
-                    RhoLocOp::Section(t) => {
-                        let Kind::Cobar(s, k) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a classical Cobar cochain",
-                            ));
-                        };
-                        self.model
-                            .rho_loc_type(rho_localized::section_grade(s, t, k)?)?
-                    }
-                    RhoLocOp::Project => match *self.model.kind(input.ty) {
-                        Kind::RhoLoc(grade) => self
-                            .model
-                            .cobar_type(grade.s, rho_localized::classical_degree(grade)?)?,
-                        Kind::RMExt(grade) => self
-                            .model
-                            .ext_type(grade.s, rho_localized::classical_degree(grade)?)?,
-                        _ => {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoLoc cochain or RMExt class",
-                            ))
-                        }
-                    },
-                    RhoLocOp::Homotopy => {
-                        let Kind::RhoLoc(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoLoc cochain",
-                            ));
-                        };
-                        let previous = grade.previous().ok_or_else(|| {
-                            Error::plain("rhoHomotopy requires positive cobar length")
-                        })?;
-                        self.model.rho_loc_type(previous)?
-                    }
-                };
-                Ok((ty, TypedForm::RhoLocOperation(operation, Box::new(input))))
-            }
-            ExprForm::RhoGenerator(grade, index, at) => {
-                let ty = self.model.rho_page_type(grade)?;
-                let rank = self.model.rho_page(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoOperation(operation, input) => {
-                let input = self.expr(*input)?;
-                let ty = match operation {
-                    RhoOp::Class(r, f) => {
-                        let Kind::RMCobar(chain) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "an RMCobar cochain",
-                            ));
-                        };
-                        self.model.rho_page_type(rho_bock::Grade { chain, r, f })?
-                    }
-                    _ => {
-                        let Kind::RhoBock(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoBock class",
-                            ));
-                        };
-                        match operation {
-                            RhoOp::Representative => self.model.real_cobar_type(grade.chain)?,
-                            RhoOp::Differential => {
-                                self.model.rho_page_type(grade.differential()?)?
-                            }
-                            RhoOp::Next => self.model.rho_page_type(grade.next()?)?,
-                            RhoOp::Previous => self.model.rho_page_type(grade.previous()?)?,
-                            RhoOp::Class(..) => unreachable!(),
-                        }
-                    }
-                };
-                Ok((ty, TypedForm::RhoOperation(operation, Box::new(input))))
-            }
-            ExprForm::RhoMinOperation(op, input) => {
-                let input = self.expr(*input)?;
-                let (grade, ty) = self.rho_min_result(op, &input)?;
-                Ok((ty, TypedForm::RhoMinOperation(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoShift(power, input) => {
-                let input = self.expr(*input)?;
-                if let Kind::RhoLoc(grade) = *self.model.kind(input.ty) {
-                    let ty = self
-                        .model
-                        .rho_loc_type(rho_localized::shift(grade, power)?)?;
-                    return Ok((ty, TypedForm::MotivicCast(Box::new(input))));
-                }
-                if let Kind::RhoMin(grade) = *self.model.kind(input.ty) {
-                    let power = usize::try_from(power).map_err(|_| {
-                        Error::plain("rhoShift on RhoMin requires an unsigned exponent")
-                    })?;
-                    let ty = self
-                        .model
-                        .rho_min_type(real_motivic::shifted(grade, power)?)?;
-                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
-                }
-                let truncated = match *self.model.kind(input.ty) {
-                    Kind::RMRhoExt(grade) => Some((true, grade)),
-                    Kind::RMRhoCobar(grade) => Some((false, grade)),
-                    _ => None,
-                };
-                if let Some((is_class, grade)) = truncated {
-                    let power = usize::try_from(power).map_err(|_| {
-                        Error::plain("rhoShift on a rho truncation requires an unsigned exponent")
-                    })?;
-                    let shifted = real_rho::Grade {
-                        chain: real_motivic::shifted(grade.chain, power)?,
-                        ..grade
-                    };
-                    let ty = if is_class {
-                        self.model.real_rho_ext_type(shifted)?
-                    } else {
-                        self.model.real_rho_cobar_type(shifted)?
-                    };
-                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
-                }
-                let grade = self.real_grade(&input, "rhoShift")?;
-                let power = usize::try_from(power).map_err(|_| {
-                    let label = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
-                        "RMExt"
-                    } else {
-                        "RMCobar"
-                    };
-                    Error::plain(format!("rhoShift on {label} requires an unsigned exponent"))
-                })?;
-                let shifted = real_motivic::shifted(grade, power)?;
-                let ty = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
-                    self.model.rmext_type(shifted)?
-                } else {
-                    self.model.real_cobar_type(shifted)?
-                };
-                Ok((ty, TypedForm::RhoShift(power, Box::new(input))))
-            }
-            ExprForm::RealComplex(input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::RMCobar(grade) => self.model.mcobar_type(grade)?,
-                    Kind::RMExt(grade) => self.model.mext_type(grade)?,
-                    Kind::RMRhoCobar(grade) => self.model.mcobar_type(grade.chain)?,
-                    Kind::RMRhoExt(grade) => self.model.mext_type(grade.chain)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "realComplex",
-                            "an RMCobar cochain or RMExt class, or a rho truncation of either",
-                        ))
-                    }
-                };
-                Ok((ty, TypedForm::RealComplex(Box::new(input))))
-            }
-            ExprForm::RealRhoOperation(op, input) => {
-                let input = self.expr(*input)?;
-                let (ty, grade) = self.real_rho_result(op, &input)?;
-                Ok((ty, TypedForm::RealRhoOperation(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoNull(power, input) => {
-                let input = self.expr(*input)?;
-                let grade = self.real_grade(&input, "rhoNull")?;
-                let previous = grade
-                    .previous()
-                    .ok_or_else(|| Error::plain("rhoNull requires positive cobar length"))?;
-                let ty = self
-                    .model
-                    .real_cobar_type(real_motivic::shifted(previous, power)?)?;
-                Ok((ty, TypedForm::RhoNull(power, Box::new(input))))
-            }
-            ExprForm::RealMassey(coset, inputs) => {
-                let name = if coset { "rmTriple" } else { "rmMassey" };
-                let [a, b, c] = *inputs;
-                let inputs = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
-                let [a, b, c] = inputs.each_ref();
-                let layout = real_massey::Layout::new([
-                    self.real_grade(a, name)?,
-                    self.real_grade(b, name)?,
-                    self.real_grade(c, name)?,
-                ])?;
-                let ty = if coset {
-                    self.model.rm_triple_type(layout.target)?
-                } else {
-                    self.model.real_cobar_type(layout.target)?
-                };
-                Ok((ty, TypedForm::RealMassey(coset, layout, Box::new(inputs))))
-            }
-            ExprForm::RealMasseyNull(inputs) => {
-                let [left, right] = *inputs;
-                let left = self.expr(left)?;
-                let right = self.expr(right)?;
-                let grade = self
-                    .real_grade(&left, "rmMasseyNull")?
-                    .product(self.real_grade(&right, "rmMasseyNull")?)?;
-                let previous = grade.previous().ok_or_else(|| {
-                    Error::new(span, "rmMasseyNull requires positive total cobar length")
-                })?;
-                let ty = self.model.real_cobar_type(previous)?;
-                Ok((
-                    ty,
-                    TypedForm::RealMasseyNull(grade, Box::new([left, right])),
-                ))
-            }
-            ExprForm::RealTripleClass(index, input) => {
-                let input = self.expr(*input)?;
-                let name = if index.is_some() {
-                    "rmTripleDir"
-                } else {
-                    "rmTripleBase"
-                };
-                let grade = self.rm_triple_grade(&input, name)?;
-                let ty = self.model.rmext_type(grade)?;
-                Ok((ty, TypedForm::RealTripleClass(index, Box::new(input))))
-            }
-            ExprForm::TauShift(power, input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::MCobar(grade) => self.model.mcobar_type(grade.shift(power)?)?,
-                    Kind::MExt(grade) => self.model.mext_type(grade.shift(power)?)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "tauShift",
-                            "an MCobar cochain or MExt class",
-                        ));
-                    }
-                };
-                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
-            }
-            ExprForm::Realize(input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::MCobar(grade) => {
-                        self.model.cobar_type(grade.s, grade.classical_degree()?)?
-                    }
-                    Kind::MExt(grade) => self.model.ext_type(grade.s, grade.classical_degree()?)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "realize",
-                            "an MCobar cochain or MExt class",
-                        ));
-                    }
-                };
-                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
-            }
-            ExprForm::PCobarWord(p, factors) => {
-                let prime = Prime::new(self.model, p)?;
-                let ((s, t), value) = odd_cobar::literal(self.model, prime, factors)?;
-                let ty = self.model.pcobar_type(prime, s, t)?;
-                Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::RvHHToMixed(name, f, input) => {
                 let input = self.expr(*input)?;
@@ -23993,277 +27371,6 @@ impl Checker<'_> {
                     TypedForm::SheafOperation(operation, data, degree, Box::new(input)),
                 ))
             }
-            ExprForm::PScale(scalar, expression) => {
-                let value = self.expr(*expression)?;
-                let p = match *self.model.kind(value.ty) {
-                    Kind::PCobar(p, ..)
-                    | Kind::PCobarAn(p, ..)
-                    | Kind::PExt(p, ..)
-                    | Kind::PExtAn(p, ..)
-                    | Kind::PMay(p, ..)
-                    | Kind::PMayAn(p, ..)
-                    | Kind::PCeAn(p, ..)
-                    | Kind::ASOddDiff(_, p)
-                    | Kind::ASTwoDiff(_, p)
-                    | Kind::ASOddDeRham(_, p)
-                    | Kind::ASOddTate(_, p, _) | Kind::DiskHom(_,_,p) | Kind::Parabolic(_,_,p) | Kind::Convolution(_,_,p) => p,
-                    Kind::MixedChain(grade, _) | Kind::MixedHomology(grade) => self.model.mixed_complex(grade.complex).prime,
-                    Kind::MixedMinimum(grade,_) => self.model.mixed_minimal(grade.minimal).prime(),
-                    Kind::MixedPage(grade) => self.model.mixed_complex(grade.chain.complex).prime,
-                    Kind::BPPage(grade) => Prime::validated(grade.shape.prime),
-                    Kind::BPVPage(grade) => grade.prime(),
-                    Kind::BPModExt(grade) => grade.prime(),
-                    _ => return Err(self.invalid_operand(
-                        &value,
-                        "pscale",
-                        "a PCobar cochain, PExt class, PMay class, PCEAn class, BP page class, mod-p BP Ext class, or mixed complex chain or page class",
-                    )),
-                };
-                Ok((value.ty, TypedForm::PScale(p, scalar, Box::new(value))))
-            }
-            ExprForm::PExtGenerator(p, s, t, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.odd_ext_type(prime, s, t)?;
-                let rank = self.model.odd_ext(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PExtAnGenerator(p, n, s, t, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self
-                    .model
-                    .profile_odd_ext_type(prime, Profile::An(n), s, t)?;
-                let rank = self.model.odd_ext(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PMayGenerator(p, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.pmay_type(prime, r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PMayAnGenerator(p, n, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self
-                    .model
-                    .profile_pmay_type(prime, Profile::An(n), r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PCeAnGenerator(p, n, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.pce_type(prime, n, r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RealBarTerm(grade, index, at) => {
-                let group = real_extensions::bars(self.model, grade)?;
-                group
-                    .get(index)
-                    .and_then(|bar| bar.exponent_at(grade.t))
-                    .map_err(|error| error.at(at))?;
-                let ty = self.model.rmbar_type(grade)?;
-                self.model.allocate(1)?;
-                Ok((ty, TypedForm::Constant(Value::Class([index].into()))))
-            }
-            ExprForm::RealExtension(op, input) => {
-                let input = self.expr(*input)?;
-                let grade = match op {
-                    RealExtOp::Class | RealExtOp::Lift => {
-                        let Kind::RMBar(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                op.name(),
-                                "RMBar coordinates",
-                            ));
-                        };
-                        grade
-                    }
-                    _ => self.rmext_grade(&input, op.name())?,
-                };
-                let ty = match op {
-                    RealExtOp::Coordinates => self.model.rmbar_type(grade)?,
-                    RealExtOp::Class => self.model.rmext_type(grade)?,
-                    RealExtOp::Lift => self.model.real_cobar_type(grade)?,
-                    RealExtOp::Divide(power) => self
-                        .model
-                        .rmext_type(real_extensions::quotient_grade(grade, power)?)?,
-                    RealExtOp::Edge(r, f) => self
-                        .model
-                        .rho_page_type(real_extensions::edge_grade(grade, r, f)?)?,
-                };
-                Ok((ty, TypedForm::RealExtension(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoProductNull(power, inputs) => {
-                let [a, b] = *inputs;
-                let a = self.expr(a)?;
-                let b = self.expr(b)?;
-                let grade = self
-                    .rmext_grade(&a, "rhoProductNull")?
-                    .product(self.rmext_grade(&b, "rhoProductNull")?)?;
-                real_extensions::quotient_grade(grade, power)?;
-                let previous = grade.previous().ok_or_else(|| {
-                    Error::new(span, "rhoProductNull requires positive total cobar length")
-                })?;
-                let ty = self.model.real_cobar_type(previous)?;
-                Ok((ty, TypedForm::RhoProductNull(power, Box::new([a, b]))))
-            }
-            ExprForm::RealBar(op, s, k, index, at) => {
-                let group = self.model.real_bars(s, k)?;
-                let bar = group.get(index).map_err(|error| error.at(at))?;
-                let ty = match op {
-                    RealBarOp::Generator => self.model.rmext_type(bar.grade(s, k)?)?,
-                    RealBarOp::Representative => self.model.real_cobar_type(bar.grade(s, k)?)?,
-                    RealBarOp::Witness => self.model.real_cobar_type(bar.witness_grade(s, k)?)?,
-                };
-                Ok((ty, TypedForm::RealBar(op, s, k, index)))
-            }
-            ExprForm::RMExtGenerator(grade, index, at) => {
-                let ty = self.model.rmext_type(grade)?;
-                let rank = self.model.real_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RealRhoGenerator(grade, index, at) => {
-                let ty = self.model.real_rho_ext_type(grade)?;
-                let rank = self.model.real_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MExtGenerator(grade, index, at) => {
-                let ty = self.model.mext_type(grade)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::ExtGenerator(s, t, index, at) => {
-                let ty = self.model.ext_type(s, t)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::ExtAnGenerator(n, s, t, index, at) => {
-                let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RestrictAlgebra(n, value) => {
-                let value = self.expr(*value)?;
-                let kind = self.model.kind(value.ty);
-                let target = Profile::An(n);
-                let ty = if let Some((source, r, s, t, f)) = kind.may_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_may_type(target, r, s, t, f)?
-                } else if let Some((prime, source, r, s, t, f)) = kind.pmay_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_pmay_type(prime, target, r, s, t, f)?
-                } else if let Some((source, s, t)) = kind.cobar_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_cobar_type(target, s, t)?
-                } else if let Some((source, s, t)) = kind.ext_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_ext_type(target, s, t)?
-                } else if let Some((p, source, s, t)) = kind.pcobar_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_pcobar_type(p, target, s, t)?
-                } else if let Some((p, source, s, t)) = kind.pext_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_odd_ext_type(p, target, s, t)?
-                } else {
-                    return Err(self.invalid_operand(
-                        &value,
-                        "resA",
-                        "a cobar cochain or Ext class, or a May class",
-                    ));
-                };
-                Ok((ty, TypedForm::RestrictAlgebra(target, Box::new(value))))
-            }
-            ExprForm::CobarCup(i, left, right) => {
-                let left = self.expr(*left)?;
-                let right = self.expr(*right)?;
-                let (profile, s, t) = self.profile_cobar_bidegree(&left, "cCup")?;
-                let (other, u, v) = self.profile_cobar_bidegree(&right, "cCup")?;
-                require_profile(profile, other, "cCup", right.span)?;
-                let (length, degree) = cobar_squares::cup_bidegree(i, (s, t), (u, v))?;
-                let ty = self.model.profile_cobar_type(profile, length, degree)?;
-                Ok((
-                    ty,
-                    TypedForm::CobarCup(profile, i, Box::new(left), Box::new(right)),
-                ))
-            }
-            ExprForm::ExtSquare(k, value) => {
-                let value = self.expr(*value)?;
-                let (profile, s, t) = self
-                    .model
-                    .kind(value.ty)
-                    .ext_grade()
-                    .ok_or_else(|| self.invalid_operand(&value, "extSq", "an Ext class"))?;
-                let (length, degree) = cobar_squares::square_bidegree(k, s, t)?;
-                let ty = self.model.profile_ext_type(profile, length, degree)?;
-                Ok((ty, TypedForm::ExtSquare(k, Box::new(value))))
-            }
-            ExprForm::Nakamura(k, value) => {
-                let value = self.expr(*value)?;
-                let (profile, s, t) = self.profile_cobar_bidegree(&value, "cNakamura")?;
-                let (s, t) = nakamura::bidegree(k, s, t)?;
-                let ty = self.model.profile_cobar_type(profile, s, t)?;
-                Ok((ty, TypedForm::Nakamura(k, Box::new(value))))
-            }
-            ExprForm::MayLiftTo(r, f, value) => {
-                let value = self.expr(*value)?;
-                let kind = self.model.kind(value.ty);
-                if kind.cobar_grade().is_none() && !matches!(kind, Kind::MapCobar(..)) {
-                    return Err(self.invalid_operand(
-                        &value,
-                        "mayLiftTo",
-                        "a mod-two cobar cochain",
-                    ));
-                }
-                Ok((value.ty, TypedForm::MayLiftTo(r, f, Box::new(value))))
-            }
-            ExprForm::XExtGenerator(base, s, t, index, at) => {
-                let base = self.ty(base)?;
-                let ty = self.model.xext_type(base, s, t)?;
-                let rank = self.model.xext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapExtGenerator(endpoints, s, t, index, at) => {
-                let [source, target] = *endpoints;
-                let source = self.ty(source)?;
-                let target = self.ty(target)?;
-                let ty = self.model.map_ext_type(source, target, s, t)?;
-                let rank = self.model.map_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapExtIdentity(base) => {
-                let base = self.ty(base)?;
-                let ty = self.model.map_ext_type(base, base, 0, 0)?;
-                let value = map_ext::identity(self.model, ty)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapWord(endpoints, input) => {
-                let [source, target] = *endpoints;
-                let source_ty = self.ty(source.base)?;
-                let target_ty = self.ty(target.base)?;
-                let input = self.expr(*input)?;
-                let (s, degree) = self.cobar_bidegree(&input, "mword")?;
-                let t = map_cochain::internal_degree(source.degree, target.degree, degree)?;
-                let source =
-                    map_cochain::generator(self.model, source_ty, source.degree, source.index)
-                        .map_err(|error| error.at(source.span))?;
-                let target =
-                    map_cochain::generator(self.model, target_ty, target.degree, target.index)
-                        .map_err(|error| error.at(target.span))?;
-                let ty = self.model.map_cobar_type(source_ty, target_ty, s, t)?;
-                Ok((ty, TypedForm::MapWord(source, target, Box::new(input))))
-            }
             ExprForm::JetTerm(literal) => {
                 let source = self.q_endpoint(literal.source.base)?;
                 let target = self.q_endpoint(literal.target.base)?;
@@ -24448,6 +27555,46 @@ impl Checker<'_> {
                     })?;
                 let ty = self.model.rv_poly_type(selected, degree)?;
                 Ok((ty, TypedForm::RvHasse(orders, Box::new(input))))
+            }
+            ExprForm::RvHit(operation, input) => {
+                use crate::syntax::HitOperation;
+
+                let name = match operation {
+                    HitOperation::Normal => "rvHitNormal",
+                    HitOperation::Lift(_) => "rvHitLift",
+                    HitOperation::Kameko => "rvKameko",
+                };
+                let input = self.expr(*input)?;
+                let (selected, degree) = self.rv_poly_grade(&input, name)?;
+                let width = selected.len();
+                let target_degree = match operation {
+                    HitOperation::Normal => degree,
+                    HitOperation::Lift(power) => rv_poly::hit::lift_degree(degree, power)?,
+                    HitOperation::Kameko => rv_poly::hit::kameko_degree(width, degree)?,
+                };
+                let ty = self.model.rv_poly_type(selected, target_degree)?;
+                Ok((
+                    ty,
+                    TypedForm::RvHit(operation, width, degree, Box::new(input)),
+                ))
+            }
+            ExprForm::RvHitInvariant(selected, degree, index) => {
+                let selected = q_koszul::indices(self.model, selected)?;
+                let space =
+                    rv_poly::hit::invariants::Invariants::build(self.model, selected.len(), degree)?;
+                let polynomial = space.representative(self.model, index)?;
+                let ty = self.model.rv_poly_type(selected, degree)?;
+                let polynomial = rv_poly::persist(self.model, polynomial)?;
+                Ok((ty, TypedForm::Constant(Value::RVPoly(polynomial))))
+            }
+            ExprForm::RvHitInvariantQ(input) => {
+                let input = self.expr(*input)?;
+                let (selected, degree) = self.rv_poly_grade(&input, "rvHitInvariantQ")?;
+                let ty = self.model.named("S").unwrap();
+                Ok((
+                    ty,
+                    TypedForm::RvHitInvariantQ(selected.len(), degree, Box::new(input)),
+                ))
             }
             ExprForm::RvVanish(modulus, point, input) => {
                 let input = self.expr(*input)?;
@@ -24722,87 +27869,6 @@ impl Checker<'_> {
                 let ty = self.model.eo_type(sequence.len())?;
                 let value = eo::persist(self.model, sequence).map_err(|error| error.at(span))?;
                 Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::QpQuadElement(name, a, b, c) => {
-                let ty = self.model.qp_quad_type(&name)?;
-                let value = QuadElement::new(a, b, c).map_err(|error| error.at(span))?;
-                Ok((
-                    ty,
-                    TypedForm::Constant(rv_qp_quad::persist(self.model, value)?),
-                ))
-            }
-            ExprForm::QpQuadUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let field = self.qp_quad_field(&input, operation.name())?;
-                Ok((
-                    input.ty,
-                    TypedForm::QpQuadUnary(field, operation, Box::new(input)),
-                ))
-            }
-            ExprForm::QpQuadSpecialize(name, input) => {
-                let input = self.expr(*input)?;
-                let field = self.qp_quad_field(&input, "rvQpQuadSpecialize")?;
-                let ring = self.model.rv_unram(&name)?;
-                legendre_cm::require_same_prime(field, &ring)?;
-                let ty = self.model.rv_unram_type(&name)?;
-                Ok((
-                    ty,
-                    TypedForm::QpQuadSpecialize(field, ring, Box::new(input)),
-                ))
-            }
-            ExprForm::CMPi(name, exponent) => {
-                let family = self.model.legendre_cm(&name)?;
-                let ty = self.model.qp_quad_type(&name)?;
-                let value = family.pi(self.model, exponent)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::CMTerm(name, exponent, constant, generator) => {
-                let ty = self.model.cm_order_type(&name, exponent)?;
-                let value = legendre_cm::persist(
-                    self.model,
-                    legendre_cm::Element::new(constant, generator),
-                )?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::CMUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let Kind::CMOrder(grade) = self.model.kind(input.ty) else {
-                    return Err(self.invalid_operand(
-                        &input,
-                        operation.name(),
-                        "an integral CM order element",
-                    ));
-                };
-                let name = Label {
-                    text: grade.family.to_string(),
-                    span: input.span,
-                };
-                let ty = match operation {
-                    legendre_cm::Unary::Lift => self.model.qp_quad_type(&name)?,
-                    legendre_cm::Unary::Include(target) => {
-                        legendre_cm::require_inclusion(target, grade.exponent)?;
-                        self.model.cm_order_type(&name, target)?
-                    }
-                    legendre_cm::Unary::Negate => unreachable!(),
-                };
-                Ok((ty, TypedForm::CMUnary(operation, Box::new(input))))
-            }
-            ExprForm::UnramElement(name, coefficients) => {
-                let ring = self.model.rv_unram(&name)?;
-                let ty = self.model.rv_unram_type(&name)?;
-                let value = ring.literal(self.model, coefficients)?;
-                Ok((
-                    ty,
-                    TypedForm::Constant(rv_unram::persist(self.model, value)?),
-                ))
-            }
-            ExprForm::UnramUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let ring = self.unram_ring(&input, operation.name())?;
-                Ok((
-                    input.ty,
-                    TypedForm::UnramUnary(operation, ring, Box::new(input)),
-                ))
             }
             ExprForm::ECMap(expression) => self.ec_map_expression(*expression),
             ExprForm::Elliptic(expression) => self.ec_expression(*expression),
@@ -25876,7 +28942,2814 @@ impl Checker<'_> {
                 let ty = self.model.arrow(domain, range)?;
                 Ok((ty, TypedForm::Sew(charts)))
             }
-            rank_arithmetic_expression!() | bp_expression!() => unreachable!(),
+            eab_tw_expression!()
+            | rank_arithmetic_expression!()
+            | eab_expression!()
+            | bp_expression!()
+            | adams_expression!()
+            | singer_expression!()
+            | dickson_expression!()
+            | local_arithmetic_expression!() => unreachable!(),
+        }
+    }
+
+    fn expr_adams(&mut self, expr: ExprForm, span: Span) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::CobarWord(factors) => {
+                let ((s, t), value) = cobar::literal(self.model, factors)?;
+                let ty = self.model.cobar_type(s, t)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MCobarWord(coefficient, factors) => {
+                let (grade, value) = motivic::literal(self.model, coefficient, factors)?;
+                let ty = self.model.mcobar_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RMCobarWord(rho, tau, factors) => {
+                let (grade, value) = real_motivic::literal(self.model, rho, tau, factors)?;
+                let ty = self.model.real_cobar_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoLocWord(t, vertex, factors) => {
+                let (grade, value) = rho_localized::literal(self.model, t, vertex, factors)?;
+                let ty = self.model.rho_loc_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoLocOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let ty = match operation {
+                    RhoLocOp::Localize => {
+                        let Kind::RMCobar(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "an RMCobar cochain",
+                            ));
+                        };
+                        self.model.rho_loc_type(grade)?
+                    }
+                    RhoLocOp::Section(t) => {
+                        let Kind::Cobar(s, k) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a classical Cobar cochain",
+                            ));
+                        };
+                        self.model
+                            .rho_loc_type(rho_localized::section_grade(s, t, k)?)?
+                    }
+                    RhoLocOp::Project => match *self.model.kind(input.ty) {
+                        Kind::RhoLoc(grade) => self
+                            .model
+                            .cobar_type(grade.s, rho_localized::classical_degree(grade)?)?,
+                        Kind::RMExt(grade) => self
+                            .model
+                            .ext_type(grade.s, rho_localized::classical_degree(grade)?)?,
+                        _ => {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoLoc cochain or RMExt class",
+                            ))
+                        }
+                    },
+                    RhoLocOp::Homotopy => {
+                        let Kind::RhoLoc(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoLoc cochain",
+                            ));
+                        };
+                        let previous = grade.previous().ok_or_else(|| {
+                            Error::plain("rhoHomotopy requires positive cobar length")
+                        })?;
+                        self.model.rho_loc_type(previous)?
+                    }
+                };
+                Ok((ty, TypedForm::RhoLocOperation(operation, Box::new(input))))
+            }
+            ExprForm::RhoGenerator(grade, index, at) => {
+                let ty = self.model.rho_page_type(grade)?;
+                let rank = self.model.rho_page(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let ty = match operation {
+                    RhoOp::Class(r, f) => {
+                        let Kind::RMCobar(chain) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "an RMCobar cochain",
+                            ));
+                        };
+                        self.model.rho_page_type(rho_bock::Grade { chain, r, f })?
+                    }
+                    _ => {
+                        let Kind::RhoBock(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoBock class",
+                            ));
+                        };
+                        match operation {
+                            RhoOp::Representative => self.model.real_cobar_type(grade.chain)?,
+                            RhoOp::Differential => {
+                                self.model.rho_page_type(grade.differential()?)?
+                            }
+                            RhoOp::Next => self.model.rho_page_type(grade.next()?)?,
+                            RhoOp::Previous => self.model.rho_page_type(grade.previous()?)?,
+                            RhoOp::Class(..) => unreachable!(),
+                        }
+                    }
+                };
+                Ok((ty, TypedForm::RhoOperation(operation, Box::new(input))))
+            }
+            ExprForm::RhoMinOperation(op, input) => {
+                let input = self.expr(*input)?;
+                let (grade, ty) = self.rho_min_result(op, &input)?;
+                Ok((ty, TypedForm::RhoMinOperation(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoShift(power, input) => {
+                let input = self.expr(*input)?;
+                if let Kind::RhoLoc(grade) = *self.model.kind(input.ty) {
+                    let ty = self
+                        .model
+                        .rho_loc_type(rho_localized::shift(grade, power)?)?;
+                    return Ok((ty, TypedForm::MotivicCast(Box::new(input))));
+                }
+                if let Kind::RhoMin(grade) = *self.model.kind(input.ty) {
+                    let power = usize::try_from(power).map_err(|_| {
+                        Error::plain("rhoShift on RhoMin requires an unsigned exponent")
+                    })?;
+                    let ty = self
+                        .model
+                        .rho_min_type(real_motivic::shifted(grade, power)?)?;
+                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
+                }
+                let truncated = match *self.model.kind(input.ty) {
+                    Kind::RMRhoExt(grade) => Some((true, grade)),
+                    Kind::RMRhoCobar(grade) => Some((false, grade)),
+                    _ => None,
+                };
+                if let Some((is_class, grade)) = truncated {
+                    let power = usize::try_from(power).map_err(|_| {
+                        Error::plain("rhoShift on a rho truncation requires an unsigned exponent")
+                    })?;
+                    let shifted = real_rho::Grade {
+                        chain: real_motivic::shifted(grade.chain, power)?,
+                        ..grade
+                    };
+                    let ty = if is_class {
+                        self.model.real_rho_ext_type(shifted)?
+                    } else {
+                        self.model.real_rho_cobar_type(shifted)?
+                    };
+                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
+                }
+                let grade = self.real_grade(&input, "rhoShift")?;
+                let power = usize::try_from(power).map_err(|_| {
+                    let label = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
+                        "RMExt"
+                    } else {
+                        "RMCobar"
+                    };
+                    Error::plain(format!("rhoShift on {label} requires an unsigned exponent"))
+                })?;
+                let shifted = real_motivic::shifted(grade, power)?;
+                let ty = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
+                    self.model.rmext_type(shifted)?
+                } else {
+                    self.model.real_cobar_type(shifted)?
+                };
+                Ok((ty, TypedForm::RhoShift(power, Box::new(input))))
+            }
+            ExprForm::RealComplex(input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::RMCobar(grade) => self.model.mcobar_type(grade)?,
+                    Kind::RMExt(grade) => self.model.mext_type(grade)?,
+                    Kind::RMRhoCobar(grade) => self.model.mcobar_type(grade.chain)?,
+                    Kind::RMRhoExt(grade) => self.model.mext_type(grade.chain)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "realComplex",
+                            "an RMCobar cochain or RMExt class, or a rho truncation of either",
+                        ))
+                    }
+                };
+                Ok((ty, TypedForm::RealComplex(Box::new(input))))
+            }
+            ExprForm::RealRhoOperation(op, input) => {
+                let input = self.expr(*input)?;
+                let (ty, grade) = self.real_rho_result(op, &input)?;
+                Ok((ty, TypedForm::RealRhoOperation(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoNull(power, input) => {
+                let input = self.expr(*input)?;
+                let grade = self.real_grade(&input, "rhoNull")?;
+                let previous = grade
+                    .previous()
+                    .ok_or_else(|| Error::plain("rhoNull requires positive cobar length"))?;
+                let ty = self
+                    .model
+                    .real_cobar_type(real_motivic::shifted(previous, power)?)?;
+                Ok((ty, TypedForm::RhoNull(power, Box::new(input))))
+            }
+            ExprForm::RealMassey(coset, inputs) => {
+                let name = if coset { "rmTriple" } else { "rmMassey" };
+                let [a, b, c] = *inputs;
+                let inputs = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
+                let [a, b, c] = inputs.each_ref();
+                let layout = real_massey::Layout::new([
+                    self.real_grade(a, name)?,
+                    self.real_grade(b, name)?,
+                    self.real_grade(c, name)?,
+                ])?;
+                let ty = if coset {
+                    self.model.rm_triple_type(layout.target)?
+                } else {
+                    self.model.real_cobar_type(layout.target)?
+                };
+                Ok((ty, TypedForm::RealMassey(coset, layout, Box::new(inputs))))
+            }
+            ExprForm::RealMasseyNull(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = self
+                    .real_grade(&left, "rmMasseyNull")?
+                    .product(self.real_grade(&right, "rmMasseyNull")?)?;
+                let previous = grade.previous().ok_or_else(|| {
+                    Error::new(span, "rmMasseyNull requires positive total cobar length")
+                })?;
+                let ty = self.model.real_cobar_type(previous)?;
+                Ok((
+                    ty,
+                    TypedForm::RealMasseyNull(grade, Box::new([left, right])),
+                ))
+            }
+            ExprForm::RealTripleClass(index, input) => {
+                let input = self.expr(*input)?;
+                let name = if index.is_some() {
+                    "rmTripleDir"
+                } else {
+                    "rmTripleBase"
+                };
+                let grade = self.rm_triple_grade(&input, name)?;
+                let ty = self.model.rmext_type(grade)?;
+                Ok((ty, TypedForm::RealTripleClass(index, Box::new(input))))
+            }
+            ExprForm::TauShift(power, input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::MCobar(grade) => self.model.mcobar_type(grade.shift(power)?)?,
+                    Kind::MExt(grade) => self.model.mext_type(grade.shift(power)?)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "tauShift",
+                            "an MCobar cochain or MExt class",
+                        ));
+                    }
+                };
+                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
+            }
+            ExprForm::Realize(input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::MCobar(grade) => {
+                        self.model.cobar_type(grade.s, grade.classical_degree()?)?
+                    }
+                    Kind::MExt(grade) => self.model.ext_type(grade.s, grade.classical_degree()?)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "realize",
+                            "an MCobar cochain or MExt class",
+                        ));
+                    }
+                };
+                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
+            }
+            ExprForm::PCobarWord(p, factors) => {
+                let prime = Prime::new(self.model, p)?;
+                let ((s, t), value) = odd_cobar::literal(self.model, prime, factors)?;
+                let ty = self.model.pcobar_type(prime, s, t)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PScale(scalar, expression) => {
+                let value = self.expr(*expression)?;
+                let p = match *self.model.kind(value.ty) {
+                    Kind::PCobar(p, ..)
+                    | Kind::PCobarAn(p, ..)
+                    | Kind::PExt(p, ..)
+                    | Kind::PExtAn(p, ..)
+                    | Kind::PMay(p, ..)
+                    | Kind::PMayAn(p, ..)
+                    | Kind::PCeAn(p, ..)
+                    | Kind::ASOddDiff(_, p)
+                    | Kind::ASTwoDiff(_, p)
+                    | Kind::ASOddDeRham(_, p)
+                    | Kind::ASOddTate(_, p, _) | Kind::DiskHom(_,_,p) | Kind::Parabolic(_,_,p) | Kind::Convolution(_,_,p) => p,
+                    Kind::MixedChain(grade, _) | Kind::MixedHomology(grade) => self.model.mixed_complex(grade.complex).prime,
+                    Kind::MixedMinimum(grade,_) => self.model.mixed_minimal(grade.minimal).prime(),
+                    Kind::MixedPage(grade) => self.model.mixed_complex(grade.chain.complex).prime,
+                    Kind::BPPage(grade) => Prime::validated(grade.shape.prime),
+                    Kind::BPVPage(grade) => grade.prime(),
+                    Kind::BPModExt(grade) => grade.prime(),
+                    _ => return Err(self.invalid_operand(
+                        &value,
+                        "pscale",
+                        "a PCobar cochain, PExt class, PMay class, PCEAn class, BP page class, mod-p BP Ext class, or mixed complex chain or page class",
+                    )),
+                };
+                Ok((value.ty, TypedForm::PScale(p, scalar, Box::new(value))))
+            }
+            ExprForm::PExtGenerator(p, s, t, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.odd_ext_type(prime, s, t)?;
+                let rank = self.model.odd_ext(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PExtAnGenerator(p, n, s, t, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self
+                    .model
+                    .profile_odd_ext_type(prime, Profile::An(n), s, t)?;
+                let rank = self.model.odd_ext(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PMayGenerator(p, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.pmay_type(prime, r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PMayAnGenerator(p, n, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self
+                    .model
+                    .profile_pmay_type(prime, Profile::An(n), r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PCeAnGenerator(p, n, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.pce_type(prime, n, r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RealBarTerm(grade, index, at) => {
+                let group = real_extensions::bars(self.model, grade)?;
+                group
+                    .get(index)
+                    .and_then(|bar| bar.exponent_at(grade.t))
+                    .map_err(|error| error.at(at))?;
+                let ty = self.model.rmbar_type(grade)?;
+                self.model.allocate(1)?;
+                Ok((ty, TypedForm::Constant(Value::Class([index].into()))))
+            }
+            ExprForm::RealExtension(op, input) => {
+                let input = self.expr(*input)?;
+                let grade = match op {
+                    RealExtOp::Class | RealExtOp::Lift => {
+                        let Kind::RMBar(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                op.name(),
+                                "RMBar coordinates",
+                            ));
+                        };
+                        grade
+                    }
+                    _ => self.rmext_grade(&input, op.name())?,
+                };
+                let ty = match op {
+                    RealExtOp::Coordinates => self.model.rmbar_type(grade)?,
+                    RealExtOp::Class => self.model.rmext_type(grade)?,
+                    RealExtOp::Lift => self.model.real_cobar_type(grade)?,
+                    RealExtOp::Divide(power) => self
+                        .model
+                        .rmext_type(real_extensions::quotient_grade(grade, power)?)?,
+                    RealExtOp::Edge(r, f) => self
+                        .model
+                        .rho_page_type(real_extensions::edge_grade(grade, r, f)?)?,
+                };
+                Ok((ty, TypedForm::RealExtension(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoProductNull(power, inputs) => {
+                let [a, b] = *inputs;
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                let grade = self
+                    .rmext_grade(&a, "rhoProductNull")?
+                    .product(self.rmext_grade(&b, "rhoProductNull")?)?;
+                real_extensions::quotient_grade(grade, power)?;
+                let previous = grade.previous().ok_or_else(|| {
+                    Error::new(span, "rhoProductNull requires positive total cobar length")
+                })?;
+                let ty = self.model.real_cobar_type(previous)?;
+                Ok((ty, TypedForm::RhoProductNull(power, Box::new([a, b]))))
+            }
+            ExprForm::RealBar(op, s, k, index, at) => {
+                let group = self.model.real_bars(s, k)?;
+                let bar = group.get(index).map_err(|error| error.at(at))?;
+                let ty = match op {
+                    RealBarOp::Generator => self.model.rmext_type(bar.grade(s, k)?)?,
+                    RealBarOp::Representative => self.model.real_cobar_type(bar.grade(s, k)?)?,
+                    RealBarOp::Witness => self.model.real_cobar_type(bar.witness_grade(s, k)?)?,
+                };
+                Ok((ty, TypedForm::RealBar(op, s, k, index)))
+            }
+            ExprForm::RMExtGenerator(grade, index, at) => {
+                let ty = self.model.rmext_type(grade)?;
+                let rank = self.model.real_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RealRhoGenerator(grade, index, at) => {
+                let ty = self.model.real_rho_ext_type(grade)?;
+                let rank = self.model.real_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MExtGenerator(grade, index, at) => {
+                let ty = self.model.mext_type(grade)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ExtGenerator(s, t, index, at) => {
+                let ty = self.model.ext_type(s, t)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ExtAnGenerator(n, s, t, index, at) => {
+                let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RestrictAlgebra(n, value) => {
+                let value = self.expr(*value)?;
+                let kind = self.model.kind(value.ty);
+                let target = Profile::An(n);
+                let ty = if let Some((source, r, s, t, f)) = kind.may_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_may_type(target, r, s, t, f)?
+                } else if let Some((prime, source, r, s, t, f)) = kind.pmay_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_pmay_type(prime, target, r, s, t, f)?
+                } else if let Some((source, s, t)) = kind.cobar_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_cobar_type(target, s, t)?
+                } else if let Some((source, s, t)) = kind.ext_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_ext_type(target, s, t)?
+                } else if let Some((p, source, s, t)) = kind.pcobar_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_pcobar_type(p, target, s, t)?
+                } else if let Some((p, source, s, t)) = kind.pext_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_odd_ext_type(p, target, s, t)?
+                } else {
+                    return Err(self.invalid_operand(
+                        &value,
+                        "resA",
+                        "a cobar cochain or Ext class, or a May class",
+                    ));
+                };
+                Ok((ty, TypedForm::RestrictAlgebra(target, Box::new(value))))
+            }
+            ExprForm::CobarCup(i, left, right) => {
+                let left = self.expr(*left)?;
+                let right = self.expr(*right)?;
+                let (profile, s, t) = self.profile_cobar_bidegree(&left, "cCup")?;
+                let (other, u, v) = self.profile_cobar_bidegree(&right, "cCup")?;
+                require_profile(profile, other, "cCup", right.span)?;
+                let (length, degree) = cobar_squares::cup_bidegree(i, (s, t), (u, v))?;
+                let ty = self.model.profile_cobar_type(profile, length, degree)?;
+                Ok((
+                    ty,
+                    TypedForm::CobarCup(profile, i, Box::new(left), Box::new(right)),
+                ))
+            }
+            ExprForm::ExtSquare(k, value) => {
+                let value = self.expr(*value)?;
+                let (profile, s, t) = self
+                    .model
+                    .kind(value.ty)
+                    .ext_grade()
+                    .ok_or_else(|| self.invalid_operand(&value, "extSq", "an Ext class"))?;
+                let (length, degree) = cobar_squares::square_bidegree(k, s, t)?;
+                let ty = self.model.profile_ext_type(profile, length, degree)?;
+                Ok((ty, TypedForm::ExtSquare(k, Box::new(value))))
+            }
+            ExprForm::Nakamura(k, value) => {
+                let value = self.expr(*value)?;
+                let (profile, s, t) = self.profile_cobar_bidegree(&value, "cNakamura")?;
+                let (s, t) = nakamura::bidegree(k, s, t)?;
+                let ty = self.model.profile_cobar_type(profile, s, t)?;
+                Ok((ty, TypedForm::Nakamura(k, Box::new(value))))
+            }
+            ExprForm::MayLiftTo(r, f, value) => {
+                let value = self.expr(*value)?;
+                let kind = self.model.kind(value.ty);
+                if kind.cobar_grade().is_none() && !matches!(kind, Kind::MapCobar(..)) {
+                    return Err(self.invalid_operand(
+                        &value,
+                        "mayLiftTo",
+                        "a mod-two cobar cochain",
+                    ));
+                }
+                Ok((value.ty, TypedForm::MayLiftTo(r, f, Box::new(value))))
+            }
+            ExprForm::XExtGenerator(base, s, t, index, at) => {
+                let base = self.ty(base)?;
+                let ty = self.model.xext_type(base, s, t)?;
+                let rank = self.model.xext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapExtGenerator(endpoints, s, t, index, at) => {
+                let [source, target] = *endpoints;
+                let source = self.ty(source)?;
+                let target = self.ty(target)?;
+                let ty = self.model.map_ext_type(source, target, s, t)?;
+                let rank = self.model.map_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapExtIdentity(base) => {
+                let base = self.ty(base)?;
+                let ty = self.model.map_ext_type(base, base, 0, 0)?;
+                let value = map_ext::identity(self.model, ty)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapWord(endpoints, input) => {
+                let [source, target] = *endpoints;
+                let source_ty = self.ty(source.base)?;
+                let target_ty = self.ty(target.base)?;
+                let input = self.expr(*input)?;
+                let (s, degree) = self.cobar_bidegree(&input, "mword")?;
+                let t = map_cochain::internal_degree(source.degree, target.degree, degree)?;
+                let source =
+                    map_cochain::generator(self.model, source_ty, source.degree, source.index)
+                        .map_err(|error| error.at(source.span))?;
+                let target =
+                    map_cochain::generator(self.model, target_ty, target.degree, target.index)
+                        .map_err(|error| error.at(target.span))?;
+                let ty = self.model.map_cobar_type(source_ty, target_ty, s, t)?;
+                Ok((ty, TypedForm::MapWord(source, target, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_singer(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::SingerHochPageGenerator(grade, index, at) => {
+                let ty = self.model.singer_hoch_page_type(grade)?;
+                let rank = self.model.singer_hoch_page(grade)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerHHMasseyOrigin(operation, operands) => {
+                self.singer_massey_origin(operation, operands)
+            }
+            ExprForm::SingerHHMasseyCandidate(operation, operands) => {
+                self.singer_massey_candidate_expr(operation, operands)
+            }
+            ExprForm::SingerHochCup(operation, operands) => {
+                use singer_hoch::cup;
+                let [left, right] = *operands;
+                let [left, right] = [self.expr(left)?, self.expr(right)?];
+                let ty = match (operation, self.model.kind(left.ty), self.model.kind(right.ty)) {
+                    (SingerCupOp::Cochain, Kind::SingerHoch(a), Kind::SingerHoch(b))
+                    | (SingerCupOp::Cohomology, Kind::SingerHH(a), Kind::SingerHH(b)) => {
+                        let output = cup::grade(*a, *b)?;
+                        self.model.singer_hoch_type(output, operation == SingerCupOp::Cohomology)?
+                    }
+                    (SingerCupOp::Page, Kind::SingerHochPage(a), Kind::SingerHochPage(b)) => {
+                        let output = cup::page_grade(*a, *b)?;
+                        self.model.singer_hoch_page_type(output)?
+                    }
+                    _ => {
+                        let expected = match operation {
+                            SingerCupOp::Cochain => "Singer Hochschild cochains",
+                            SingerCupOp::Cohomology => "Singer Hochschild classes",
+                            SingerCupOp::Page => "Singer Hochschild page classes",
+                        };
+                        let bad_operand = match (operation, self.model.kind(left.ty)) {
+                            (SingerCupOp::Cochain, Kind::SingerHoch(_))
+                            | (SingerCupOp::Cohomology, Kind::SingerHH(_))
+                            | (SingerCupOp::Page, Kind::SingerHochPage(_)) => &right,
+                            _ => &left,
+                        };
+                        return Err(self.invalid_operand(bad_operand, operation.name(),
+                            &format!("two {expected}")));
+                    }
+                };
+                Ok((ty, TypedForm::SingerHochCup(operation, Box::new([left, right]))))
+            }
+            ExprForm::SingerHochTower(operation, input) => {
+                let input = self.expr(*input)?;
+                let Kind::SingerHochPage(grade) = *self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        operation.name(),
+                        "a Singer Hochschild page class",
+                    ));
+                };
+                let window = hoch_tower::window(grade)?;
+                let ty = match operation {
+                    SingerHochTowerOp::Partial => {
+                        self.model.singer_hoch_type(window.smaller(), true)?
+                    }
+                    SingerHochTowerOp::Boundary => {
+                        self.model.singer_relative_type(window.next()?)?
+                    }
+                    SingerHochTowerOp::Witness => {
+                        self.model.singer_hoch_type(window.larger(), false)?
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochTower(operation, grade, Box::new(input)),
+                ))
+            }
+            ExprForm::SingerHochPageOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (SingerHochPageOp::Class { r, p }, Kind::SingerHoch(chain)) => {
+                        hoch_page::Grade {
+                            chain: *chain,
+                            r,
+                            p,
+                        }
+                    }
+                    (SingerHochPageOp::Class { .. }, _) => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            name,
+                            "a Singer Hochschild cochain",
+                        ))
+                    }
+                    (_, Kind::SingerHochPage(grade)) => *grade,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            name,
+                            "a Singer Hochschild page class",
+                        ))
+                    }
+                };
+                let ty = match operation {
+                    SingerHochPageOp::Differential => {
+                        self.model.singer_hoch_page_type(grade.differential()?)?
+                    }
+                    SingerHochPageOp::Lift => self.model.singer_hoch_type(grade.chain, false)?,
+                    SingerHochPageOp::Class { .. } => self.model.singer_hoch_page_type(grade)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochPageOperation(operation, grade, Box::new(input)),
+                ))
+            }
+            ExprForm::SingerHochGenerator(grade, cohomology, index, at) => {
+                let ty = self.model.singer_hoch_type(grade, cohomology)?;
+                let dimension = if cohomology {
+                    self.model
+                        .singer_hoch_homology(grade)?
+                        .dimensions()
+                        .cohomology
+                } else {
+                    self.model.singer_hoch_space(grade)?.len()
+                };
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerHochTertiary(grade) => {
+                let ty = self.model.singer_hoch_type(grade, false)?;
+                Ok((ty, TypedForm::SingerHochTertiary(grade)))
+            }
+            ExprForm::SingerHochOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (SingerHochOp::Representative, Kind::SingerHH(grade)) => *grade,
+                    (SingerHochOp::Representative, _) => {
+                        return Err(self.invalid_operand(&input, name, "a Singer Hochschild class"));
+                    }
+                    (_, Kind::SingerHoch(grade)) => *grade,
+                    _ => {
+                        return Err(self.invalid_operand(&input, name, "a Singer Hochschild cochain"));
+                    }
+                };
+                let ty = match operation {
+                    SingerHochOp::Differential => self.model.singer_hoch_type(grade.next()?, false)?,
+                    SingerHochOp::Class => self.model.singer_hoch_type(grade, true)?,
+                    SingerHochOp::Representative => self.model.singer_hoch_type(grade, false)?,
+                    SingerHochOp::Primitive => self.model.singer_hoch_type(grade.previous()?, false)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochOperation(operation, grade, Box::new(input)),
+                ))
+            }
+            ExprForm::SingerRelGenerator(grade, index, at) => {
+                let ty = self.model.singer_relative_type(grade)?;
+                let dimension = self.model.singer_relative(grade)?.dimension();
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerWindowOperation(operation, bound, input) => {
+                use SingerWindowOp::*;
+                let input = self.expr(*input)?;
+                let (grade, ty) = match (operation, bound, self.model.kind(input.ty)) {
+                    (RelativeRepresentative, None, Kind::SingerRelHH(grade)) => {
+                        let grade = *grade;
+                        (grade, self.model.singer_hoch_type(grade.larger(), false)?)
+                    }
+                    (RestrictCochain | RelativeClass, Some(small), Kind::SingerHoch(large)) => {
+                        let grade = singer_relative::Grade::from_large(small, *large)?;
+                        let ty = if matches!(operation, RelativeClass) {
+                            self.model.singer_relative_type(grade)?
+                        } else {
+                            self.model.singer_hoch_type(grade.smaller(), false)?
+                        };
+                        (grade, ty)
+                    }
+                    (ZeroExtend, Some(large), Kind::SingerHoch(small)) => {
+                        let grade = singer_relative::Grade::from_small(*small, large)?;
+                        (grade, self.model.singer_hoch_type(grade.larger(), false)?)
+                    }
+                    (RestrictClass, Some(small), Kind::SingerHH(large)) => {
+                        let grade = singer_relative::Grade::from_large(small, *large)?;
+                        (grade, self.model.singer_hoch_type(grade.smaller(), true)?)
+                    }
+                    (Connect | Extend | ExtendCochain, Some(large), Kind::SingerHH(small)) => {
+                        let grade = singer_relative::Grade::from_small(*small, large)?;
+                        let ty = match operation {
+                            Connect => self.model.singer_relative_type(grade.next()?)?,
+                            Extend => self.model.singer_hoch_type(grade.larger(), true)?,
+                            ExtendCochain => self.model.singer_hoch_type(grade.larger(), false)?,
+                            _ => unreachable!(),
+                        };
+                        (grade, ty)
+                    }
+                    _ => {
+                        let expected = match operation {
+                            RelativeRepresentative => "a Singer relative Hochschild class",
+                            RestrictCochain | ZeroExtend | RelativeClass => {
+                                "a Singer Hochschild cochain"
+                            }
+                            _ => "a Singer Hochschild class",
+                        };
+                        return Err(self.invalid_operand(&input, operation.name(), expected));
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerWindowOperation(operation, grade, Box::new(input)),
+                ))
+            }
+            ExprForm::SingerGenerator(rank, degree, index, at) => {
+                let grade = singer::Grade::new(rank, degree)?;
+                let ty = self.model.singer_type(grade)?;
+                let dimension = self.model.singer_domain(grade)?.dimension();
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let grade = self.singer_operand(&input, operation.name())?;
+                let (rank, total) = grade.ext_bidegree()?;
+                let ty = match operation {
+                    SingerUnary::Cobar => self.model.cobar_type(rank, total)?,
+                    SingerUnary::Image => self.model.ext_type(rank, total)?,
+                    SingerUnary::Sq0 => self.model.singer_type(grade.sq0()?)?,
+                    SingerUnary::Indecomposable => {
+                        singer::decomposition::require_positive_rank(grade)?;
+                        input.ty
+                    }
+                };
+                Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
+            }
+            ExprForm::SingerCoherence(operation, operands) => {
+                use singer::coherence;
+                let [a, b, c] = *operands;
+                let operands = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
+                let grades = [
+                    self.singer_operand(&operands[0], operation.name())?,
+                    self.singer_operand(&operands[1], operation.name())?,
+                    self.singer_operand(&operands[2], operation.name())?,
+                ];
+                let ty = match operation {
+                    SingerCoherence::Associator => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                    SingerCoherence::Secondary => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.ext_type(s, t)?
+                    }
+                    SingerCoherence::Null => {
+                        let (s, t) = coherence::null_bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerCoherence(operation, Box::new(operands)),
+                ))
+            }
+            ExprForm::SingerHigherContains(candidate, operands) => {
+                use singer::coherence::higher::locus;
+                let name = "singerHigherContains";
+                let (operands, grades) = self.singer_higher_operands(operands, name)?;
+                let grade = locus::bidegree(&grades)?;
+                let candidate = self.singer_locus_candidate(*candidate, grade, name)?;
+                Ok((
+                    self.model.named("S").unwrap(),
+                    TypedForm::SingerHigherContains(Box::new(candidate), operands),
+                ))
+            }
+            ExprForm::SingerRepaired(operation, operands) => {
+                let (operands, (s, t)) = self.singer_quartet(*operands, operation.name())?;
+                let ty = match operation {
+                    SingerRepaired::Cobar => self.model.cobar_type(s, t)?,
+                    SingerRepaired::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((ty, TypedForm::SingerRepaired(operation, Box::new(operands))))
+            }
+            ExprForm::SingerQuarticCount(arguments) => {
+                let (candidate, operands) =
+                    self.singer_quartic_candidate(*arguments, "singerQuarticCount")?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                Ok((ty, TypedForm::SingerQuarticCount(Box::new(candidate), Box::new(operands))))
+            }
+            ExprForm::SingerQuarticSelect(null, index, arguments) => {
+                let operation = if null {
+                    "singerQuarticNull"
+                } else {
+                    "singerQuarticCobar"
+                };
+                let (candidate, operands) = self.singer_quartic_candidate(*arguments, operation)?;
+                let (s, t) = self.ext_bidegree(&candidate, operation)?;
+                let ty = self.model.cobar_type(s - usize::from(null), t)?;
+                Ok((
+                    ty,
+                    TypedForm::SingerQuarticSelect(
+                        null,
+                        index,
+                        Box::new(candidate),
+                        Box::new(operands),
+                    ),
+                ))
+            }
+            ExprForm::SingerHigher(operation, operands) => {
+                use singer::coherence::higher;
+                let (typed, grades) = self.singer_higher_operands(operands, operation.name())?;
+                let (s, t) = match operation {
+                    SingerHigher::Cobar | SingerHigher::Class => higher::bidegree(&grades)?,
+                    SingerHigher::Null => higher::null_bidegree(&grades)?,
+                };
+                let ty = match operation {
+                    SingerHigher::Cobar | SingerHigher::Null => self.model.cobar_type(s, t)?,
+                    SingerHigher::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((ty, TypedForm::SingerHigher(operation, typed)))
+            }
+            ExprForm::SingerProduct(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = self
+                    .singer_operand(&left, "singerProduct")?
+                    .product(self.singer_operand(&right, "singerProduct")?)?;
+                let ty = self.model.singer_type(grade)?;
+                Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
+            }
+            ExprForm::SingerSymmetry(operation, operands) => {
+                self.singer_symmetry(operation, operands)
+            }
+            ExprForm::SingerProductNull(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let left_grade = self.singer_operand(&left, "singerProductNull")?;
+                let right_grade = self.singer_operand(&right, "singerProductNull")?;
+                let (s, t) = singer::decomposition::null_bidegree(left_grade, right_grade)?;
+                let ty = self.model.cobar_type(s, t)?;
+                Ok((ty, TypedForm::SingerProductNull(Box::new([left, right]))))
+            }
+            ExprForm::RvSinger(output, selected, degree, index) => {
+                use crate::syntax::SingerOutput;
+                use rv_poly::hit::transfer;
+
+                let width = q_koszul::indices(self.model, selected)?.len();
+                let (s, t) = transfer::bidegree(width, degree)?;
+                let (ty, value) = match output {
+                    SingerOutput::Cobar => (
+                        self.model.cobar_type(s, t)?,
+                        transfer::cobar(self.model, width, degree, index)?,
+                    ),
+                    SingerOutput::Ext => (
+                        self.model.ext_type(s, t)?,
+                        transfer::ext(self.model, width, degree, index)?,
+                    ),
+                    SingerOutput::Sq0Image | SingerOutput::Sq0Null => {
+                        let (s, t) = transfer::frobenius::bidegree(width, degree)?;
+                        let null = matches!(output, SingerOutput::Sq0Null);
+                        (
+                            self.model.cobar_type(s - usize::from(null), t)?,
+                            transfer::frobenius::cochain(self.model, width, degree, index, null)?,
+                        )
+                    }
+                };
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_local_arithmetic(&mut self, expr: ExprForm, span: Span) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::QpQuadElement(name, a, b, c) => {
+                let ty = self.model.qp_quad_type(&name)?;
+                let value = QuadElement::new(a, b, c).map_err(|error| error.at(span))?;
+                Ok((
+                    ty,
+                    TypedForm::Constant(rv_qp_quad::persist(self.model, value)?),
+                ))
+            }
+            ExprForm::QpQuadUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let field = self.qp_quad_field(&input, operation.name())?;
+                Ok((
+                    input.ty,
+                    TypedForm::QpQuadUnary(field, operation, Box::new(input)),
+                ))
+            }
+            ExprForm::QpQuadSpecialize(name, input) => {
+                let input = self.expr(*input)?;
+                let field = self.qp_quad_field(&input, "rvQpQuadSpecialize")?;
+                let ring = self.model.rv_unram(&name)?;
+                legendre_cm::require_same_prime(field, &ring)?;
+                let ty = self.model.rv_unram_type(&name)?;
+                Ok((
+                    ty,
+                    TypedForm::QpQuadSpecialize(field, ring, Box::new(input)),
+                ))
+            }
+            ExprForm::CMPi(name, exponent) => {
+                let family = self.model.legendre_cm(&name)?;
+                let ty = self.model.qp_quad_type(&name)?;
+                let value = family.pi(self.model, exponent)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::CMTerm(name, exponent, constant, generator) => {
+                let ty = self.model.cm_order_type(&name, exponent)?;
+                let value = legendre_cm::persist(
+                    self.model,
+                    legendre_cm::Element::new(constant, generator),
+                )?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::CMUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let Kind::CMOrder(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        operation.name(),
+                        "an integral CM order element",
+                    ));
+                };
+                let name = Label {
+                    text: grade.family.to_string(),
+                    span: input.span,
+                };
+                let ty = match operation {
+                    legendre_cm::Unary::Lift => self.model.qp_quad_type(&name)?,
+                    legendre_cm::Unary::Include(target) => {
+                        legendre_cm::require_inclusion(target, grade.exponent)?;
+                        self.model.cm_order_type(&name, target)?
+                    }
+                    legendre_cm::Unary::Negate => unreachable!(),
+                };
+                Ok((ty, TypedForm::CMUnary(operation, Box::new(input))))
+            }
+            ExprForm::UnramElement(name, coefficients) => {
+                let ring = self.model.rv_unram(&name)?;
+                let ty = self.model.rv_unram_type(&name)?;
+                let value = ring.literal(self.model, coefficients)?;
+                Ok((
+                    ty,
+                    TypedForm::Constant(rv_unram::persist(self.model, value)?),
+                ))
+            }
+            ExprForm::UnramUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let ring = self.unram_ring(&input, operation.name())?;
+                Ok((
+                    input.ty,
+                    TypedForm::UnramUnary(operation, ring, Box::new(input)),
+                ))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_eab(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::EAbParabolicGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::parabolic::Parabolic::build(self.model, &grade)?;
+                let class = space.generator(self.model, index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbIsParabolic(input) => {
+                let input = self.expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, "eabIsParabolic", "an EAbH class"));
+                };
+                eab::essential::hyperplane_count(grade)?;
+                let ty = self.model.named("S").unwrap();
+                Ok((ty, TypedForm::EAbIsParabolic(grade.clone(), Box::new(input))))
+            }
+            ExprForm::EAbEssentialGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::essential::Essential::build(self.model, &grade)?;
+                let class = space.generator(self.model, index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbEssential(operation, input) => self.expr_eab_essential(operation, *input),
+            ExprForm::EAbTwObstructionLift(name, level, input) => {
+                use eab::twisted_complex::filtration::obstruction;
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let input = self.expr(*input)?;
+                let Kind::EAbH(top) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        "eabTwObstructionLift",
+                        "an EAbH top class",
+                    ));
+                };
+                let steps = obstruction::transition(&filtration, level, top)?;
+                let grade =
+                    self.model
+                        .eab_tw_slice_grade(&name, steps.lower, steps.degree, steps.twist)?;
+                let ty = self.model.eab_tw_slice_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwObstructionLift(grade, Box::new(input))))
+            }
+            ExprForm::EAbHGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let group = eab::cohomology::Group::build(self.model, &grade)?;
+                let value = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbHOperation(operation, input) => self.expr_eab_h(operation, *input),
+            ExprForm::EAbPullback(operation, matrix, input) => {
+                self.expr_eab_pullback(operation, *matrix, *input)
+            }
+            form @ (ExprForm::EAbMapLiteral(..)
+            | ExprForm::EAbMapId(..)
+            | ExprForm::EAbMapAt(..)) => self.expr_eab_map_constant(form),
+            ExprForm::EAbMapOperation(operation, inputs) => {
+                self.expr_eab_map_operation(operation, inputs)
+            }
+            ExprForm::EAbCup(operation, inputs) => self.expr_eab_cup(operation, *inputs),
+            ExprForm::EAbSphereGenerator(spec, index) => {
+                let grade = sphere_grade(self.model, spec)?;
+                let class = eab::sphere::Group::build(self.model, &grade)?.generator(index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_sphere_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbSphereH(value))))
+            }
+            ExprForm::EAbSpherePack(spec, inputs) => self.expr_sphere_pack(spec, *inputs),
+            form @ (ExprForm::EAbBiGenerator(..) | ExprForm::EAbBiTerm(..)) => self.expr_eab_bi_constant(form),
+            ExprForm::EAbBiOperation(operation, input) => self.expr_eab_bi_operation(operation, *input),
+            ExprForm::EAbBiGauge(target, inputs) => self.expr_eab_bi_gauge(target, *inputs),
+            ExprForm::EAbBiTransgression(operation, name, input) => {
+                use bicone::transgression;
+                use crate::syntax::EAbBiTransgressionOp::{CanLift, Lift, Obstruction, Reduce};
+                let input = self.expr(*input)?;
+                let Kind::EAbH(source) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, operation.name(), "an EAbH class"));
+                };
+                let pair = self.model.eab_bi_pair(&name)?;
+                let ty = match operation {
+                    Lift => {
+                        let grade = transgression::lift_grade(&pair, name.text.as_str().into(), source)?;
+                        self.model.eab_bi_type(grade, true)?
+                    }
+                    Obstruction => self.model.eab_h_type(transgression::obstruction_grade(&pair, source)?)?,
+                    Reduce => {
+                        transgression::quotient_grade(&pair, source)?;
+                        input.ty
+                    }
+                    CanLift => {
+                        transgression::obstruction_grade(&pair, source)?;
+                        self.model.named("S").unwrap()
+                    }
+                };
+                Ok((ty, TypedForm::EAbBiTransgression(operation, name, Box::new(input))))
+            }
+            ExprForm::EAbSphereOperation(operation, characters, input) => {
+                self.expr_sphere_operation(operation, characters, *input)
+            }
+            ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.spend(powers.len())?;
+                let grade = eab::Grade::new(indices, eab::degree(&powers)?, twist)?;
+                let value = eab::literal(self.model, &grade, powers, coefficient)?;
+                let ty = self.model.eab_cochain_type(grade)?;
+                let value = eab::persist(self.model, value)?;
+                Ok((ty, TypedForm::Constant(Value::EAbCochain(value))))
+            }
+            ExprForm::EAbEuler(indices, masks, witness) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, value) = eab::euler::compute(self.model, indices, &masks, witness)?;
+                let ty = self.model.eab_cochain_type(grade)?;
+                let value = eab::persist(self.model, value)?;
+                Ok((ty, TypedForm::Constant(Value::EAbCochain(value))))
+            }
+            ExprForm::EAbOperation(operation, input) => {
+                use crate::syntax::EAbUnary;
+                let input = self.expr(*input)?;
+                let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, operation.name(), "an EAbCochain cochain"));
+                };
+                let grade = grade.clone();
+                let ty = match &operation {
+                    EAbUnary::Differential => self.model.eab_cochain_type(grade.next()?)?,
+                    EAbUnary::ModTwo => self.model.rv_poly_type(grade.indices.clone(), grade.degree)?,
+                    EAbUnary::Coefficient(powers) => {
+                        grade.check_powers(self.model, powers)?;
+                        self.model.cyclotomic_rational_type(1)?
+                    }
+                    EAbUnary::Negate => unreachable!(),
+                };
+                Ok((ty, TypedForm::EAbOperation(operation, grade, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_sphere_pack(
+        &mut self,
+        spec: crate::syntax::ParsedSphereGrade,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let grade = sphere_grade(self.model, spec)?;
+        let fiber_grade = grade.fiber_grade().ok_or_else(|| {
+            Error::plain("eabSpherePack requires nonnegative fiber degree; use eabSphereBaseOnly")
+        })?;
+        let base_type = self.model.eab_cochain_type(grade.base.clone())?;
+        let fiber_type = self.model.eab_cochain_type(fiber_grade)?;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        self.require_type(base_type, &left, "eabSpherePack base component")?;
+        self.require_type(fiber_type, &right, "eabSpherePack fiber component")?;
+        let ty = self.model.eab_sphere_type(grade, false)?;
+        Ok((ty, TypedForm::EAbSpherePack(Box::new([left, right]))))
+    }
+
+    fn expr_sphere_operation(
+        &mut self,
+        operation: crate::syntax::SphereOperation,
+        characters: Option<Vec<usize>>,
+        parsed: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SphereOperation as Op;
+        use eab::sphere::Grade;
+
+        let input = self.expr(parsed)?;
+        let name = operation.name();
+        let grade = match (operation, self.model.kind(input.ty)) {
+            (Op::BaseOnly, Kind::EAbCochain(base))
+            | (Op::Inclusion | Op::EulerBeforeNull, Kind::EAbH(base)) => {
+                let base = base.clone();
+                let mut grade = Grade::new(self.model, base, characters.expect("characters parsed").into())?;
+                if matches!(operation, Op::EulerBeforeNull) {
+                    grade.base.degree = grade.base.degree.checked_add(grade.characters().len())
+                        .ok_or_else(|| Error::plain("elementary abelian sphere degree is out of range"))?;
+                    grade.base.twist ^= grade.orientation();
+                }
+                grade
+            }
+            (Op::Differential | Op::Class | Op::Primitive | Op::Base | Op::Fiber,
+                Kind::EAbSphereCochain(grade))
+            | (Op::Representative | Op::Integration | Op::EulerAfterNull, Kind::EAbSphereH(grade)) => {
+                grade.clone()
+            }
+            _ => {
+                let expected = match operation {
+                    Op::Inclusion | Op::EulerBeforeNull => "an EAbH class",
+                    Op::BaseOnly => "an EAbCochain cochain",
+                    Op::Representative | Op::Integration | Op::EulerAfterNull => "an EAbSphereH class",
+                    _ => "an EAbSphereCochain cochain",
+                };
+                return Err(self.invalid_operand(&input, name, expected));
+            }
+        };
+        let fiber_grade = || grade.fiber_grade().ok_or_else(|| {
+            Error::plain(format!("{name}: sphere fiber grade is negative and its group is zero"))
+        });
+        let ty = match operation {
+            Op::Differential => self.model.eab_sphere_type(grade.next()?, false)?,
+            Op::Class | Op::Inclusion => self.model.eab_sphere_type(grade.clone(), true)?,
+            Op::Representative | Op::BaseOnly => self.model.eab_sphere_type(grade.clone(), false)?,
+            Op::Primitive | Op::EulerBeforeNull => self.model.eab_sphere_type(grade.previous()?, false)?,
+            Op::Base | Op::EulerAfterNull => self.model.eab_cochain_type(grade.base.clone())?,
+            Op::Fiber => self.model.eab_cochain_type(fiber_grade()?)?,
+            Op::Integration => self.model.eab_h_type(fiber_grade()?)?,
+            Op::Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbSphereOperation(operation, grade, Box::new(input))))
+    }
+
+    fn expr_eab_bi_constant(&mut self, form: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match form {
+            ExprForm::EAbBiGenerator(spec, index) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let generator = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                let ty = self.model.eab_bi_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbBiH(generator))))
+            }
+            ExprForm::EAbBiTerm(spec, slot, coefficient, powers) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let pair = self.model.eab_bi_pair_for(&grade);
+                let cochain = pair.term(self.model, grade.degree, grade.twist, slot, powers, coefficient)?;
+                let cochain = cochain.persist(self.model)?;
+                let ty = self.model.eab_bi_type(grade, false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbBiCochain(cochain))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_eab_bi_operation(
+        &mut self,
+        operation: crate::syntax::EAbBiOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbBiOp::{Class, Differential, Negate, Representative};
+        let input = self.expr(input)?;
+        let grade = match (operation, self.model.kind(input.ty)) {
+            (Class | Differential, Kind::EAbBiCochain(grade)) | (Representative, Kind::EAbBiH(grade)) => grade.clone(),
+            (Class | Differential, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbBiCochain cochain")),
+            (Representative, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbBiH class")),
+            (Negate, _) => unreachable!(),
+        };
+        let target = match operation {
+            Differential => grade.next()?,
+            _ => grade.clone(),
+        };
+        let ty = self.model.eab_bi_type(target, matches!(operation, Class))?;
+        Ok((ty, TypedForm::EAbBiOperation(operation, grade, Box::new(input))))
+    }
+
+    fn expr_eab_bi_gauge(
+        &mut self,
+        name: Label,
+        [input, filler]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let input = self.expr(input)?;
+        let Kind::EAbBiH(source) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, "eabBiGauge", "an EAbBiH class"));
+        };
+        let source = source.clone();
+        let target = self.model.eab_bi_grade(&name, source.degree, source.twist)?;
+        let from = self.model.eab_bi_pair_for(&source);
+        let to = self.model.eab_bi_pair_for(&target);
+        let filler_type = self.model.eab_cochain_type(from.gauge_grade(&to)?)?;
+        let filler = self.expr(filler)?;
+        self.require_type(filler_type, &filler, "eabBiGauge cochain W")?;
+        let ty = self.model.eab_bi_type(target.clone(), true)?;
+        Ok((ty, TypedForm::EAbBiGauge(Box::new([source, target]), Box::new([input, filler]))))
+    }
+
+    fn expr_eab_cup(
+        &mut self,
+        operation: crate::syntax::EAbCupOp,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbCupOp::{Cohomology, Raw, SwapNull};
+        let mut operand = |expr| {
+            let typed = self.expr(expr)?;
+            let kind = self.model.kind(typed.ty);
+            let grade = match (operation, kind) {
+                (Cohomology, Kind::EAbH(grade)) | (Raw | SwapNull, Kind::EAbCochain(grade)) => grade,
+                _ => {
+                    let wanted = match operation {
+                        Cohomology => "an EAbH class",
+                        Raw | SwapNull => "an EAbCochain cochain",
+                    };
+                    return Err(self.invalid_operand(&typed, operation.name(), wanted));
+                }
+            };
+            Ok((typed, grade.clone()))
+        };
+        let left = operand(left)?;
+        let right = operand(right)?;
+        let ty = match operation {
+            Cohomology => self.model.eab_h_type(eab::cup::grade(&left.1, &right.1)?)?,
+            Raw => self.model.eab_cochain_type(eab::cup::grade(&left.1, &right.1)?)?,
+            SwapNull => self.model.eab_cochain_type(eab::cup::swap_grade(&left.1, &right.1)?)?,
+        };
+        Ok((ty, TypedForm::EAbCup(operation, Box::new([left, right]))))
+    }
+
+    fn expr_eab_map_constant(&mut self, form: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use eab::maps;
+
+        let (grade, rows) = match form {
+            ExprForm::EAbMapLiteral(matrix, beta) => {
+                let [source, target, rows] = *matrix;
+                let source = q_koszul::indices(self.model, source)?;
+                let target = q_koszul::indices(self.model, target)?;
+                maps::literal(self.model, source, target, beta, rows)?
+            }
+            ExprForm::EAbMapId(indices, character) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                maps::identity(self.model, indices, character)?
+            }
+            ExprForm::EAbMapAt(spec, ordinal) => {
+                let grade = eab_map_grade(self.model, *spec)?;
+                let rows = grade.at(self.model, ordinal)?;
+                (grade, rows)
+            }
+            _ => unreachable!(),
+        };
+        let ty = self.model.eab_map_type(grade)?;
+        let rows = maps::persist(self.model, rows)?;
+        Ok((ty, TypedForm::Constant(Value::EAbMap(rows))))
+    }
+
+    fn expr_eab_map_operation(
+        &mut self,
+        operation: crate::syntax::EAbMapOp,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbMapOp::*;
+
+        let inputs = inputs
+            .into_vec()
+            .into_iter()
+            .map(|input| self.expr(input))
+            .collect::<Result<Box<[_]>>>()?;
+        let grade_of = |input: &TypedExpr| match self.model.kind(input.ty) {
+            Kind::EAbMap(grade) => Ok(grade.clone()),
+            _ => Err(self.invalid_operand(input, operation.name(), "an EAbMap value")),
+        };
+        let grade = grade_of(&inputs[0])?;
+        let ty = match operation {
+            Compose => {
+                let next = grade_of(&inputs[1])?;
+                self.model.eab_map_type(grade.composition(&next)?)?
+            }
+            Heap => {
+                for input in &inputs[1..] {
+                    if grade_of(input)? != grade {
+                        return Err(Error::new(
+                            input.span,
+                            "eabMapHeap requires matching source and target labels and characters",
+                        ));
+                    }
+                }
+                inputs[0].ty
+            }
+            Inverse => self.model.eab_map_type(grade.inverse()?)?,
+            CochainPull | ClassPull => {
+                let input = &inputs[1];
+                match (operation, self.model.kind(input.ty)) {
+                    (CochainPull, Kind::EAbCochain(input_grade)) => {
+                        let result = grade.pullback_grade(input_grade)?;
+                        self.model.eab_cochain_type(result)?
+                    }
+                    (ClassPull, Kind::EAbH(input_grade)) => {
+                        let result = grade.pullback_grade(input_grade)?;
+                        self.model.eab_h_type(result)?
+                    }
+                    (CochainPull, _) => {
+                        return Err(self.invalid_operand(
+                            input,
+                            operation.name(),
+                            "an EAbCochain cochain",
+                        ));
+                    }
+                    (ClassPull, _) => {
+                        return Err(self.invalid_operand(input, operation.name(), "an EAbH class"));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        };
+        Ok((ty, TypedForm::EAbMapOperation(operation, inputs)))
+    }
+
+    fn expr_eab_pullback(
+        &mut self,
+        operation: crate::syntax::EAbPullback,
+        [source, rows]: [Vec<usize>; 2],
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbPullback::{Class, Cochain, Polynomial};
+        use eab::pullback::Map;
+
+        let input = self.expr(input)?;
+        let source = q_koszul::indices(self.model, source)?;
+        self.model.spend(1 + rows.len())?;
+        let (ty, map) = match (operation, self.model.kind(input.ty)) {
+            (Cochain, Kind::EAbCochain(grade)) | (Class, Kind::EAbH(grade)) => {
+                let map = Map::new(source, grade.width(), rows)?;
+                let grade = map.grade(grade)?;
+                let ty = match operation {
+                    Cochain => self.model.eab_cochain_type(grade)?,
+                    Class => self.model.eab_h_type(grade)?,
+                    Polynomial => unreachable!(),
+                };
+                (ty, map)
+            }
+            (Polynomial, Kind::RVPoly(indices, degree)) => {
+                let map = Map::new(source, indices.len(), rows)?;
+                let ty = self.model.rv_poly_type(map.source().clone(), *degree)?;
+                (ty, map)
+            }
+            _ => return Err(self.invalid_operand(&input, operation.name(), operation.operand())),
+        };
+        self.model.allocate(1 + map.rows().len())?;
+        Ok((ty, TypedForm::EAbPullback(map, Box::new(input))))
+    }
+
+    fn expr_eab_essential(
+        &mut self,
+        operation: crate::syntax::EAbEssentialOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbEssentialOp::{Membership, Quotient};
+        let input = self.expr(input)?;
+        let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, operation.name(), "an EAbH class"));
+        };
+        let grade = grade.clone();
+        let ty = match operation {
+            Membership => {
+                eab::essential::hyperplane_count(&grade)?;
+                self.model.named("S").unwrap()
+            }
+            Quotient => self.model.rv_poly_type(
+                grade.indices.clone(),
+                eab::essential::quotient_degree(&grade)?,
+            )?,
+        };
+        Ok((
+            ty,
+            TypedForm::EAbEssential(operation, grade, Box::new(input)),
+        ))
+    }
+
+    fn expr_eab_h(
+        &mut self,
+        operation: crate::syntax::EAbHUnary,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbHUnary::{Bockstein, Class, Primitive, Representative, Scale};
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let grade = match operation {
+            Class | Primitive => {
+                let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbCochain cochain"));
+                };
+                grade.clone()
+            }
+            Representative | Scale(_) => {
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                };
+                grade.clone()
+            }
+            Bockstein(twist, _) => {
+                let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                eab::Grade::new(indices, degree, twist)?
+            }
+        };
+        let ty = match operation {
+            Class => self.model.eab_h_type(grade.clone())?,
+            Primitive => self.model.eab_cochain_type(eab::cohomology::previous_grade(&grade)?)?,
+            Representative => self.model.eab_cochain_type(grade.clone())?,
+            Bockstein(_, false) => self.model.eab_cochain_type(grade.next()?)?,
+            Bockstein(_, true) => self.model.eab_h_type(grade.next()?)?,
+            Scale(_) => input.ty,
+        };
+        Ok((ty, TypedForm::EAbHOperation(operation, grade, Box::new(input))))
+    }
+
+    fn expr_dickson(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::DicksonUnary::{Decompose, Expand, Integral, OfClass};
+        match expr {
+            ExprForm::DicksonMargGen(indices, k, degree, index, at) => {
+                let grade = self.dickson_margolis_grade(indices, k, degree)?;
+                let ty = self.model.dickson_margolis_type(grade.clone())?;
+                let dimension = self.model.dickson_margolis_group(&grade)?.dimensions().homology;
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::DicksonMargOp(operation, input) => {
+                use crate::syntax::DicksonMargOp::{Class, Milnor, Primitive, Representative};
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let ty = match operation {
+                    Milnor(k) => {
+                        let grade = margolis::image_grade(self.dickson_grade(&input, name)?, k)?;
+                        self.model.dickson_type(grade)?
+                    }
+                    Primitive(k) => {
+                        let chain = self.dickson_grade(&input, name)?;
+                        let grade = margolis::preimage_grade(chain, k)?;
+                        margolis::image_grade(chain, k)?;
+                        self.model.dickson_type(grade)?
+                    }
+                    Class(k) => {
+                        let grade = margolis::Grade::new(self.dickson_grade(&input, name)?.clone(), k)?;
+                        self.model.dickson_margolis_type(grade)?
+                    }
+                    Representative => {
+                        let Kind::DicksonMarg(grade) = self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(&input, name, "a DicksonMarg class"));
+                        };
+                        self.model.dickson_type(grade.chain.clone())?
+                    }
+                };
+                Ok((ty, TypedForm::DicksonMargOp(operation, Box::new(input))))
+            }
+            ExprForm::ParDicksonMonomial(indices, chi, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, support) =
+                    dickson::parabolic::monomial(self.model, indices, chi, powers)?;
+                let ty = self.model.par_dickson_type(grade)?;
+                let value = Value::ParDickson(rv_poly::persist(self.model, support)?);
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ParDicksonMul(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = dickson::parabolic::product_grade(
+                    self.par_dickson_grade(&left, "parDicksonMul")?,
+                    self.par_dickson_grade(&right, "parDicksonMul")?,
+                )?;
+                let ty = self.model.par_dickson_type(grade)?;
+                Ok((ty, TypedForm::ParDicksonMul(Box::new([left, right]))))
+            }
+            ExprForm::ParDicksonUnary(operation, input) => self.expr_par_dickson(operation, *input),
+            ExprForm::DicksonMonomial(indices, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, support) = dickson::monomial(self.model, indices, powers)?;
+                let ty = self.model.dickson_type(grade)?;
+                let value = Value::Dickson(rv_poly::persist(self.model, support)?);
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::DicksonMul(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = dickson::product_grade(
+                    self.dickson_grade(&left, "dicksonMul")?,
+                    self.dickson_grade(&right, "dicksonMul")?,
+                )?;
+                let ty = self.model.dickson_type(grade)?;
+                Ok((ty, TypedForm::DicksonMul(Box::new([left, right]))))
+            }
+            ExprForm::DicksonUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let ty = match operation {
+                    Expand => {
+                        let grade = self.dickson_grade(&input, name)?;
+                        self.model.rv_poly_type(grade.indices.clone(), grade.degree)?
+                    }
+                    Decompose => {
+                        let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                        self.model
+                            .dickson_type(dickson::Grade::new(indices, degree)?)?
+                    }
+                    Integral => {
+                        let grade = dickson::integral_grade(self.dickson_grade(&input, name)?)?;
+                        self.model.eab_h_type(grade)?
+                    }
+                    OfClass => {
+                        let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                        };
+                        self.model.dickson_type(dickson::class_grade(grade)?)?
+                    }
+                };
+                Ok((ty, TypedForm::DicksonUnary(operation, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn dickson_margolis_grade(
+        &mut self, indices: Vec<usize>, k: usize, degree: usize
+    ) -> Result<margolis::Grade> {
+        let indices = q_koszul::indices(self.model, indices)?;
+        margolis::Grade::new(dickson::Grade::new(indices, degree)?, k)
+    }
+
+    fn expr_par_dickson(
+        &mut self,
+        operation: crate::syntax::ParDicksonOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Resolvent, Restrict};
+        use dickson::parabolic as par;
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let ty = match operation {
+            Expand => {
+                let grade = self.par_dickson_grade(&input, name)?;
+                self.model
+                    .rv_poly_type(grade.indices.clone(), grade.degree)?
+            }
+            Decompose(chi) => {
+                let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                self.model
+                    .par_dickson_type(par::Grade::new(indices, chi, degree)?)?
+            }
+            Restrict(chi) => {
+                let grade = self.dickson_grade(&input, name)?;
+                self.model
+                    .par_dickson_type(par::restrict_grade(grade, chi)?)?
+            }
+            Integral(tau) => {
+                let grade = par::integral_grade(self.par_dickson_grade(&input, name)?, tau)?;
+                self.model.eab_h_type(grade)?
+            }
+            OfClass(chi) => {
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                };
+                self.model.par_dickson_type(par::class_grade(grade, chi)?)?
+            }
+            Resolvent(operation) => {
+                let target = operation.target(self.par_dickson_grade(&input, name)?)?;
+                self.model.dickson_type(target)?
+            }
+        };
+        Ok((ty, TypedForm::ParDicksonUnary(operation, Box::new(input))))
+    }
+
+    fn par_dickson_grade(
+        &self,
+        input: &TypedExpr,
+        name: &str,
+    ) -> Result<&dickson::parabolic::Grade> {
+        match self.model.kind(input.ty) {
+            Kind::ParDickson(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(input, name, "a ParDickson value")),
+        }
+    }
+
+    fn dickson_grade(&self, input: &TypedExpr, operation: &str) -> Result<&dickson::Grade> {
+        match self.model.kind(input.ty) {
+            Kind::Dickson(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(input, operation, "a Dickson class")),
+        }
+    }
+
+    fn expr_eab_tw_top(
+        &mut self, operation: crate::syntax::EAbTwTopOp, filter: Option<Box<(Label, Option<usize>)>>, input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwTopOp::*;
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let grade = if let Some(filter) = filter {
+            let (label, level) = *filter;
+            let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                return Err(self.invalid_operand(&input, name, "an EAbH class"));
+            };
+            let filtration = self.model.eab_tw_filtration(&label)?;
+            let (degree, twist) = filtration.degree_for(grade)?;
+            self.model.eab_tw_slice_grade(&label, level.unwrap_or(filtration.bottom()), degree, twist)?
+        } else {
+            match (operation, self.model.kind(input.ty)) {
+                (Representative | Project, Kind::EAbTwSliceH(grade)) => grade.clone(),
+                (Differential | Class | Component(_), Kind::EAbTwSliceCochain(grade)) => grade.clone(),
+                (Representative | Project, _) => return Err(self.invalid_operand(&input, name, "an EAbTwSliceH class")),
+                _ => return Err(self.invalid_operand(&input, name, "an EAbTwSliceCochain cochain")),
+            }
+        };
+        let ty = match operation {
+            TotalLift => self.model.eab_tw_type(self.model.eab_tw_total_grade(&grade), true)?,
+            Lift | Class => self.model.eab_tw_slice_type(grade.clone(), true)?,
+            Survives => self.model.named("S").unwrap(),
+            Project => {
+                let filtration = self.model.eab_tw_filtration_for(&grade);
+                self.model.eab_h_type(filtration.top_degree(grade.degree, grade.twist)?)?
+            }
+            Representative => self.model.eab_tw_slice_type(grade.clone(), false)?,
+            Differential => self.model.eab_tw_slice_type(grade.next()?, false)?,
+            Component(slot) => {
+                let filtration = self.model.eab_tw_filtration_for(&grade);
+                let slice = filtration.slice(self.model, grade.level)?;
+                let local = slice.slots().binary_search(&slot).map_err(|_| Error::plain("summand is absent from the filtration slice"))?;
+                let output = slice.twist().required_component(grade.degree, grade.twist, local)?;
+                self.model.eab_cochain_type(output)?
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwTop(operation, grade, Box::new(input))))
+    }
+
+    fn expr_eab_tw_hidden(
+        &mut self, operation: crate::syntax::EAbTwHiddenOp, input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHiddenOp as Hidden;
+        let input = self.expr(input)?;
+        let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, operation.name(), "an EAbTwPage class"));
+        };
+        let grade = grade.clone();
+        let mut ambient = self.model.eab_tw_page_total_grade(&grade);
+        if matches!(operation, Hidden::CompareNull | Hidden::OrderNull) {
+            ambient.degree = eab::twisted_complex::previous_degree(ambient.degree)?;
+        }
+        let ty = self.model.eab_tw_type(ambient, matches!(operation, Hidden::Class))?;
+        Ok((ty, TypedForm::EAbTwHidden(operation, grade, Box::new(input))))
+    }
+
+    fn check_eab_tw_page_map(
+        &mut self,
+        spec: &crate::syntax::EAbTwPageMapSpec,
+        [map, input]: [ParsedExpr; 2],
+    ) -> Result<CheckedPageMap> {
+        let geometry = eab_tw_page_geometry(self.model, spec)?;
+        let map = self.expr(map)?;
+        let grade = self.mapping_grade(&map, false, "eabTwPageMap")?;
+        let input = self.expr(input)?;
+        let Kind::EAbTwPage(source) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, "eabTwPageMap", "an EAbTwPage class"));
+        };
+        let source = source.clone();
+        let target = geometry.map_grade(&grade, &source)?;
+        Ok(CheckedPageMap { geometry, grade, source, target, inputs: [map, input] })
+    }
+
+    fn expr_eab_tw_page_operation(
+        &mut self,
+        operation: crate::syntax::EAbTwPageOp,
+        address: Option<Box<(crate::syntax::Label, i128, i128)>>,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwPageOp::{Class, Differential, Negate, Representative};
+        let input = self.expr(input)?;
+        let (ty, grade) = match operation {
+            Class => {
+                let (filter, r, p) = *address.expect("class address");
+                let Kind::EAbTwCochain(ambient) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, "eabTwPageClass", "a total EAbTwCochain"));
+                };
+                let grade = self.model.eab_tw_page_grade(&filter, r, p, ambient.degree, ambient.twist)?;
+                if self.model.eab_tw_page_total_grade(&grade) != *ambient {
+                    return Err(Error::new(input.span, "eabTwPageClass requires the filtration's ambient complex"));
+                }
+                (self.model.eab_tw_page_type(grade.clone())?, grade)
+            }
+            Representative | Differential => {
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    let name = if matches!(operation, Representative) { "eabTwPageRep" } else { "eabTwPageD" };
+                    return Err(self.invalid_operand(&input, name, "an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let ty = match operation {
+                    Representative => {
+                        let ambient = self.model.eab_tw_page_total_grade(&grade);
+                        self.model.eab_tw_type(ambient, false)?
+                    }
+                    Differential => self.model.eab_tw_page_type(grade.differential()?)?,
+                    Class | Negate => unreachable!(),
+                };
+                (ty, grade)
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwPageOperation(operation, grade, Box::new(input))))
+    }
+
+    fn toda_inputs(
+        &mut self,
+        [f, g, h]: [ParsedExpr; 3],
+        name: &str,
+    ) -> Result<([TypedExpr; 3], morphisms::toda::Grades)> {
+        let inputs = [self.expr(f)?, self.expr(g)?, self.expr(h)?];
+        let [f, g, h] = inputs.each_ref();
+        let f = self.mapping_grade(f, true, name)?;
+        let g = self.mapping_grade(g, true, name)?;
+        let h = self.mapping_grade(h, true, name)?;
+        let grades = morphisms::toda::grades([&f, &g, &h])?;
+        Ok((inputs, grades))
+    }
+
+    fn toda_candidate(
+        &mut self,
+        [f, g, h, candidate]: [ParsedExpr; 4],
+        name: &str,
+    ) -> Result<([TypedExpr; 4], morphisms::toda::Grades)> {
+        let ([f, g, h], grades) = self.toda_inputs([f, g, h], name)?;
+        let candidate = self.expr(candidate)?;
+        let ty = self.model.eab_tw_hom_type(grades.target.clone(), true)?;
+        self.require_type(ty, &candidate, name)?;
+        Ok(([f, g, h, candidate], grades))
+    }
+
+    fn typed_multi_jet(
+        &mut self,
+        input: ParsedExpr,
+        name: &str,
+    ) -> Result<(TypedExpr, monomial::Grade)> {
+        let input = self.expr(input)?;
+        let Kind::EAbTwMultiDef(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, name, "an EAbTwMultiDef jet"));
+        };
+        Ok((input, grade.clone()))
+    }
+
+    fn multi_extension_type(
+        &mut self,
+        grade: &monomial::Grade,
+        shape: &monomial::Shape,
+        base: &Label,
+        powers: &[usize],
+    ) -> Result<TypeId> {
+        let larger = self.model.eab_tw_monomial(base)?;
+        shape.check_extension(self.model, &larger, powers)?;
+        self.model.eab_tw_multi_type(monomial::Grade {
+            base: base.text.as_str().into(),
+            ..grade.clone()
+        })
+    }
+
+    fn expr_eab_tw_base_map(&mut self, [source, target]: [Label; 2], inputs: Box<[ParsedExpr]>) -> Result<(TypeId, TypedForm)> {
+        let from = self.model.eab_tw_monomial(&source)?;
+        self.model.eab_tw_monomial(&target)?;
+        if inputs.len() != from.characters().len() {
+            return Err(Error::new(source.span, "monomial base map requires one image for each source parameter"));
+        }
+        let grade = tw_base::Grade { source: source.text.into(), target: target.text.into() };
+        let mut typed = Vec::with_capacity(inputs.len());
+        for (input, &character) in inputs.into_vec().into_iter().zip(from.characters()) {
+            let input = self.expr(input)?;
+            let expected = self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: grade.target.clone(), character })?;
+            self.require_type(expected, &input, "eabTwBaseMap")?;
+            typed.push(input);
+        }
+        let ty = self.model.eab_tw_base_map_type(grade.clone())?;
+        Ok((ty, TypedForm::EAbTwBaseMap(grade, typed.into_boxed_slice())))
+    }
+
+    fn base_map_grade(&self, input: &TypedExpr, name: &str) -> Result<tw_base::Grade> {
+        let Kind::EAbTwBaseMap(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(input, name, "an EAbTwBaseMap"));
+        };
+        Ok(grade.clone())
+    }
+
+    fn base_polynomial_grade(&self, input: &TypedExpr, name: &str) -> Result<tw_base::PolynomialGrade> {
+        let Kind::EAbTwBasePoly(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(input, name, "an EAbTwBasePoly"));
+        };
+        Ok(grade.clone())
+    }
+
+    fn expr_eab_tw_base_unary(&mut self, op: crate::syntax::EAbTwBaseUnary, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwBaseUnary::*;
+        let input = self.expr(input)?;
+        let ty = match op {
+            Get(axis) => {
+                let grade = self.base_map_grade(&input, "eabTwBaseGet")?;
+                let source = self.model.eab_tw_base_shape(&grade.source);
+                let character = *source.characters().get(axis).ok_or_else(|| Error::new(input.span, "monomial base parameter index is out of range"))?;
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: grade.target, character })?
+            }
+            Inverse => {
+                let grade = self.base_map_grade(&input, "eabTwBaseInverse")?;
+                self.model.eab_tw_base_map_type(grade.inverse())?
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwBaseUnary(op, Box::new(input))))
+    }
+
+    fn expr_eab_tw_base_binary(&mut self, op: crate::syntax::EAbTwBaseBinary, [left, right]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwBaseBinary::*;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        let name = op.name();
+        let ty = match op {
+            Multiply => {
+                let a = self.base_polynomial_grade(&left, name)?;
+                let b = self.base_polynomial_grade(&right, name)?;
+                if a.base != b.base {
+                    return Err(Error::new(right.span, "eabTwBaseMul requires polynomials on the same named base"));
+                }
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade {
+                    base: a.base, character: a.character ^ b.character,
+                })?
+            }
+            Compose => {
+                let first = self.base_map_grade(&left, name)?;
+                let then = self.base_map_grade(&right, name)?;
+                self.model.eab_tw_base_map_type(first.compose(&then)?)?
+            }
+            Substitute => {
+                let map = self.base_map_grade(&left, name)?;
+                let poly = self.base_polynomial_grade(&right, name)?;
+                if poly.base != map.source {
+                    return Err(Error::new(right.span, "eabTwBaseSubstitute requires a polynomial on the map's named source base"));
+                }
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: map.target, character: poly.character })?
+            }
+            Change => {
+                let map = self.base_map_grade(&left, name)?;
+                let Kind::EAbTwMultiDef(jet) = self.model.kind(right.ty) else {
+                    return Err(self.invalid_operand(&right, name, "an EAbTwMultiDef jet"));
+                };
+                if jet.base != map.source {
+                    return Err(Error::new(right.span, "eabTwMultiBaseChange requires a jet on the map's named source base"));
+                }
+                let (object, _) = self.model.eab_tw_multi_objects(jet);
+                self.model.eab_tw_base_shape(&map.target).check_object(&object)?;
+                self.model.eab_tw_multi_type(monomial::Grade { object: jet.object.clone(), base: map.target })?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwBaseBinary(op, Box::new([left, right]))))
+    }
+
+    fn expr_multi_external(&mut self, labels: Box<[Label; 2]>, [left, right]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        let [name, base] = labels.as_ref();
+        let (factors, _) = self.model.eab_tw_external(name)?;
+        let (left, a) = self.typed_multi_jet(left, "eabTwMultiExternal")?;
+        let (right, b) = self.typed_multi_jet(right, "eabTwMultiExternal")?;
+        for ((input, grade), expected) in [(&left, a), (&right, b)].into_iter().zip(factors) {
+            if grade.object != expected {
+                return Err(Error::new(input.span, format!(
+                    "eabTwMultiExternal expected factor '{expected}', found '{}'", grade.object
+                )));
+            }
+        }
+        let grade = self.model.eab_tw_multi_grade(name, base)?;
+        let ty = self.model.eab_tw_multi_type(grade)?;
+        Ok((ty, TypedForm::EAbTwMultiExternal(labels, Box::new([left, right]))))
+    }
+
+    fn expr_multi_external_iso(&mut self, inverse: bool, labels: Box<[Label; 2]>) -> Result<(TypeId, TypedForm)> {
+        let [grid, target] = labels.as_ref();
+        self.model.eab_tw_multi_regular(grid)?;
+        self.model.eab_tw_external(target)?;
+        let (source, target) = if inverse { (target, grid) } else { (grid, target) };
+        let grade = self.model.eab_tw_hom_grade(source, target, 0, 0)?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMultiExternalIso(inverse, labels)))
+    }
+
+    fn expr_multi_base_map(&mut self, labels: Box<[Label; 2]>, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        let [source, target] = labels.as_ref();
+        let from = self.model.eab_tw_multi_regular(source)?;
+        let to = self.model.eab_tw_multi_regular(target)?;
+        let input = self.expr(input)?;
+        let map = self.base_map_grade(&input, "eabTwMultiBaseMap")?;
+        if map.source != from.jet().grade().base || map.target != to.jet().grade().base {
+            return Err(Error::new(input.span, "eabTwMultiBaseMap requires the declared source and target regular shapes"));
+        }
+        let grade = self.model.eab_tw_hom_grade(source, target, 0, 0)?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMultiBaseMap(labels, Box::new(input))))
+    }
+
+    fn expr_multi_operation(
+        &mut self,
+        op: Box<crate::syntax::EAbTwMultiOp>,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwMultiOp::{
+            Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize,
+        };
+        let (input, grade) = self.typed_multi_jet(input, op.name())?;
+        let (complex, shape) = self.model.eab_tw_multi_objects(&grade);
+        let ty = match op.as_ref() {
+            Coeff(powers) => {
+                shape.positive_index(powers)?;
+                self.model
+                    .eab_tw_hom_type(grade.hom_grade(&shape, powers, 1)?, false)?
+            }
+            Obstruction(powers) | Class(powers) | Primitive(powers) => {
+                shape.check_border(self.model, powers)?;
+                let degree = if matches!(op.as_ref(), Primitive(_)) {
+                    1
+                } else {
+                    2
+                };
+                self.model.eab_tw_hom_type(
+                    grade.hom_grade(&shape, powers, degree)?,
+                    matches!(op.as_ref(), Class(_)),
+                )?
+            }
+            Lift(base, powers) => self.multi_extension_type(&grade, &shape, base, powers)?,
+            Restrict(base) => {
+                let smaller = self.model.eab_tw_monomial(base)?;
+                shape.check_subshape(self.model, &smaller)?;
+                self.model.eab_tw_multi_type(monomial::Grade {
+                    base: base.text.as_str().into(),
+                    ..grade
+                })?
+            }
+            Specialize(character, order, _) => {
+                let output =
+                    morphisms::deformation::Grade::new(grade.object, &complex, *character, *order)?;
+                self.model.eab_tw_def_type(output)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwMultiOp(op, Box::new(input))))
+    }
+
+    fn typed_deformation(
+        &mut self,
+        input: ParsedExpr,
+        name: &str,
+    ) -> Result<(TypedExpr, morphisms::deformation::Grade)> {
+        let input = self.expr(input)?;
+        let Kind::EAbTwDef(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, name, "an EAbTwDef jet"));
+        };
+        Ok((input, grade.clone()))
+    }
+
+    fn expr_deformation_transfer(&mut self, op: crate::syntax::EAbTwDefTransferOp, name: Label, input: ParsedExpr, next: Option<Box<ParsedExpr>>) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+        use morphisms::deformation::transfer::{map_grade, target_grade};
+
+        let (input, source) = self.typed_deformation(input, op.name())?;
+        let contraction = self.model.eab_tw_contraction(&name)?;
+        let output = target_grade(&contraction.contraction(), &source).map_err(|error| error.at(name.span))?;
+        let mut next_coefficient = None;
+        let ty = match op {
+            Jet => self.model.eab_tw_def_type(output)?,
+            Map(arrow, index) => self.model.eab_tw_hom_type(map_grade(&source, &output, arrow, index)?, false)?,
+            Correction | Next => {
+                let order = source.order + 1;
+                if let Some(next) = next {
+                    let next = self.expr(*next)?;
+                    let expected = self.model.eab_tw_hom_type(source.hom_grade(order, 1), false)?;
+                    self.require_type(expected, &next, op.name())?;
+                    next_coefficient = Some(Box::new(next));
+                }
+                self.model.eab_tw_hom_type(output.hom_grade(order, 1), false)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwDefTransfer(op, name, Box::new(input), next_coefficient)))
+    }
+
+    fn typed_eab_tw_gauge_transport(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, index: Option<usize>, inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, Box<[TypedExpr]>)> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::{gauges::homotopy_grade, target_grade};
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input)).collect::<Result<Vec<_>>>()?;
+        let first = &inputs[0];
+        let command = op.name();
+        let source = if op.takes_jets() {
+            let Kind::EAbTwDef(source) = self.model.kind(first.ty) else {
+                return Err(self.invalid_operand(first, command, "an EAbTwDef jet"));
+            };
+            self.require_type(first.ty, &inputs[1], command)?;
+            source.clone()
+        } else {
+            let Kind::EAbTwGauge(source) = self.model.kind(first.ty) else {
+                return Err(self.invalid_operand(first, command, "an EAbTwGauge"));
+            };
+            if inputs.len() == 2 {
+                self.require_type(first.ty, &inputs[1], command)?;
+            }
+            source.clone()
+        };
+        let reduced = if let Some(name) = name {
+            let contract = self.model.eab_tw_contraction(name)?;
+            let reduced = target_grade(&contract.contraction(), &source).map_err(|error| error.at(name.span))?;
+            if op.takes_jets() {
+                let gauge_type = self.model.eab_tw_gauge_type(reduced.clone())?;
+                self.require_type(gauge_type, &inputs[2], command)?;
+            }
+            reduced
+        } else {
+            source.clone()
+        };
+        let ty = match op {
+            Transfer => self.model.eab_tw_gauge_type(reduced)?,
+            Lift => self.model.eab_tw_gauge_type(source)?,
+            Homotopic => self.model.named("S").expect("built-in truth type"),
+            _ => {
+                let grade = if matches!(op, Composition | TransferLift) { &reduced } else { &source };
+                let grade = homotopy_grade(grade, index.unwrap_or(0)).map_err(|error| error.at(first.span))?;
+                self.model.eab_tw_hom_type(grade, false)?
+            }
+        };
+        Ok((ty, inputs.into_boxed_slice()))
+    }
+
+    fn expr_eab_tw_gauge(
+        &mut self,
+        op: crate::syntax::EAbTwGaugeOp,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwGaugeOp::*;
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input))
+            .collect::<Result<Vec<_>>>()?;
+        let first = &inputs[0];
+        let name = op.name();
+        let ty = match op {
+            Build | Identity | Solve | Exists => {
+                let Kind::EAbTwDef(grade) = self.model.kind(first.ty) else {
+                    return Err(self.invalid_operand(first, name, "an EAbTwDef jet"));
+                };
+                let grade = grade.clone();
+                if !matches!(op, Identity) {
+                    self.require_type(first.ty, &inputs[1], name)?;
+                }
+                if matches!(op, Build) {
+                    if inputs.len() != grade.order + 2 {
+                        return Err(Error::new(first.span, format!("formal gauge requires {} positive-order coefficients", grade.order)));
+                    }
+                    for (i, coefficient) in inputs[2..].iter().enumerate() {
+                        let expected = self.model.eab_tw_hom_type(grade.hom_grade(i + 1, 0), false)?;
+                        self.require_type(expected, coefficient, name)?;
+                    }
+                }
+                if matches!(op, Exists) {
+                    self.model.named("S").expect("built-in truth type")
+                } else {
+                    self.model.eab_tw_gauge_type(grade)?
+                }
+            }
+            Compose | Inverse | Coefficient(_) | Source | Target => {
+                let Kind::EAbTwGauge(grade) = self.model.kind(first.ty) else {
+                    return Err(self.invalid_operand(first, name, "an EAbTwGauge"));
+                };
+                let grade = grade.clone();
+                match op {
+                    Compose => {
+                        self.require_type(first.ty, &inputs[1], name)?;
+                        first.ty
+                    }
+                    Inverse => first.ty,
+                    Coefficient(index) => {
+                        if index > grade.order {
+                            return Err(Error::new(first.span, format!("formal gauge coefficient {index} is outside 0..={}", grade.order)));
+                        }
+                        self.model.eab_tw_hom_type(grade.hom_grade(index, 0), false)?
+                    }
+                    Source | Target => self.model.eab_tw_def_type(grade)?,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        Ok((ty, TypedForm::EAbTwGauge(op, inputs.into_boxed_slice())))
+    }
+
+    fn expr_deformation_unary(
+        &mut self,
+        op: crate::syntax::EAbTwDefOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let (input, grade) = self.typed_deformation(input, op.name())?;
+        let index = grade.order + 1;
+        let ty = match op {
+            Coeff(j) => self
+                .model
+                .eab_tw_hom_type(grade.coefficient_grade(j)?, false)?,
+            Truncate(n) => self.model.eab_tw_def_type(grade.truncated(n)?)?,
+            Obstruction | Class => self
+                .model
+                .eab_tw_hom_type(grade.hom_grade(index, 2), matches!(op, Class))?,
+            Primitive => self
+                .model
+                .eab_tw_hom_type(grade.hom_grade(index, 1), false)?,
+            Lift => self.model.eab_tw_def_type(grade.extended()?)?,
+        };
+        Ok((ty, TypedForm::EAbTwDefUnary(op, Box::new(input))))
+    }
+
+    fn expr_deformation_binary(
+        &mut self,
+        op: crate::syntax::EAbTwDefPair,
+        [first, second]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefPair::{Difference, Extend, Gauge};
+        let (first, grade) = self.typed_deformation(first, op.name())?;
+        let second = self.expr(second)?;
+        let ty = match op {
+            Extend => {
+                let higher = grade.extended()?;
+                let expected = self
+                    .model
+                    .eab_tw_hom_type(grade.hom_grade(higher.order, 1), false)?;
+                self.require_type(expected, &second, op.name())?;
+                self.model.eab_tw_def_type(higher)?
+            }
+            Difference | Gauge => {
+                if grade.order == 0 {
+                    return Err(Error::plain(
+                        "a top-coefficient comparison requires positive deformation order",
+                    ));
+                }
+                self.require_type(first.ty, &second, op.name())?;
+                let degree = if matches!(op, Difference) { 1 } else { 0 };
+                self.model.eab_tw_hom_type(
+                    grade.hom_grade(grade.order, degree),
+                    matches!(op, Difference),
+                )?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwDefBinary(op, Box::new([first, second]))))
+    }
+
+    fn mapping_grade(&self, operand: &TypedExpr, cohomology: bool, name: &str) -> Result<morphisms::Grade> {
+        match (self.model.kind(operand.ty), cohomology) {
+            (Kind::EAbTwHom(grade), false) | (Kind::EAbTwExt(grade), true) => Ok(grade.clone()),
+            _ => Err(self.invalid_operand(operand, name, if cohomology { "an EAbTwExt class" } else { "an EAbTwHom cochain" })),
+        }
+    }
+
+    fn expr_eab_tw_morse_transfer(
+        &mut self,
+        coherence: bool,
+        reductions: Box<[Label]>,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use morphisms::morse_transfer;
+        let reductions = reductions.iter().map(|name| self.model.eab_tw_morse(name))
+            .collect::<Result<Vec<_>>>()?;
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input))
+            .collect::<Result<Vec<_>>>()?;
+        let name = if coherence { "eabTwMorseCoherence" } else { "eabTwMorseTransfer" };
+        let grades = inputs.iter().map(|input| self.mapping_grade(input, false, name))
+            .collect::<Result<Vec<_>>>()?;
+        let grade = morse_transfer::grade(
+            &reductions.iter().map(Rc::as_ref).collect::<Vec<_>>(),
+            grades.iter(),
+        )?;
+        let grade = if coherence { grade.next()? } else { grade };
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMorseTransfer(
+            coherence, reductions.into_boxed_slice(), inputs.into_boxed_slice(),
+        )))
+    }
+
+    fn expr_eab_def_operation(
+        &mut self,
+        operation: crate::syntax::EAbDefOp,
+        parsed: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbDefOp as Op;
+        let input = self.expr(parsed)?;
+        let (grade, class) = match (operation, self.model.kind(input.ty)) {
+            (
+                Op::Coefficient(_) | Op::Differential | Op::Class | Op::Primitive | Op::TimesT,
+                Kind::EAbDefHom(grade),
+            ) => (grade.clone(), false),
+            (Op::Representative | Op::TimesT, Kind::EAbDefExt(grade)) => (grade.clone(), true),
+            _ => {
+                let expected = match operation {
+                    Op::Representative => "an EAbDefExt class",
+                    Op::TimesT => "an EAbDefHom cochain or EAbDefExt class",
+                    _ => "an EAbDefHom cochain",
+                };
+                return Err(self.invalid_operand(&input, operation.name(), expected));
+            }
+        };
+        let (source, target) = self.model.eab_def_hom_objects(&grade);
+        let hom = def_hom::Hom::new(&source, &target, &grade)?;
+        let ty = match operation {
+            Op::Coefficient(index) => self
+                .model
+                .eab_tw_hom_type(hom.coefficient_grade(index)?, false)?,
+            Op::Differential => self.model.eab_def_hom_type(grade.next()?, false)?,
+            Op::Class => self.model.eab_def_hom_type(grade.clone(), true)?,
+            Op::Representative => self.model.eab_def_hom_type(grade.clone(), false)?,
+            Op::Primitive => self.model.eab_def_hom_type(grade.previous()?, false)?,
+            Op::TimesT => self
+                .model
+                .eab_def_hom_type(grade.times_t(hom.character()), class)?,
+            Op::Negate => unreachable!(),
+        };
+        Ok((
+            ty,
+            TypedForm::EAbDefOperation(operation, grade, Box::new(input)),
+        ))
+    }
+
+    fn expr_eab_def_compose(
+        &mut self,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let first = self.expr(left)?;
+        let then = self.expr(right)?;
+        let (f, g, class) = match (self.model.kind(first.ty), self.model.kind(then.ty)) {
+            (Kind::EAbDefHom(f), Kind::EAbDefHom(g)) => (f.clone(), g.clone(), false),
+            (Kind::EAbDefExt(f), Kind::EAbDefExt(g)) => (f.clone(), g.clone(), true),
+            _ => {
+                return Err(Error::new(
+                    first.span,
+                    "eabDefCompose requires two EAbDefHom cochains or two EAbDefExt classes",
+                ))
+            }
+        };
+        let ty = self.model.eab_def_hom_type(f.compose(&g)?, class)?;
+        Ok((
+            ty,
+            TypedForm::EAbDefCompose(Box::new([(first, f), (then, g)])),
+        ))
+    }
+
+    fn expr_eab_def_series(
+        &mut self,
+        spec: crate::syntax::EAbTwHomSpec,
+        coefficients: Vec<(usize, ParsedExpr)>,
+    ) -> Result<(TypeId, TypedForm)> {
+        let grade =
+            self.model
+                .eab_def_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+        let (source, target) = self.model.eab_def_hom_objects(&grade);
+        let hom = def_hom::Hom::new(&source, &target, &grade)?;
+        let mut typed = Vec::with_capacity(coefficients.len());
+        for (index, expression) in coefficients {
+            let coefficient_type = self
+                .model
+                .eab_tw_hom_type(hom.coefficient_grade(index)?, false)?;
+            let coefficient = self.expr(expression)?;
+            self.require_type(coefficient_type, &coefficient, "eabDefSeries coefficient")?;
+            typed.push((index, coefficient));
+        }
+        let ty = self.model.eab_def_hom_type(grade.clone(), false)?;
+        Ok((ty, TypedForm::EAbDefSeries(grade, typed)))
+    }
+
+    fn expr_eab_tw_hom_unary(&mut self, op: crate::syntax::EAbTwHomOp, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
+        let input = self.expr(input)?;
+        let grade = self.mapping_grade(&input, matches!(op, Representative), op.name())?;
+        let ty = match op {
+            Get(row, column) => {
+                let (a, b) = self.model.eab_tw_hom_objects(&grade);
+                let entry = morphisms::Hom::new(&a, &b, &grade)?.required_entry(row, column)?;
+                self.model.eab_cochain_type(entry)?
+            }
+            Differential => self.model.eab_tw_hom_type(grade.next()?, false)?,
+            Primitive => self.model.eab_tw_hom_type(grade.previous()?, false)?,
+            Representative => self.model.eab_tw_hom_type(grade.clone(), false)?,
+            Class => self.model.eab_tw_hom_type(grade.clone(), true)?,
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwHomUnary(op, grade, Box::new(input))))
+    }
+
+    fn expr_eab_tw_hom_binary(
+        &mut self,
+        op: crate::syntax::EAbTwHomBinary,
+        [f, g]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHomBinary::{Act, Compose};
+        let left = self.expr(f)?;
+        let right = self.expr(g)?;
+        let grade = self.mapping_grade(&left, op.cohomology(), op.name())?;
+        let ty = match op {
+            Compose(classes) => {
+                let then = self.mapping_grade(&right, classes, op.name())?;
+                self.model.eab_tw_hom_type(grade.compose(&then)?, classes)?
+            }
+            Act(classes) => {
+                let source = match (self.model.kind(right.ty), classes) {
+                    (Kind::EAbTwCochain(grade), false) | (Kind::EAbTwH(grade), true) => grade,
+                    _ => return Err(self.invalid_operand(&right, op.name(), if classes { "an EAbTwH class" } else { "an EAbTwCochain cochain" })),
+                };
+                self.model.eab_tw_type(grade.action_grade(source)?, classes)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwHomBinary(op, Box::new([left, right]))))
+    }
+
+    fn expr_eab_tw_fiber_gauge(
+        &mut self,
+        [source, target]: [Label; 2],
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        let source = self.model.eab_tw_fiber(&source)?;
+        let target = self.model.eab_tw_fiber(&target)?;
+        let grade = source.gauge_input_grade(&target)?;
+        let wanted = self.model.eab_tw_hom_type(grade, false)?;
+        let input = self.expr(input)?;
+        self.require_type(wanted, &input, "eabTwFiberGauge")?;
+        let output = source.gauge_output_grade(&target);
+        let ty = self.model.eab_tw_hom_type(output, false)?;
+        Ok((ty, TypedForm::EAbTwFiberGauge(Box::new([source, target]), Box::new(input))))
+    }
+
+    fn expr_eab_tw_hom_external(
+        &mut self,
+        products: Box<[Label; 2]>,
+        [a, b]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let records = [
+            self.model.eab_tw_external(&products[0])?,
+            self.model.eab_tw_external(&products[1])?,
+        ];
+        let a = self.expr(a)?;
+        let b = self.expr(b)?;
+        let f = self.mapping_grade(&a, false, "eabTwHomExternal")?;
+        let g = self.mapping_grade(&b, false, "eabTwHomExternal")?;
+        let grade = morphisms::external::tensor_grade(named_external_products(&products, &records), [&f, &g])
+            .map_err(|error| error.at(products[0].span))?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwHomExternal(products, Box::new([a, b]))))
+    }
+
+    fn expr_eab_tw_monoidal_map(
+        &mut self,
+        command: crate::syntax::EAbTwMonoidalMap,
+        [source, target]: [Label; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwMonoidalMap::{Associate, AssociateInverse, Braid};
+        let span = source.span;
+        let inverse = matches!(command, AssociateInverse);
+        let names = if inverse { [target, source] } else { [source, target] };
+        let records = [
+            self.model.eab_tw_external(&names[0])?,
+            self.model.eab_tw_external(&names[1])?,
+        ];
+        let outer = named_external_products(&names, &records);
+        let (grade, value) = match command {
+            Braid => morphisms::external::braid(self.model, outer),
+            Associate | AssociateInverse => {
+                let inner_names = [Label {
+                    text: outer[0].factors[0].to_string(),
+                    span: names[0].span,
+                }, Label {
+                    text: outer[1].factors[1].to_string(),
+                    span: names[1].span,
+                }];
+                let inner_records = [
+                    self.model.eab_tw_external(&inner_names[0])?,
+                    self.model.eab_tw_external(&inner_names[1])?,
+                ];
+                morphisms::external::associate(
+                    self.model, outer, named_external_products(&inner_names, &inner_records), inverse,
+                )
+            }
+        }.map_err(|error| error.at(span))?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::Constant(Value::EAbTwHom(value.persist(self.model)?))))
+    }
+
+    fn expr_eab_tw_cross(&mut self, name: Label, [a, b]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        let (factors, product) = self.model.eab_tw_external(&name)?;
+        let inputs = [self.expr(a)?, self.expr(b)?];
+        let (grades, classes) = match inputs.each_ref().map(|input| self.model.kind(input.ty)) {
+            [Kind::EAbTwCochain(a), Kind::EAbTwCochain(b)] => ([a, b], false),
+            [Kind::EAbTwH(a), Kind::EAbTwH(b)] => ([a, b], true),
+            _ => return Err(Error::new(name.span, "eabTwCross requires two twisted cochains or two twisted classes")),
+        };
+        for ((grade, factor), input) in grades.iter().zip(factors).zip(&inputs) {
+            if grade.name != factor {
+                return Err(Error::new(input.span, format!("eabTwCross expected factor '{factor}', found '{}'", grade.name)));
+            }
+        }
+        let (degree, twist) = product.grade(
+            grades.map(|grade| grade.degree), grades.map(|grade| grade.twist),
+        ).map_err(|error| error.at(name.span))?;
+        let grade = self.model.eab_tw_grade(&name, degree, twist)?;
+        let ty = self.model.eab_tw_type(grade, classes)?;
+        Ok((ty, TypedForm::EAbTwCross(name, Box::new(inputs))))
+    }
+
+    fn expr_eab_tw_tor(
+        &mut self,
+        operation: crate::syntax::EAbTwTorOp,
+        spec: Box<crate::syntax::EAbTwTorSpec>,
+        inputs: Option<Box<[ParsedExpr; 2]>>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwTorOp::{Class, Primitive};
+        let (factors, product) = self.model.eab_tw_external(&spec.name)?;
+        let [alpha, beta] = product.axes().split(spec.twist).map_err(|error| error.at(spec.name.span))?;
+        let address = external::kunneth::Address { degrees: spec.degrees, indices: spec.indices };
+        let degree = address.tor_degree().map_err(|error| error.at(spec.name.span))?;
+        let inputs = if let Some(inputs) = inputs {
+            let [a, b] = *inputs;
+            let inputs = Box::new([self.expr(a)?, self.expr(b)?]);
+            for (((name, degree), twist), input) in factors.into_iter().zip(spec.degrees).zip([alpha, beta]).zip(inputs.iter()) {
+                let expected = self.model.eab_tw_type(twisted::Grade { name, degree: degree - 1, twist }, false)?;
+                self.require_type(expected, input, operation.name())?;
+            }
+            Some(inputs)
+        } else {
+            None
+        };
+        let degree = if matches!(operation, Primitive) { degree - 1 } else { degree };
+        let grade = self.model.eab_tw_grade(&spec.name, degree, spec.twist)?;
+        let ty = self.model.eab_tw_type(grade, matches!(operation, Class))?;
+        Ok((ty, TypedForm::EAbTwTor(operation, spec, inputs)))
+    }
+
+    fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
+        match expr {
+            ExprForm::EAbTwOctMap(arrow, name) => {
+                let octahedron = self.model.eab_tw_octahedron(&name)?;
+                let (grade, matrix) = octahedron.map(arrow);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
+            ExprForm::EAbTwMorseTransfer(coherence, reductions, inputs) => {
+                self.expr_eab_tw_morse_transfer(coherence, reductions, inputs)
+            }
+            ExprForm::EAbTwPerturbationMap(kind, name) => {
+                let perturbation = self.model.eab_tw_perturbation(&name)?;
+                let (grade, matrix) = perturbation.map(kind);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
+            ExprForm::EAbTwMorseMap(kind, name) => {
+                let morse = self.model.eab_tw_morse(&name)?;
+                let (grade, matrix) = morse.map(kind);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
+            ExprForm::EAbTwFiberCanonical(kind, name) => {
+                let fiber = self.model.eab_tw_fiber(&name)?;
+                let (grade, value) = fiber.canonical(self.model, kind)?;
+                let ty = self.model.eab_tw_hom_type(grade, false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(value.persist(self.model)?))))
+            }
+            ExprForm::EAbTwFiberGauge(names, input) => self.expr_eab_tw_fiber_gauge(*names, *input),
+            ExprForm::EAbTwPageGenerator(spec, index) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                let page = self.model.eab_tw_page(&grade)?;
+                let class = eab::cohomology::persist(self.model, page.generator(index)?)?;
+                Ok((self.model.eab_tw_page_type(grade)?, TypedForm::Constant(Value::EAbTwH(class))))
+            }
+            ExprForm::EAbTwHidden(operation, input) => self.expr_eab_tw_hidden(operation, *input),
+            ExprForm::EAbTwPageOperation(operation, address, input) => {
+                self.expr_eab_tw_page_operation(operation, address, *input)
+            }
+            ExprForm::EAbTwPageMap(spec, inputs) => {
+                let checked = self.check_eab_tw_page_map(&spec, *inputs)?;
+                let ty = self.model.eab_tw_page_type(checked.target.clone())?;
+                Ok((ty, TypedForm::EAbTwPageMap(Box::new(checked))))
+            }
+            ExprForm::EAbTwGenerator(spec, index, witness) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_group(&grade)?;
+                if witness {
+                    let output = grade.previous()?;
+                    let proof = group.witness(self.model, index)?;
+                    let cochain = Value::EAbTwCochain(proof.primitive.persist(self.model)?);
+                    Ok((self.model.eab_tw_type(output, false)?, TypedForm::Constant(cochain)))
+                } else {
+                    let class = Value::EAbTwH(eab::cohomology::persist(self.model, group.generator(index)?)?);
+                    Ok((self.model.eab_tw_type(grade, true)?, TypedForm::Constant(class)))
+                }
+            }
+            ExprForm::EAbTwHomExternal(products, inputs) => self.expr_eab_tw_hom_external(products, *inputs),
+            ExprForm::EAbTwMonoidalMap(command, products) => self.expr_eab_tw_monoidal_map(command, *products),
+            ExprForm::EAbTwCross(name, inputs) => self.expr_eab_tw_cross(name, *inputs),
+            ExprForm::EAbTwTor(operation, spec, inputs) => self.expr_eab_tw_tor(operation, spec, inputs),
+            ExprForm::EAbTwEmbed(spec, slot, input) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let complex = self.model.eab_tw_for(&grade);
+                let expected = complex.required_component(grade.degree, grade.twist, slot)?;
+                let input = self.expr(*input)?;
+                let type_id = self.model.eab_cochain_type(expected)?;
+                self.require_type(type_id, &input, "eabTwEmbed")?;
+                let ty = self.model.eab_tw_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwOperation(Embed(slot), grade, Box::new(input))))
+            }
+            ExprForm::EAbTwTop(operation, filter, input) => {
+                self.expr_eab_tw_top(operation, filter, *input)
+            }
+            ExprForm::EAbTwGaugeTransport(op, name, index, inputs) => {
+                let (ty, inputs) = self.typed_eab_tw_gauge_transport(op, name.as_ref(), index, inputs)?;
+                Ok((ty, TypedForm::EAbTwGaugeTransport(op, name, index, inputs)))
+            }
+            ExprForm::EAbTwGauge(op, inputs) => self.expr_eab_tw_gauge(op, inputs),
+            ExprForm::EAbTwBaseLiteral(base, literal) => {
+                use crate::syntax::EAbTwBaseLiteral::*;
+                let shape = self.model.eab_tw_monomial(&base)?;
+                let (character, value) = match literal {
+                    Term(coefficient, powers) => (shape.character_at(&powers)?, tw_base::Polynomial::literal(&shape, &powers, coefficient)?),
+                    Variable(axis) => {
+                        let character = *shape.characters().get(axis).ok_or_else(|| Error::new(base.span, "monomial base parameter index is out of range"))?;
+                        (character, tw_base::Polynomial::variable(&shape, axis)?)
+                    }
+                };
+                let ty = self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: base.text.into(), character })?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwBasePoly(value.persist(self.model)?))))
+            }
+            ExprForm::EAbTwBaseId(base) => {
+                let shape = self.model.eab_tw_monomial(&base)?;
+                let map = tw_base::BaseMap::identity(self.model, base.text.into(), shape)?;
+                let ty = self.model.eab_tw_base_map_type(map.grade().clone())?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwBaseMap(map.persist(self.model)?))))
+            }
+            ExprForm::EAbTwBaseMap(pair, inputs) => self.expr_eab_tw_base_map(*pair, inputs),
+            ExprForm::EAbTwBaseUnary(op, input) => self.expr_eab_tw_base_unary(op, *input),
+            ExprForm::EAbTwBaseBinary(op, inputs) => self.expr_eab_tw_base_binary(op, *inputs),
+            ExprForm::EAbTwMultiExternal(labels, inputs) => self.expr_multi_external(labels, *inputs),
+            ExprForm::EAbTwMultiExternalIso(inverse, labels) => self.expr_multi_external_iso(inverse, labels),
+            ExprForm::EAbTwMultiBaseMap(labels, input) => self.expr_multi_base_map(labels, *input),
+            ExprForm::EAbTwMultiDef(object, base, inputs) => {
+                let grade = self.model.eab_tw_multi_grade(&object, &base)?;
+                let (_, shape) = self.model.eab_tw_multi_objects(&grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (powers, input) in inputs {
+                    shape.positive_index(&powers)?;
+                    let input = self.expr(input)?;
+                    let expected = self
+                        .model
+                        .eab_tw_hom_type(grade.hom_grade(&shape, &powers, 1)?, false)?;
+                    self.require_type(expected, &input, "eabTwMultiDef coefficient")?;
+                    coefficients.push((powers.into(), input));
+                }
+                let ty = self.model.eab_tw_multi_type(grade.clone())?;
+                Ok((ty, TypedForm::EAbTwMultiDef(grade, coefficients)))
+            }
+            ExprForm::EAbTwMultiOp(op, input) => self.expr_multi_operation(op, *input),
+            ExprForm::EAbTwMultiExtend(base, powers, inputs) => {
+                let [first, second] = *inputs;
+                let (first, grade) = self.typed_multi_jet(first, "eabTwMultiExtend")?;
+                let (_, shape) = self.model.eab_tw_multi_objects(&grade);
+                let ty = self.multi_extension_type(&grade, &shape, &base, &powers)?;
+                let second = self.expr(second)?;
+                let expected = self
+                    .model
+                    .eab_tw_hom_type(grade.hom_grade(&shape, &powers, 1)?, false)?;
+                self.require_type(expected, &second, "eabTwMultiExtend coefficient")?;
+                Ok((
+                    ty,
+                    TypedForm::EAbTwMultiExtend(base, powers, Box::new([first, second])),
+                ))
+            }
+            ExprForm::EAbTwDef(object, character, inputs) => {
+                let grade = self
+                    .model
+                    .eab_tw_def_grade(&object, character, inputs.len())?;
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (i, input) in inputs.into_iter().enumerate() {
+                    let input = self.expr(input)?;
+                    let expected = self
+                        .model
+                        .eab_tw_hom_type(grade.hom_grade(i + 1, 1), false)?;
+                    self.require_type(expected, &input, "eabTwDef coefficient")?;
+                    coefficients.push(input);
+                }
+                let ty = self.model.eab_tw_def_type(grade.clone())?;
+                Ok((ty, TypedForm::EAbTwDef(grade, coefficients)))
+            }
+            ExprForm::EAbTwDefUnary(op, input) => self.expr_deformation_unary(op, *input),
+            ExprForm::EAbTwDefTransfer(op, name, input, next) => {
+                self.expr_deformation_transfer(op, name, *input, next)
+            }
+            ExprForm::EAbTwDefBinary(op, inputs) => self.expr_deformation_binary(op, *inputs),
+            ExprForm::EAbTwTodaBase(inputs) => {
+                let (inputs, grades) = self.toda_inputs(*inputs, "eabTwTodaBase")?;
+                let ty = self.model.eab_tw_hom_type(grades.target, true)?;
+                Ok((ty, TypedForm::EAbTwTodaBase(Box::new(inputs))))
+            }
+            ExprForm::EAbTwTodaCandidate(operation, inputs) => {
+                use crate::syntax::EAbTwTodaOp::{Contains, Null, U, V};
+                let (inputs, grades) = self.toda_candidate(*inputs, operation.name())?;
+                let ty = match operation {
+                    Contains => self.model.named("S").unwrap(),
+                    U => self.model.eab_tw_hom_type(grades.u, false)?,
+                    V => self.model.eab_tw_hom_type(grades.v, false)?,
+                    Null => self
+                        .model
+                        .eab_tw_hom_type(grades.target.previous()?, false)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::EAbTwTodaCandidate(operation, Box::new(inputs)),
+                ))
+            }
+            ExprForm::EAbDefId(name) => {
+                let grade = self.model.eab_def_hom_grade(&name, &name, 0, 0)?;
+                let jet = self.model.eab_def_object(&name)?;
+                let identity = def_hom::identity(self.model, &jet)?.persist(self.model)?;
+                Ok((
+                    self.model.eab_def_hom_type(grade, false)?,
+                    TypedForm::Constant(Value::EAbDefHom(identity)),
+                ))
+            }
+            ExprForm::EAbDefGen(spec, index) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let group = self.model.eab_def_ext_group(&grade)?;
+                let class = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                Ok((
+                    self.model.eab_def_hom_type(grade, true)?,
+                    TypedForm::Constant(Value::EAbDefExt(class)),
+                ))
+            }
+            ExprForm::EAbDefSeries(spec, coefficients) => {
+                self.expr_eab_def_series(*spec, coefficients)
+            }
+            ExprForm::EAbDefOperation(operation, input) => {
+                self.expr_eab_def_operation(operation, *input)
+            }
+            ExprForm::EAbDefCompose(operands) => self.expr_eab_def_compose(*operands),
+            ExprForm::EAbTwHomId(name) => {
+                let grade = self.model.eab_tw_hom_grade(&name, &name, 0, 0)?;
+                let ty = self.model.eab_tw_hom_type(grade, false)?;
+                let object = self.model.eab_twist(&name)?;
+                let id = morphisms::identity(self.model, &object)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(id.persist(self.model)?))))
+            }
+            ExprForm::EAbTwHomEntry(spec, [row, column], input) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let (source, target) = self.model.eab_tw_hom_objects(&grade);
+                let entry = morphisms::Hom::new(&source, &target, &grade)?.required_entry(row, column)?;
+                let expected = self.model.eab_cochain_type(entry)?;
+                let input = self.expr(*input)?;
+                if expected != input.ty {
+                    return Err(self.invalid_operand(&input, "eabTwHomEntry", "an EAbCochain of the entry's intrinsic degree and twist"));
+                }
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwHomEntry(grade, [row, column], Box::new(input))))
+            }
+            ExprForm::EAbTwExtGen(spec, index) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_ext_group(&grade)?;
+                let class = group.generator(index)?;
+                let ty = self.model.eab_tw_hom_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwExt(eab::cohomology::persist(self.model, class)?))))
+            }
+            ExprForm::EAbTwHomUnary(op, input) => self.expr_eab_tw_hom_unary(op, *input),
+            ExprForm::EAbTwHomBinary(op, inputs) => self.expr_eab_tw_hom_binary(op, *inputs),
+            ExprForm::EAbTwOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (Representative, Kind::EAbTwH(grade)) => grade.clone(),
+                    (Differential | Class | Primitive | Component(_), Kind::EAbTwCochain(grade)) => grade.clone(),
+                    (Representative, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbTwH class")),
+                    _ => return Err(self.invalid_operand(&input, operation.name(), "an EAbTwCochain cochain")),
+                };
+                let ty = match operation {
+                    Class => self.model.eab_tw_type(grade.clone(), true)?,
+                    Representative => self.model.eab_tw_type(grade.clone(), false)?,
+                    Differential => self.model.eab_tw_type(grade.next()?, false)?,
+                    Primitive => self.model.eab_tw_type(grade.previous()?, false)?,
+                    Component(slot) => {
+                        let complex = self.model.eab_tw_for(&grade);
+                        let component = complex.required_component(grade.degree, grade.twist, slot)?;
+                        self.model.eab_cochain_type(component)?
+                    }
+                    Negate | Embed(_) => unreachable!(),
+                };
+                Ok((ty, TypedForm::EAbTwOperation(operation, grade, Box::new(input))))
+            }
+            _ => unreachable!(),
         }
     }
 
@@ -25898,6 +31771,74 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if matches!(self.model.kind(input.ty), Kind::EAbTwBasePoly(..)) {
+                    return Ok((input.ty, TypedForm::EAbTwBaseUnary(
+                        crate::syntax::EAbTwBaseUnary::Negate, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbSphereH(grade) | Kind::EAbSphereCochain(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbSphereOperation(
+                        crate::syntax::SphereOperation::Negate, grade, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbH(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbHOperation(
+                        crate::syntax::EAbHUnary::Scale(-1), grade, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwPage(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwPageOperation(
+                        crate::syntax::EAbTwPageOp::Negate, grade.clone(), Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwSliceCochain(grade) | Kind::EAbTwSliceH(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwTop(
+                        crate::syntax::EAbTwTopOp::Negate, grade.clone(), Box::new(input),
+                    )));
+                }
+                if let Kind::EAbDefHom(grade) | Kind::EAbDefExt(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((
+                        input.ty,
+                        TypedForm::EAbDefOperation(
+                            crate::syntax::EAbDefOp::Negate,
+                            grade,
+                            Box::new(input),
+                        ),
+                    ));
+                }
+                if let Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwHomUnary(
+                        crate::syntax::EAbTwHomOp::Negate, grade.clone(), Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwOperation(
+                        crate::syntax::EAbTwOp::Negate, grade.clone(), Box::new(input),
+                    )));
+                }
+                if let Kind::EAbCochain(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbOperation(
+                        crate::syntax::EAbUnary::Negate, grade, Box::new(input)
+                    )));
+                }
+                if let Kind::EAbBiCochain(grade) | Kind::EAbBiH(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbBiOperation(
+                        crate::syntax::EAbBiOp::Negate,
+                        grade,
+                        Box::new(input),
+                    )));
+                }
+                if matches!(
+                    self.model.kind(input.ty),
+                    Kind::ParDickson(..) | Kind::Dickson(..) | Kind::Singer(..)
+                ) {
+                    return Ok((input.ty, input.kind));
+                }
                 if matches!(self.model.kind(input.ty), Kind::VerbitskyCyclic(..)) {
                     return Ok((
                         input.ty,
@@ -26555,6 +32496,108 @@ impl Checker<'_> {
                 let grade = rv_wzw::Grade::checked(rank, level)?;
                 let ty = self.model.cyclotomic_rational_type(grade.order)?;
                 let value = rv_lens::word(self.model, grade, &word)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbWeight(name, k, x) => {
+                let plumbing = self.model.plumbing(&name)?;
+                self.model.spend(13 * plumbing.rank() * plumbing.rank())?;
+                let weight = plumbing.weight(&k, &x)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(weight))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbSquare(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let square = plumbing.square(self.model, &k)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value = rv_lens::rational_value(self.model, square)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbBorelTransferEntry(spec, direction, row, column) => {
+                let maps = plumb_borel_maps(self.model, &spec)?;
+                let coefficient = maps.entry(direction, row, column)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(coefficient))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbBorel(spec, index) => {
+                let group = plumb_borel(self.model, &spec)?;
+                let coefficient = match index {
+                    Some(index) => group.torsion_order(index)?,
+                    None => group.free_rank() as i128,
+                };
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(coefficient))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbTateRank(spec) => {
+                let rank = plumb_tate(self.model, &spec)?.rank() as i128;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbCorrection(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let correction = crate::plumbing::sublevel::correction(self.model, &plumbing, &k)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value = rv_lens::rational_value(self.model, correction)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbEuler(name, selected, height, k, masks) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let selected = q_koszul::indices(self.model, selected)?;
+                let (degree, polynomial) = crate::plumbing::euler::transgression(
+                    self.model,
+                    &plumbing,
+                    &k,
+                    height,
+                    selected.len(),
+                    &masks,
+                )?;
+                let ty = self.model.rv_poly_type(selected, degree)?;
+                let polynomial = rv_poly::persist(self.model, polynomial)?;
+                Ok((ty, TypedForm::Constant(Value::RVPoly(polynomial))))
+            }
+            ExprForm::PlumbPersistentRank(name, degree, source, target, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let rank = crate::plumbing::persistence::persistent_rank(
+                    self.model, &plumbing, &k, degree, source, target,
+                )?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbInvolutiveRank(name, layers, degree, source, target, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let rank = crate::plumbing::involution::rank(
+                    self.model, &plumbing, &k, layers, degree, source, target,
+                )?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbPage(name, copies, layers, height, grade, differential, k) => {
+                use crate::plumbing::{join, pages};
+                let plumbing = self.model.plumbing(&name)?;
+                let ranks = if let Some(copies) = copies {
+                    join::ranks(self.model, &plumbing, &k, copies, layers, height, grade)?
+                } else {
+                    pages::ranks(self.model, &plumbing, &k, layers, height, grade)?
+                };
+                let rank = if differential {
+                    ranks.differential
+                } else {
+                    ranks.dimension
+                };
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::TlPath(level, path) => {
@@ -29764,6 +35807,38 @@ impl Checker<'_> {
         }
     }
 
+    fn singer_symmetry(
+        &mut self,
+        operation: crate::syntax::SingerSymmetry,
+        operands: Box<[ParsedExpr; 2]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerSymmetry;
+        use singer::coherence::symmetry;
+
+        let [left, right] = *operands;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        let left_grade = self.singer_operand(&left, operation.name())?;
+        let right_grade = self.singer_operand(&right, operation.name())?;
+        let (s, t) = match operation {
+            SingerSymmetry::Cobar | SingerSymmetry::Class => {
+                symmetry::bidegree(left_grade, right_grade)?
+            }
+            SingerSymmetry::Null | SingerSymmetry::Swap => {
+                symmetry::witness_bidegree(left_grade, right_grade)?
+            }
+        };
+        let ty = if matches!(operation, SingerSymmetry::Class) {
+            self.model.ext_type(s, t)?
+        } else {
+            self.model.cobar_type(s, t)?
+        };
+        Ok((
+            ty,
+            TypedForm::SingerSymmetry(operation, Box::new([left, right])),
+        ))
+    }
+
     fn khovanov_expression(&mut self, query: khovanov::Query) -> Result<(TypeId, TypedForm)> {
         use khovanov::{Generator, Operation, Query};
         let (ty, value) = match query {
@@ -30128,6 +36203,119 @@ impl Checker<'_> {
         }
     }
 
+    fn singer_higher_operands(
+        &mut self,
+        operands: Box<[ParsedExpr]>,
+        operation: &str,
+    ) -> Result<(Box<[TypedExpr]>, Vec<singer::Grade>)> {
+        let mut typed = Vec::with_capacity(operands.len());
+        let mut grades = Vec::with_capacity(operands.len());
+        for operand in operands.into_vec() {
+            let operand = self.expr(operand)?;
+            grades.push(self.singer_operand(&operand, operation)?);
+            typed.push(operand);
+        }
+        Ok((typed.into_boxed_slice(), grades))
+    }
+
+    fn singer_locus_candidate(
+        &mut self,
+        candidate: ParsedExpr,
+        (s, t): (usize, usize),
+        operation: &str,
+    ) -> Result<TypedExpr> {
+        let candidate = self.expr(candidate)?;
+        if self.ext_bidegree(&candidate, operation)? != (s, t) {
+            return Err(self.invalid_operand(
+                &candidate,
+                operation,
+                &format!("a candidate in Ext({s},{t})"),
+            ));
+        }
+        Ok(candidate)
+    }
+
+    fn singer_quartet(
+        &mut self,
+        operands: [ParsedExpr; 4],
+        operation: &str,
+    ) -> Result<([TypedExpr; 4], (usize, usize))> {
+        let (operands, grades) = self.singer_higher_operands(Box::new(operands), operation)?;
+        let grades = grades.try_into().unwrap_or_else(|_| unreachable!());
+        let grade = singer::coherence::repair::bidegree(grades)?;
+        let operands: Box<[TypedExpr; 4]> = operands.try_into().unwrap_or_else(|_| unreachable!());
+        Ok((*operands, grade))
+    }
+
+    fn singer_massey_inputs(
+        &mut self,
+        [x, y, z]: [ParsedExpr; 3],
+        name: &str,
+    ) -> Result<(singer_hoch::Grade, [TypedExpr; 3])> {
+        let args = [self.expr(x)?, self.expr(y)?, self.expr(z)?];
+        let [x, y, z] = args.each_ref().map(|operand| match self.model.kind(operand.ty) {
+            Kind::SingerHH(grade) => Ok(*grade),
+            _ => Err(self.invalid_operand(operand, name, "a Singer Hochschild class")),
+        });
+        Ok((singer_hoch::massey::grade([x?, y?, z?])?, args))
+    }
+
+    fn singer_massey_candidate(
+        &mut self,
+        operands: Box<[ParsedExpr; 4]>,
+        name: &str,
+    ) -> Result<(singer_hoch::Grade, [TypedExpr; 4])> {
+        let [candidate, x, y, z] = *operands;
+        let (output, [x, y, z]) = self.singer_massey_inputs([x, y, z], name)?;
+        let candidate = self.expr(candidate)?;
+        let target = self.model.singer_hoch_type(output, true)?;
+        self.require_type(target, &candidate, name)?;
+        Ok((output, [candidate, x, y, z]))
+    }
+
+    fn singer_massey_candidate_expr(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: Box<[ParsedExpr; 4]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerHHMasseyOp;
+        let (grade, operands) = self.singer_massey_candidate(operands, operation.name())?;
+        let ty = match operation {
+            SingerHHMasseyOp::Contains => self.model.named("S").unwrap(),
+            SingerHHMasseyOp::Lift => self.model.singer_hoch_type(grade, false)?,
+            _ => unreachable!(),
+        };
+        Ok((ty, TypedForm::SingerHHMasseyCandidate(operation, Box::new(operands))))
+    }
+
+    fn singer_massey_origin(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: Box<[ParsedExpr; 3]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerHHMasseyOp;
+        let (grade, operands) = self.singer_massey_inputs(*operands, operation.name())?;
+        let ty = self.model.singer_hoch_type(grade, matches!(operation, SingerHHMasseyOp::Class))?;
+        Ok((ty, TypedForm::SingerHHMasseyOrigin(operation, Box::new(operands))))
+    }
+
+    fn singer_operand(&self, value: &TypedExpr, operation: &str) -> Result<singer::Grade> {
+        match *self.model.kind(value.ty) {
+            Kind::Singer(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(value, operation, "a Singer element")),
+        }
+    }
+
+    fn singer_quartic_candidate(
+        &mut self,
+        [candidate, x, y, z, w]: [ParsedExpr; 5],
+        operation: &str,
+    ) -> Result<(TypedExpr, [TypedExpr; 4])> {
+        let (operands, grade) = self.singer_quartet([x, y, z, w], operation)?;
+        let candidate = self.singer_locus_candidate(candidate, grade, operation)?;
+        Ok((candidate, operands))
+    }
+
     fn invalid_operand(&self, value: &TypedExpr, op: &str, expected: &str) -> Error {
         Error::new(
             value.span,
@@ -30151,6 +36339,11 @@ impl Checker<'_> {
                     self.model.kind(left.ty),
                     Kind::Cohomology(..)
                         | Kind::Stable(..)
+                        | Kind::SingerRelHH(..)
+                        | Kind::SingerHoch(..)
+                        | Kind::SingerHH(..)
+                        | Kind::SingerHochPage(..)
+                        | Kind::Singer(..)
                         | Kind::Operations(..)
                         | Kind::Cobar(..)
                         | Kind::MCobar(..)
@@ -30200,7 +36393,26 @@ impl Checker<'_> {
                         | Kind::RVKoszul(..)
                         | Kind::RVTor(..)
                         | Kind::JetPage(..)
+                        | Kind::ParDickson(..)
+                        | Kind::Dickson(..)
+                        | Kind::DicksonMarg(..)
                         | Kind::RVPoly(..)
+                        | Kind::EAbTwCochain(..)
+                        | Kind::EAbTwH(..)
+                        | Kind::EAbTwHom(..)
+                        | Kind::EAbTwBasePoly(..)
+                        | Kind::EAbDefHom(..)
+                        | Kind::EAbDefExt(..)
+                        | Kind::EAbTwExt(..)
+                        | Kind::EAbTwSliceCochain(..)
+                        | Kind::EAbTwSliceH(..)
+                        | Kind::EAbTwPage(..)
+                        | Kind::EAbCochain(..)
+                        | Kind::EAbH(..)
+                        | Kind::EAbSphereH(..)
+                        | Kind::EAbSphereCochain(..)
+                        | Kind::EAbBiCochain(..)
+                        | Kind::EAbBiH(..)
                         | Kind::CurveDiff(..)
                         | Kind::Convolution(..)
                         | Kind::Parabolic(..)
@@ -30887,7 +37099,15 @@ impl Checker<'_> {
                         let degree = checked_degree(degree, operation, "act", span)?;
                         self.model.stable_type(base, shift, degree)
                     }
-                    _ => Err(self.invalid_operand(right, "act", "a cohomology class")),
+                    Kind::RVPoly(ref selected, degree) => {
+                        let degree = checked_degree(degree, operation, "act", span)?;
+                        self.model.rv_poly_type(selected.clone(), degree)
+                    }
+                    _ => Err(self.invalid_operand(
+                        right,
+                        "act",
+                        "a cohomology class or rank polynomial",
+                    )),
                 }
             }
             BinaryOp::Cup => {

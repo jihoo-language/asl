@@ -4,6 +4,8 @@ use crate::complex::MAX_PIVOT_CELLS;
 use crate::error::{Error, Result};
 use crate::model::Model;
 
+pub(crate) mod tracked;
+
 pub(crate) type Vector = BTreeMap<usize, i128>;
 
 pub(crate) fn arithmetic() -> Error {
@@ -33,14 +35,33 @@ pub(crate) fn add_scaled(
     source: &Vector,
     factor: i128,
 ) -> Result<()> {
+    if try_add_scaled(model, target, source, factor)? {
+        Ok(())
+    } else {
+        Err(arithmetic())
+    }
+}
+
+// A false result signals only a signed narrowing failure. Resource failures
+// remain errors, and the caller can discard the partially accumulated vector.
+fn try_add_scaled(
+    model: &mut Model,
+    target: &mut Vector,
+    source: &Vector,
+    factor: i128,
+) -> Result<bool> {
     if factor == 0 {
-        return Ok(());
+        return Ok(true);
     }
     model.spend(source.len() * lookup_work(target.len() + source.len()))?;
     for (&i, &value) in source {
         let old = target.get(&i).copied().unwrap_or(0);
-        let change = factor.checked_mul(value).ok_or_else(arithmetic)?;
-        let new = old.checked_add(change).ok_or_else(arithmetic)?;
+        let Some(new) = factor
+            .checked_mul(value)
+            .and_then(|change| old.checked_add(change))
+        else {
+            return Ok(false);
+        };
         if new == 0 {
             target.remove(&i);
         } else {
@@ -50,7 +71,7 @@ pub(crate) fn add_scaled(
             target.insert(i, new);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Clone, Copy)]
@@ -401,6 +422,7 @@ impl Smith {
 
 struct Reduction {
     matrix: Matrix,
+    retained: usize,
     rows: Coordinates,
     columns: Coordinates,
 }
@@ -414,7 +436,7 @@ impl Reduction {
     }
 
     fn check(&self) -> Result<()> {
-        storage(self.matrix.cells() + self.rows.cells() + self.columns.cells())
+        storage(self.retained + self.matrix.cells() + self.rows.cells() + self.columns.cells())
     }
 
     fn swap(&mut self, model: &mut Model, axis: Axis, i: usize, j: usize) -> Result<()> {
@@ -492,11 +514,32 @@ pub(crate) fn reduce(
     rows: Track,
     columns: Track,
 ) -> Result<Smith> {
+    reduce_with_retained(model, matrix, rows, columns, 0)
+}
+
+pub(crate) fn reduce_with_retained(
+    model: &mut Model,
+    matrix: Matrix,
+    rows: Track,
+    columns: Track,
+    retained: usize,
+) -> Result<Smith> {
+    let frame_count = |track| match track {
+        Track::None => 0,
+        Track::Basis | Track::Coordinate => 1,
+        Track::Both => 2,
+    };
+    let size = retained
+        + matrix.cells()
+        + (3 + cells(1))
+            * (frame_count(rows) * matrix.rows.len() + frame_count(columns) * matrix.columns.len());
+    storage(size)?;
     let limit = matrix.rows.len().min(matrix.columns.len());
     let mut reduction = Reduction {
         rows: Coordinates::new(model, matrix.rows.len(), rows)?,
         columns: Coordinates::new(model, matrix.columns.len(), columns)?,
         matrix,
+        retained,
     };
     reduction.check()?;
     let mut factors = Vec::new();
@@ -504,6 +547,8 @@ pub(crate) fn reduce(
         let Some(value) = reduction.pivot(model, i)? else {
             break;
         };
+        reduction.retained += 2;
+        reduction.check()?;
         factors.push(value);
     }
     Ok(Smith {

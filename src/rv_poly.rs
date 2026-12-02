@@ -9,6 +9,9 @@ use crate::error::{Error, Result};
 use crate::model::{Model, TypeId};
 use crate::rank_variety::Endpoint;
 
+pub(crate) mod hit;
+pub(crate) mod steenrod_action;
+
 const MAX_CELLS: usize = 300_000;
 
 pub(crate) type Monomial = Rc<[usize]>;
@@ -76,6 +79,17 @@ pub(crate) fn basis(
     degree: usize,
     limit: usize,
 ) -> Result<Vec<Monomial>> {
+    let basis = basis_workspace(model, width, degree, limit)?;
+    model.allocate(cells(&basis))?;
+    Ok(basis)
+}
+
+pub(crate) fn basis_workspace(
+    model: &mut Model,
+    width: usize,
+    degree: usize,
+    limit: usize,
+) -> Result<Vec<Monomial>> {
     fn enumerate(
         model: &mut Model,
         powers: &mut [usize],
@@ -110,7 +124,6 @@ pub(crate) fn basis(
 
     let mut basis = Vec::new();
     enumerate(model, &mut vec![0; width], 0, degree, &mut basis, limit)?;
-    model.allocate(cells(&basis))?;
     Ok(basis)
 }
 
@@ -132,6 +145,15 @@ pub(crate) fn multiply(
     left: &[Monomial],
     right: &[Monomial],
 ) -> Result<Polynomial> {
+    multiply_with_retained(model, left, right, 0)
+}
+
+pub(crate) fn multiply_with_retained(
+    model: &mut Model,
+    left: &[Monomial],
+    right: &[Monomial],
+    retained: usize,
+) -> Result<Polynomial> {
     let Some(width) = left.first().map(|word| word.len()) else {
         return Ok([].into());
     };
@@ -140,8 +162,11 @@ pub(crate) fn multiply(
     for a in left {
         for b in right {
             model.spend(cost * (1 + terms.len().max(1).ilog2() as usize))?;
-            toggle(&mut terms, product_term(a, b)?);
-            check_storage(cost * terms.len())?;
+            let term = product_term(a, b)?;
+            if !terms.remove(&term) {
+                check_storage(retained.saturating_add(cost.saturating_mul(terms.len() + 1)))?;
+                terms.insert(term);
+            }
         }
     }
     Ok(terms.into_iter().collect())

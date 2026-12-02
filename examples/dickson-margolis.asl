@@ -1,0 +1,30 @@
+let c0 = dicksonMon[[2,5]]{1,0};
+let c1 = dicksonMon[[2,5]]{0,1};
+assert dicksonMilnor[0](c1) == c0;
+assert dicksonMilnor[0](c0) == zero[Dickson([2,5],4)];
+assert dicksonMilnor[1](c1) == dicksonMul(c0,c1);
+assert dicksonMilnor[1](c0) == dicksonMul(c0,c0);
+let q2c1 = add(dicksonMon[[2,5]]{1,3},dicksonMon[[2,5]]{3,0});
+assert dicksonMilnor[2](c1) == q2c1;
+assert dicksonMilnor[2](q2c1) == zero[Dickson([2,5],16)];
+
+let polynomial = dicksonExpand(c1);
+let q1polynomial = add(act(sq[1],act(sq[2],polynomial)),act(sq[2],act(sq[1],polynomial)));
+assert dicksonExpand(dicksonMilnor[1](c1)) == q1polynomial;
+
+let cycle = dicksonMon[[0,1,2]]{0,1,2};
+let boundary = dicksonMon[[0,1,2]]{2,0,0};
+let antecedent = dicksonMargolisPrimitive[1](boundary);
+assert antecedent == dicksonMon[[0,1,2]]{1,0,1};
+assert dicksonMilnor[1](antecedent) == boundary;
+let class = dicksonMargolisGen[[0,1,2],1,14,0];
+assert add(class,class) == zero[DicksonMarg([0,1,2],1,14)];
+assert dicksonMargolisClass[1](boundary) == zero[DicksonMarg([0,1,2],1,14)];
+assert dicksonMargolisClass[1](add(cycle,boundary)) == class;
+let representative = \a : DicksonMarg([0,1,2],1,14) => dicksonMargolisRep(a);
+assert representative(class) == cycle;
+dicksonMargolis[[0,1,2],1,14];
+dicksonMargolis[[0,1,2],2,24];
+dicksonMargolis[[0,1],2,6];
+dicksonMargolisWitness[1](boundary);
+dicksonMargolisWitness[1](cycle);

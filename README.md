@@ -8,6 +8,10 @@ Even four zero inputs can have 344 different answers. ASL computes the entire se
 
 ASL computes a nonzero $d_7$ in internal degree 12 of the algebraic May spectral sequence and the transferred product $m_4(h_0,h_1,h_2,h_0)=h_2^2$ on the Adams $E_2$ page. [May differential](examples/may-seventh.asl) · [Transferred product and cobar lift](examples/ext-transfer.asl)
 
+The plumbing join example verifies a rank-one $d_7$, and the Singer example computes the secondary class $\langle h_0,h_1,h_0\rangle=h_1^2$. [Plumbing $d_7$ computation](examples/plumbing-joins.asl) · [Secondary Singer computation](examples/rv-singer-coherence.asl)
+
+A Singer Hochschild cochain supported in ranks one and two gives a nonzero $d_2$ in the rank filtration. [Singer Hochschild $d_2$ computation](examples/rv-singer-hoch-page.asl)
+
 ## Run a program
 
 From the repository root, run the triangle example with Nix.
@@ -58,6 +62,8 @@ A `space` declaration gives generators for a partial order. For example, `space 
 | `PCEAn(p, n, r, s, t, f)` | The Cartan–Eilenberg page for the central extension by $E(Q_n)$ in $\mathcal A_p(n)$. |
 | `CobarAn(n, s, t)` | The discrete space of normalized cobar cochains for the dual of $\mathcal A(n)$. |
 | `ExtAn(n, s, t)` | The discrete space of Ext classes over $\mathcal A(n)$ in filtration `s` and internal degree `t`. |
+| `SingerHoch(R, N, q, k)` and `SingerHH(R, N, q, k)` | Singer Hochschild cochains and cohomology in a finite rank and stem window. |
+| `SingerHochPage(R, N, q, r, k, p)` | Page $r$ of the Singer Hochschild rank filtration in arity $k$ and filtration $p$. |
 | `XExt(X, s, t)` | The discrete space of mod-two Adams $E_2$ classes for the suspension spectrum of `X` with a disjoint basepoint. |
 | `MapExt(X, Y, s, t)` | The discrete space of mod-two Adams $E_2$ classes for stable maps from `X` to `Y`, with disjoint basepoints. |
 | `MapMay(X, Y, r, s, t, f)` | The discrete space of algebraic May page classes of bivariant cobar morphisms. |
@@ -68,6 +74,7 @@ A `space` declaration gives generators for a partial order. For example, `space 
 | `VExt(X, Y, I, s, t)` | Cohomology classes of the localized complex. |
 | `RVHom(X, Y, I, modulus, point)` | Linear maps between the Margolis homologies of two endpoints at an affine field point. |
 | `RVLaurent(X, Y, I, modulus, point)` | Laurent-polynomial matrices between the Margolis homology spaces. |
+| `ParDickson(I, chi, d)` | Degree-`d` invariants of the stabilizer of the nonzero binary character `chi`. |
 | `May(r, s, t, f)` | The discrete space of classes on the algebraic May page `r` in cobar length `s`, internal degree `t`, and filtration `f`. |
 | `MayAn(n, r, s, t, f)` | The corresponding May page for the finite Steenrod subalgebra `A(n)`. |
 | `CEAn(n, r, s, t, f)` | The Cartan–Eilenberg page for the central exterior generator of `A(n)`. |
@@ -3331,9 +3338,212 @@ The program applies the base-three sections for $7$ to obtain $A(7)\equiv6\pmod{
 
 `RVPoly(I, d)` is the discrete space of homogeneous polynomials of degree `d` over $\mathbb F_2$, with one variable $x_i$ for each selected primitive. The literal `rvmon[I]{a0,...}` has one exponent per primitive and infers its degree from their sum. Use `zero`, `add`, and `rvMul` for the polynomial operations. `rvHasse[a0,...](p)` extracts the indicated coefficient of $p(x+u)$ in the formal variables $u$. `rvVanish[modulus, point](p)` evaluates at a field point encoded the same way as `rvdim`, returning `S.hi` when the value is zero.
 
+`act(theta,p)` applies an operation `theta : A(r)` to a polynomial `p : RVPoly(I,d)` and returns `RVPoly(I,d+r)`. The variables have degree one. For a monomial $x^a$, $\mathrm{Sq}^r(x^a)$ sums the monomials $x^{a+b}$ for which $\sum_i b_i=r$ and every set bit of $b_i$ is also set in $a_i$. Equal monomials cancel over $\mathbb F_2$. An Adem word acts from right to left. The action satisfies the Cartan formula, $\mathrm{Sq}^0p=p$, $\mathrm{Sq}^d p=p^2$, and $\mathrm{Sq}^r p=0$ for $r>d$. [Steenrod action on plumbing Euler classes](examples/plumbing-steenrod.asl)
+
 `rvMinor[X, I, rows, columns]` computes a minor of the universal operator $\sum_i x_iQ_i$ on $H_*(X)$, with the grading forgotten. Each coordinate is a `(degree, index)` pair, with index starting at zero in that degree. The two lists must have the same size, with distinct coordinates within each list. The empty minor is one. `rvminors[X, I, k];` prints the reduced linear basis of the span of the size-`k` minors. This basis generates the determinantal ideal for rank less than `k`, and `rvInMinors[X, I, k](p)` tests membership in its degree-`k` component.
 
 For the Cusp module the size-three minors span $x_1^3+x_0^2x_2$. Its first Hasse derivatives are $0$, $x_1^2$, and $x_0^2$, giving the unique projective singular point $[0:0:1]$. The second Hasse derivative in $x_0$ is $x_2$. The same equation detects rank loss at points over both $\mathbb F_4$ and $\mathbb F_8$. [Symbolic rank equations example](examples/rank-equations.asl)
+
+### The Peterson hit quotient and Kameko map
+
+For the degree-$n$ homogeneous component $P_n$ of the polynomial ring on the variables indexed by `I`, the Peterson hit quotient is $P_n/(\mathcal A^+P)_n$. The squares whose indices are powers of two generate the Steenrod algebra. ASL spans the hit space with $\mathrm{Sq}^a m$ for powers of two $a\le n-a$ and degree-$(n-a)$ monomials $m$. The generators with $a>n-a$ act trivially on their source degrees by instability.
+
+`rvHitDimension[I,n];` prints the dimensions of $P_n$, the hit space, and the quotient. `rvHitNormal(p)` returns the canonical representative in `RVPoly(I,n)` supported on the nonpivot monomials. ASL orders exponent vectors lexicographically in the variable order `I` and uses the largest monomial as the leading pivot. To track a decomposition it processes $a$ in increasing order and source monomials in increasing lexicographic order.
+
+`rvHitLift[a](p)` returns the degree-$(n-a)$ component $l_a$ of the chosen decomposition $p=\operatorname{rvHitNormal}(p)+\sum_a\mathrm{Sq}^a l_a$. The index $a$ is a positive power of two at most $n$. A component with $a>n-a$ is zero. The decomposition can be verified using `act(sq[a],rvHitLift[a](p))`.
+
+Let $s=|I|$. For $n\ge s$ with $n-s$ even, `rvKameko(p)` gives the normal representative of Kameko's $\widetilde{\mathrm{Sq}}^0$ in `RVPoly(I,(n-s)/2)`. The map discards monomials with an even exponent and replaces each remaining exponent $a_i$ by $(a_i-1)/2$. At the level of polynomials it kills odd squares and satisfies $\widetilde{\mathrm{Sq}}^0\mathrm{Sq}^{2j}=\mathrm{Sq}^j\widetilde{\mathrm{Sq}}^0$, so it descends to the quotient. `rvKamekoRank[I,n];` checks descent on a basis of hits, then computes the rank and kernel dimension on the quotient. [Hit quotient and Kameko example](examples/rv-hit-kameko.asl)
+
+### Linear invariants of the hit quotient
+
+The action of $\mathrm{GL}_{s}(\mathbb F_2)$ on the $s=|I|$ variables commutes with the Steenrod action. ASL computes the simultaneous fixed space in the degree-$n$ hit quotient using adjacent variable swaps and the transvection that adds the second variable to the first. This fixed space is dual to the degree-$n$ source of the rank-$s$ Singer transfer.
+
+`rvHitInvariants[I,n];` reports the dimensions of the quotient and its fixed space. `rvHitInvariant[I,n,b]` gives the normal `RVPoly(I,n)` representative of the zero-based basis class `b`. The basis follows the increasing lexicographic order of the leading nonpivot monomials. `rvHitInvariantQ(p)` returns `S.hi` exactly when the difference $g(p)-p$ is a hit for every $g\in\mathrm{GL}_s(\mathbb F_2)$.
+
+`rvHitInvariantKameko[I,n];` reports the source and target fixed-space dimensions and the rank and kernel dimension of the restricted Kameko map. It uses the same degree condition as `rvKameko`. For three variables in degree 7, the whole quotient map has rank 3 and its restriction to the one-dimensional fixed space has rank 0. In degree 9 the restriction has rank 1. [Hit invariants example](examples/rv-hit-invariants.asl)
+
+### The mod-two Singer transfer
+
+For $s=|I|$, the degree-$n$ source is the space of $\mathrm{GL}_s(\mathbb F_2)$ coinvariants of Steenrod-annihilated divided powers. The source basis is dual to the basis reported by the hit invariant commands. `rvSingerCobar[I,n,b]` gives a cocycle in `Cobar(s,n+s)` for the zero-based source basis index `b`. `rvSingerExt[I,n,b]` gives its class in `Ext(s,n+s)`. The order of the variables is the order in `I`.
+
+ASL extends each dual basis functional along the normal coordinates of the hit quotient. It checks the functional on the hit and invariant bases, applies the iterated connecting maps associated with adjoining the degree-$-1$ divided power, and checks the resulting cocycle with the normalized Milnor cobar differential. [Chơn and Hà, Lambda algebra and the Singer transfer](https://doi.org/10.1016/j.crma.2010.11.008)
+
+`rvSingerData[I,n];` reports the source dimension, image rank, kernel dimension, and dimension of the ambient Ext group. Each calculation is for the requested bidegree within the workspace and computation limits of the hit quotient and Milnor cobar algorithms. In rank three, degree 8 detects $c_0$ in `Ext(3,11)`. [Singer transfer example](examples/rv-singer-transfer.asl)
+
+### The Singer transfer and algebraic $\mathrm{Sq}^0$
+
+For $s=|I|\ge 1$, a degree-$n$ coinvariant has transfer bidegree $(s,t)$ with $t=s+n$. The dual of Kameko's map sends each divided-power exponent $e$ to $2e+1$, giving polynomial degree $n'=2n+s$. ASL pairs the odd lift against the canonical degree-$n'$ invariant basis and verifies the pairing again by applying ordinary Kameko to each invariant representative.
+
+Write $W$ for the source transfer cycle. In the Milnor cobar, algebraic $\mathrm{Sq}^0$ doubles the exponents in every tensor factor. ASL recomputes the transfer of the odd lift and compares the resulting words with this Frobenius image $F(W)$. It also transfers the canonical primitives selected by the target coinvariant coordinates to obtain a cycle $C$. The cobar differential of the computed preimage $B$ is checked against $F(W)+C$.
+
+`rvSingerSq0Image[I,n,b]` returns $C$ in `Cobar(s,2t)`. `rvSingerSq0Null[I,n,b]` returns $B$ in `Cobar(s-1,2t)`. `rvSingerSq0Data[I,n,b];` reports the target degree, rank, coinvariant support, word counts, and verified comparisons. The rank-three degree-zero example gives different cobar representatives $[\xi_1^2|\xi_1^2|\xi_1^2]$ and $[\xi_1^4|\xi_1|\xi_1]$ with an explicit coboundary. In rank four the canonical image is zero and the Frobenius word is a nonzero coboundary. [Singer Frobenius example](examples/rv-singer-sq0.asl)
+
+### The Singer transfer domain as a graded algebra
+
+`Singer(s,n)` is the discrete finite $\mathbb F_2$-vector space of $\mathrm{GL}_s(\mathbb F_2)$ coinvariants of Steenrod-annihilated divided powers in degree $n$. Its basis is dual to the sorted invariant rows of the hit quotient. Use `singerGen[s,n,i]` for the $i$-th basis vector, `zero[Singer(s,n)]` for zero, and `add` and `neg` for vector arithmetic. `singerGen[0,0,0]` is the unit. A positive degree in rank zero has just the zero element. These types support finite enumeration and functions under the usual ASL limits.
+
+`singerProduct(x,y)` adds ranks and divided-power degrees. ASL lifts the two inputs to certified Steenrod-annihilated supports, concatenates the exponent blocks in their external tensor, and pairs the result with the target invariant rows. The block swap identifies the two orders in coinvariants.
+
+For `x : Singer(s,n)`, `singerCobar(x)` is the canonical cycle in `Cobar(s,s+n)` and `singerImage(x)` is its class in `Ext(s,s+n)`. `singerSq0(x)` lands in `Singer(s,2n+s)` by sending each divided-power exponent $a$ to $2a+1$ before projection. The example checks that transfer carries a block product to the Yoneda product and carries `singerSq0` to `extSq[0]`. [Singer domain example](examples/rv-singer-domain.asl)
+
+### Singer indecomposables and multiplicativity
+
+`singerIndecomposables[s,n];` reports the dimensions of `Singer(s,n)` and `Ext(s,s+n)`, their decomposable and indecomposable dimensions, and the image and kernel dimensions of the induced transfer on indecomposables. The source span uses products of Singer basis vectors in all compatible positive-rank bidegrees. The target span uses the full Ext bases and their Yoneda products in those splits. ASL verifies that transfer carries the source decomposable span into the target span. For an element `x` of positive rank, `singerIndecomposable(x)` returns the canonical remainder in the same `Singer(s,n)` type, supported on the nonpivot basis coordinates. The rank-zero scalars lie outside these positive-rank indecomposables.
+
+For `x : Singer(s,n)` and `y : Singer(t,m)` with $s+t>0$, `singerProductNull(x,y)` returns a cochain in `Cobar(s+t-1,s+n+t+m)`. Its differential is the sum of `singerCobar(singerProduct(x,y))` and `concat(singerCobar(x),singerCobar(y))`. ASL solves and verifies this equation in the normalized Milnor cobar. A unit is allowed as either factor if the total rank is positive. In the example $h_0^2$ is decomposable, $c_0$ survives in both indecomposable spaces, and $h_1h_0$ is zero while the concatenated representative is the coboundary of $[\xi_2]$. [Singer indecomposables example](examples/rv-singer-indecomposables.asl)
+
+### Singer associators and secondary transfer
+
+For three Singer elements of positive rank, let $S$ be the sum of the ranks and $t$ the sum of their internal degrees $s+n$. Write $C(x)$ for `singerCobar(x)`, $H(x,y)$ for `singerProductNull(x,y)`, and $|$ for cobar concatenation. ASL checks associativity of the Singer products and computes the closed cochain
+
+$$T(x,y,z)=H(xy,z)+H(x,yz)+H(x,y)|C(z)+C(x)|H(y,z).$$
+
+`singerAssociator(x,y,z)` returns $T$ in `Cobar(S-1,t)`, and `singerSecondary(x,y,z)` returns its class in `Ext(S-1,t)`. `singerCoherenceNull(x,y,z)` returns a cochain in `Cobar(S-2,t)` whose differential is $T$ when the class vanishes. A nonzero class gives a diagnostic. These operations use the fixed Singer representatives and linear boundary contraction. With $xy=yz=0$, the formula gives the triple Massey representative for those choices. The example obtains $\langle h_0,h_1,h_0\rangle=h_1^2$ and gives an explicit primitive for the nonzero cobar representative of $\langle h_0,h_1,h_2\rangle$. [Singer coherence example](examples/rv-singer-coherence.asl)
+
+### Higher obstructions for the Singer transfer
+
+For $2\le k\le8$ and positive-rank Singer inputs $x_1,\ldots,x_k$, write $S$ for the sum of their ranks and $t$ for the sum of their transfer internal degrees. Let $F_1(x)$ be the canonical transfer representative. The obstruction uses cobar concatenation $|$ and Singer multiplication $\cdot$.
+
+$$O_k(x_1,\ldots,x_k)=
+\sum_{i=1}^{k-1} F_i(x_1,\ldots,x_i)\mathbin{|}F_{k-i}(x_{i+1},\ldots,x_k)
++\sum_{i=1}^{k-1}F_{k-1}(x_1,\ldots,x_i\cdot x_{i+1},\ldots,x_k).$$
+
+ASL uses the canonical Adams primitive for each proper lower obstruction and checks $dF_j=O_j$. It reuses the product on each contiguous interval and the primitive for each ordered partition of an interval. A nonzero proper lower class gives a diagnostic with its arity, Ext bidegree, and partition boundaries in the original input order, numbered from zero. The computation fixes the lower primitives. Changing those choices can change the final obstruction.
+
+`singerHigherCobar(x1,...,xk)` returns the checked cycle $O_k$ in `Cobar(S-k+2,t)`. `singerHigherClass(x1,...,xk)` returns its Ext class. `singerHigherNull(x1,...,xk)` returns the canonical primitive in `Cobar(S-k+1,t)` when the cycle is a boundary. The binary primitive is the Singer product homotopy and the ternary cycle is the Singer associator.
+
+For $(h_0,h_1,h_2,h_0)$, the arity-four class is $h_2^2$ in $\mathrm{Ext}(2,8)$. For $(h_0,h_2,h_0,h_0,h_1)$, the arity-five obstruction is the boundary of $[\xi_1^2\xi_3]+[\xi_2^3]$. [Higher Singer obstructions example](examples/rv-singer-higher.asl)
+
+### Simultaneous choices of Singer binary homotopies
+
+Fix the transfer cocycles $\phi$ and the canonical binary homotopies. For total rank $S\ge 3$ and stem $n$, evaluate the class $[T]$ of the associator on every ordered triple of positive-rank Singer basis elements with ranks summing to $S$ and stems summing to $n$. The target is one copy of $\operatorname{Ext}^{S-1,S+n}$ per triple. The difference between two valid binary homotopies is a cocycle, and its effect on $[T]$ depends on its Ext class. A bilinear change $Z$ has one slot for each ordered basis pair. A slot for inputs of grades $(a,m)$ and $(b,k)$ can take any class in $\operatorname{Ext}^{a+b-1,a+b+m+k}$.
+
+The change in the associator class is
+
+$$\delta Z(x,y,z)=\phi(x)Z(y,z)+Z(xy,z)+Z(x,yz)+Z(x,y)\phi(z).$$
+
+The same slot is used wherever an ordered pair occurs, including terms of the Singer products $xy$ and $yz$. `singerGauge[S,n];` reports the number of triples, the target and parameter dimensions, the rank of $\delta$, and the residual of $[T]$ modulo its image. A zero residual means a single bilinear change removes the obstruction throughout this bidegree.
+
+`singerGaugeWitness[S,n];` reports either a correction or a dual detector. A correction entry gives two input descriptors `(rank, stem, basis index)` and an Ext basis index. A detector entry gives three input descriptors and an index in the target Ext basis. ASL checks that the correction reproduces $[T]$ on every basis triple or that the detector annihilates all columns of $\delta$ and pairs to one with $[T]$. These statements test one bidegree at a time.
+
+At $(S,n)=(3,1)$ the triples include $(h_0,h_1,h_0)$, whose class $h_1^2$ survives every change. At $(3,6)$ a verified correction removes a nonzero canonical obstruction. At $(4,6)$ each triple admits a correction in isolation. The combined query produces a detector that precludes a common correction. [Simultaneous Singer homotopy example](examples/rv-singer-gauge.asl)
+
+### Last-filler indeterminacy for a Singer tuple
+
+For an ordered tuple of $3\leq k\leq8$ positive-rank Singer elements, `singerHigherLocus(x1,...,xk);` computes the affine locus of possible obstruction classes in $\mathrm{Ext}(S-k+2,t)$. The computation fixes the contractions $F_1,\ldots,F_{k-2}$ and varies $F_{k-1}$ by closed representatives of arbitrary degree-correct multilinear Ext corrections $Z$. It requires the canonical proper lower obstructions to admit the same primitives as in `singerHigherClass`.
+
+The change at the selected tuple is
+
+$$\phi(x_1)Z(x_2,\ldots,x_k)+Z(x_1,\ldots,x_{k-1})\phi(x_k)
++\sum_{i=1}^{k-1}Z(x_1,\ldots,x_i\cdot x_{i+1},\ldots,x_k).$$
+
+ASL expands the actual coordinate supports in the tensor slots, uses the same correction parameter wherever an ordered basis tuple recurs, and reduces the resulting sparse image over $\mathbb F_2$. The report gives the target rank, canonical class support, image dimension, and whether the affine locus contains zero.
+
+`singerHigherContains(candidate,x1,...,xk)` tests membership and returns `S.hi` or `S.lo`. The candidate must have the target Ext bidegree. `singerHigherChoice(candidate,x1,...,xk);` prints a verified correction or a dual detector. Each correction entry gives the ordered list of `(rank,stem,basis index)` Singer generators and a zero-based correction Ext basis index. For this list, the cohomological degree of the correction is the sum of its ranks minus $k-2$, and its internal degree is the sum of its ranks and stems. A detector gives its support in the dual target Ext basis and pairs to one with the difference from the canonical class while vanishing on the whole correction image.
+
+The tuple $(h_0,h_1,h_0)$ excludes zero. The tuple $(h_0,h_1,h_2,h_0)$ has canonical class $h_2^2$ and fills the one-dimensional target locus via a correction on $(h_0,h_1,h_2\cdot h_0)$. [Singer indeterminacy example](examples/rv-singer-locus.asl)
+
+### Simultaneous repair of quartic Singer obstructions
+
+For four positive-rank Singer elements $x,y,z,w$, ASL computes the lower obstruction classes for $(x,y,z)$, $(y,z,w)$, $(xy,z,w)$, $(x,yz,w)$, and $(x,y,zw)$ in that order. It forms one system with a degree-correct bilinear binary correction $Z_2$. Each ordered pair of domain basis elements shares the same Ext parameters across all five equations, including pairs that occur in expanded products. The equations require the change $\delta Z_2$ to equal the five canonical lower classes.
+
+`singerRepairData(x,y,z,w);` reports either a verified correction or a separating dual support with pairing one. Each correction entry gives two domain basis triples $(s,n,b)$ and a zero-based Ext basis index in `Ext(s_x+s_y-1,s_x+n_x+s_y+n_y)`. Each dual entry gives a zero-based position in the five triples above, its Ext bidegree, and a dual basis index there. The witness annihilates every correction column.
+
+When the system is solvable, ASL sets the free binary parameters to zero and adds the chosen Ext cycles to the binary homotopies. It recomputes all five ternary cobar obstructions and uses their canonical Adams primitives to assemble the quartic cycle. `singerRepairedCobar(x,y,z,w)` returns the checked cycle in `Cobar(S-2,t)` and `singerRepairedClass(x,y,z,w)` returns its Ext class. These commands fix the transfer representatives and work with the selected quartet within the existing computation limits. The uncorrected quartet $(h_2,h_0,h_2,h_0)$ has two nonzero lower classes. Its repaired quartic is a nonzero cobar boundary. [Quartic Singer repair example](examples/rv-singer-repair.asl)
+
+#### Counting normalized quartic obstructions
+
+`singerQuarticCount(candidate,x,y,z,w)` returns an exact `RVCycloQ(1)` integer. The candidate lies in the quartic Ext bidegree and the four Singer inputs have positive ranks. The count ranges over the active binary parameters in `singerRepairData(x,y,z,w);` that solve all five lower equations. A binary choice contributes once if some last trilinear change brings its quartic obstruction to the candidate. An inconsistent lower system or an unreachable candidate gives zero.
+
+`singerQuarticDistribution(x,y,z,w);` reports the dimension of the affine binary solution space, the trilinear correction rank, the affine span of the normalized quartic map, and its nonzero polarization. It reports the number of attainable cosets and lists counts by representative Ext support within the output budget. The representatives use the usual Ext basis after reduction by trilinear changes.
+
+ASL evaluates actual repaired cobar chains at the affine origin, on individual directions, and on pairs. The fixed Adams primitive is linear in the cubic input, and the product of two binary homotopies accounts for the quadratic terms. Evaluations involving at least three directions check the recovered polynomial when those directions exist. The count applies character inversion over the affine span with an exact scalar sum for each character. Eliminating a coupled pair contributes a factor of two and updates the remaining sign. A nonzero linear term on the remaining radical gives a zero scalar sum. Workspace limits bound coefficient recovery and character inversion, and exact counts must fit a signed 128-bit coefficient.
+
+For $(h_0,h_1,h_2,h_0)$, the last trilinear change reaches both $0$ and $h_2^2$ from the single binary choice. The quartet $(h_2,h_0,h_2,h_0)$ admits two binary choices after repairing the lower equations. For $(h_0,h_0,h_2,h_2)$, two nonzero polarized coefficients occur before trilinear reduction. Its normalized obstruction is constant. [Quartic distribution example](examples/rv-singer-quartic.asl)
+
+#### Selecting a quartic repair
+
+`singerQuarticWitness[i](candidate,x,y,z,w);` selects the zero-based index `i` among the binary repairs whose normalized quartic class agrees with `candidate` modulo the final trilinear correction span. The order is lexicographic on the stored free binary direction vector, with false before true. ASL conditions the quartic counts on each prefix and checks that the two branches sum to the current count. The report gives the fiber cardinality, the indices of the free directions set to true, the selected binary shifts, and the trilinear shifts chosen to reach the exact requested class. Each shift lists its ordered Singer generators as `(rank, degree, basis index)` and the Ext basis index added to the corresponding filler. The index must be nonnegative and smaller than the fiber cardinality. Counts must fit exactly in the signed 128-bit integer range.
+
+For `candidate : Ext(s,t)` in the quartet's target grade, `singerQuarticCobar[i](candidate,x,y,z,w)` returns the corrected `Cobar(s,t)` using the actual cobar representatives of the selected trilinear shifts. ASL verifies that the result is closed and projects to `candidate`. `singerQuarticNull[i](candidate,x,y,z,w)` returns a primitive in `Cobar(s-1,t)` with differential equal to that corrected cochain plus `extRep(candidate)`. The example checks a final internal shift by explicitly adding its cycle, and two distinct binary choices that both reach a nonzero class in `Ext(2,10)`. [Quartic repair witnesses example](examples/rv-singer-quartic-witness.asl)
+
+### Singer symmetry in the normalized cobar
+
+For positive-rank Singer elements $x,y$, let $S$ and $T$ be the sums of their ranks and transfer internal degrees. Write $C(x)$ for the canonical cocycle and $H(x,y)$ for the checked primitive returned by `singerProductNull(x,y)`. ASL compares the two products in the Singer domain and computes
+
+$$B(x,y)=H(x,y)+H(y,x)+C(x)\smile_1 C(y).$$
+
+`singerCommutator(x,y)` gives this checked cycle in `Cobar(S-1,T)`. `singerSymmetryClass(x,y)` gives its Ext class, and `singerSymmetryNull(x,y)` gives its canonical primitive in `Cobar(S-2,T)` when it is exact. For a repeated rank-$s$ input the interpreter checks that the class equals `extSq[s-1](singerImage(x))`.
+
+`singerSwapHomotopy(x,y)` gives the normalized cup-two cochain $C(x)\smile_2 C(y)$ in `Cobar(S-2,T)` and verifies that its differential is $B(x,y)+B(y,x)$. For $(h_0,h_0^2)$, $B$ is the nonzero boundary of $[\xi_1^3]$. For $(h_0^2,h_1^2)$ the swap lift is $[\xi_1^3|\xi_1^3]$ and has nonzero differential. [Singer symmetry example](examples/rv-singer-symmetry.asl)
+
+### Joint Singer associativity and symmetry gauges
+
+Fix the transfer representatives and the total rank $S\ge 2$ and stem $n\ge 0$. `singerJointGauge[S,n];` evaluates the symmetry class $[B(x,y)]$ on all ordered positive-rank basis pairs and the associator class $[T(x,y,z)]$ on all ordered positive-rank basis triples with that total grade. Both blocks have one copy of $\operatorname{Ext}^{S-1,S+n}$ per tuple. The same bilinear binary correction $Z$ changes the two blocks by $Z(x,y)+Z(y,x)$ and $\delta Z(x,y,z)$, respectively.
+
+Both orders of a distinct pair are counted as separate symmetry rows. Each diagonal occurs once, and its two occurrences of $Z(x,x)$ cancel. Each ordered input pair and permitted Ext basis index gives a single parameter across all uses in both blocks, including the terms obtained by multiplying adjacent Singer inputs. The report gives the row counts, common parameter dimension, and the target dimension, rank, and removability for each block and for their joint system. The separate removability tests allow different corrections for the two blocks.
+
+`singerJointWitness[S,n];` reports a common correction or a detector supported on specified symmetry and associativity rows. Every input descriptor is `(rank, stem, basis index)`, and each entry gives its Ext basis index. ASL recomputes the ordinary symmetry and associator classes to verify the correction on all tuples, or the detector's pairing of one and its annihilation of every common parameter column. The calculation concerns the chosen representatives and this finite slice.
+
+At $(S,n)=(3,6)$ both blocks admit corrections separately. The joint rank is 3 on a seven-dimensional target and the two-entry detector rules out a common correction. At $(4,2)$ the joint system is removable. At $(2,0)$ the diagonal class of $(h_0,h_0)$ survives every binary change. [Joint Singer gauge example](examples/rv-singer-joint-gauge.asl)
+
+### Finite Singer Hochschild cohomology
+
+`SingerHoch(R,N,q,k)` is the normalized cochain space over $\mathbb F_2$ in arity $k$ for the rank bound $R$, stem bound $N$, and coefficient filtration shift $q$. Its finite window includes every ordered $k$-tuple of positive-rank Singer basis elements whose total rank $r$ is at most $R$ and whose total stem is at most $N$. Arity zero uses the empty tuple. For a tuple of internal degree $t$ the coefficient space is `Ext(r-q,t)`, with zero coefficients if $r<q$. Coordinates are ordered lexicographically by the tuple of (rank, stem, Singer basis index) labels, then by Ext basis index.
+
+Use `singerHochGen[R,N,q,k,i]` for a cochain coordinate and `singerHHGen[R,N,q,k,i]` for a basis vector of the finite cohomology type `SingerHH(R,N,q,k)`. Both types use `zero` and `add`. The differential `singerHochD(f)` increases arity by one. It multiplies the endpoint transfer classes into the cochain value by the Yoneda product and sums the values on tuples with each adjacent Singer product inserted. The rank and stem bounds are preserved when a pair is merged, and an endpoint removal stays in the window. ASL checks that the two differentials compose to zero when it computes cohomology.
+
+`singerHochDims[R,N,q,k];` reports cochains, cycles, boundaries, and cohomology. `singerHHClass(f)` projects a cocycle, `singerHHRep(x)` returns a canonical representative, and `singerHochPrimitive(f)` finds an antecedent in arity $k-1$ for a boundary and checks its differential.
+
+`singerHochTertiary[R,N]` evaluates the fixed tertiary Singer obstruction on the whole window as a cochain in `SingerHoch(R,N,1,3)` and checks its differential. At $(R,N)=(3,1)$ its value on $(h_0,h_1,h_0)$ is $h_1^2$ and represents the unique nonzero cohomology class. The adjacent products vanish on this triple, and the endpoint terms of any coboundary use zero coefficients in `Ext(1,3)`. The smaller window $(3,0)$ has zero cochains in this arity. [Finite Singer Hochschild example](examples/rv-singer-hoch.asl)
+
+### Rank filtration of Singer Hochschild cochains
+
+Filter `SingerHoch(R,N,q,k)` by total rank of the ordered basis tensors. The subspace $F^pC^k$ consists of cochains supported on tensors of total Singer rank at least $p$. Adjacent multiplications preserve that rank, and the two end actions raise it. The resulting filtered differential defines $E_r^{p,k}$ with $d_r$ from $(p,k)$ to $(p+r,k+1)$.
+
+`SingerHochPage(R,N,q,r,k,p)` is the finite page component, and `singerHochPageGen[R,N,q,r,k,p,i]` selects its zero-based basis index $i$. `singerHochPageDims[R,N,q,r,k,p];` reports its dimension and outgoing differential rank. Page zero is the associated graded cochain space with the rank-preserving differential. For $r>R$ the dimensions summed over $p$ equal the Hochschild cohomology dimension in arity $k$.
+
+`singerHochPageD(x)` applies the page differential. `singerHochPageLift(x)` gives an actual arity-$k$ Hochschild cochain in $F^p$ whose Hochschild differential lies in $F^{p+r}$. `singerHochPageClass[r,p](c)` checks both filtration conditions on the supplied cochain and returns its page class. The interpreter uses the actual Hochschild differential in each construction.
+
+For $(R,N,q)=(4,8,0)$ the outgoing $d_2$ from $(p,k)=(1,1)$ has rank one. The example lifts a page basis vector to a sum of rank-one and rank-two terms and verifies its $d_2$ by applying the Hochschild differential. With $N=11$ the outgoing $d_2$ has rank two. [Singer Hochschild pages example](examples/rv-singer-hoch-page.asl)
+
+### Singer Hochschild cup products
+
+`singerHochCup(f,g)` multiplies cochains in the same window `(R,N)`. On a tensor of length $k+l$, it evaluates an arity-$k$ cochain $f$ on the first $k$ inputs and an arity-$l$ cochain $g$ on the remaining inputs, then takes the Yoneda product of the two Ext values in that order. The output arity is $k+l$ and the output shift is the sum of the two shifts. The scalar in arity zero and shift zero acts as a unit. Products use the same rank and stem bounds as the input window.
+
+The Hochschild differential obeys $\delta(f\smile g)=\delta f\smile g+f\smile\delta g$ over $\mathbb F_2$. `singerHHCup(x,y)` applies the cochain product to canonical representatives and projects the result to Hochschild cohomology. In the window $(3,5)$, two independent arity-one classes multiply to a nonzero arity-two class. In $(4,2)$, a degree-one class multiplies the tertiary class to a nonzero degree-four class.
+
+Cochain multiplication adds input ranks, so the decreasing rank filtration satisfies $F^p\smile F^{p'}\subseteq F^{p+p'}$. `singerHochPageCup(x,y)` uses the actual lifts and projection on a common page $r$ in the same window. It adds the two filtration indices and satisfies the corresponding derivation identity for $d_r$. [Singer Hochschild cup example](examples/rv-singer-hoch-cup.asl)
+
+### Threefold Massey products in Singer Hochschild cohomology
+
+Let $x,y,z$ be positive-arity classes in a common finite Hochschild window. ASL chooses their canonical cochain representatives $a,b,c$ and requires both adjacent cup products to be boundaries. It constructs verified primitives $du=a\smile b$ and $dv=b\smile c$. `singerHHMasseyCochain(x,y,z)` gives the closed cochain $a\smile v+u\smile c$, and `singerHHMassey(x,y,z)` gives its class. Its arity is $|x|+|y|+|z|-1$ and its shift is the sum of the input shifts.
+
+The full product is the affine coset of this class under the image of the two independent changes $[\delta_u]\smile z+x\smile[\delta_v]$. The two cohomology groups for the changes have the arities and shifts of $u$ and $v$ respectively. The choices are independent when inputs repeat. `singerHHMasseyContains(candidate,x,y,z)` tests membership in the full coset, and `singerHHMasseyLift(candidate,x,y,z)` gives the corrected cochain when the candidate belongs.
+
+`singerHHMasseyChoice(candidate,x,y,z);` prints the closed cochain corrections to $u$ and $v$ in their respective `SingerHoch` bases. ASL checks that the corrected cochain represents the candidate. For nonmembership it verifies a dual functional that vanishes on the indeterminacy and pairs to one with the difference between the candidate and the canonical class. The example in window $(R,N)=(4,8)$ gives two distinct attainable classes and excludes zero. [Singer Hochschild Massey product example](examples/rv-singer-hoch-massey.asl)
+
+### Restriction and relative Singer Hochschild classes
+
+Let $A=(R_a,N_a)$ and $B=(R_b,N_b)$ be finite coverage windows with $R_a\le R_b$ and $N_a\le N_b$, and fix the same coefficient shift $q$ in both. The restriction $\rho:C^*(B)\to C^*(A)$ keeps exactly the coordinates whose tensors lie in $A$. ASL checks the chain-map equation on every column. The relative complex $K=\ker\rho$ consists of cochains supported on tensors in $B$ outside $A$. This exact sequence compares two coverage windows. The rank-filtration spectral sequence works within a fixed window.
+
+`singerHochRestrict[Ra,Na](f)` restricts a cochain in $B$, and `singerHHRestrict[Ra,Na](x)` restricts a cohomology class. `singerHochZeroExtend[Rb,Nb](f)` inserts zeros on the shell. A closed input can have a nonzero differential after zero extension. `SingerRelHH(Ra,Na,Rb,Nb,q,k)` is the arity-$k$ cohomology of $K$. It supports `zero`, `add`, and `singerRelHHGen[Ra,Na,Rb,Nb,q,k,i]`. Use `singerRelHHClass[Ra,Na](f)` to project a closed cochain supported on the shell and `singerRelHHRep(x)` to obtain its canonical representative as an ordinary $B$ cochain.
+
+`singerHHConnect[Rb,Nb](x)` computes the connecting class in $H^{k+1}(K)$ from $d_B$ of the zero extension of the canonical representative of $x$. If the relative class vanishes, `singerHHExtendCochain[Rb,Nb](x)` fills the relative boundary and returns a closed $B$ cochain whose restriction is exactly that canonical representative. `singerHHExtend[Rb,Nb](x)` returns its ordinary $B$ class. A nonzero connecting class gives its relative coordinates in the extension diagnostic.
+
+`singerHHWindowData[Ra,Na,Rb,Nb,q,k];` reports the dimensions of $H^k(A)$, $H^k(B)$, and $H^{k+1}(K)$, followed by the restriction and connecting ranks. It computes the ranks from the two actual linear maps and checks that the composite vanishes and the ranks sum to $\dim H^k(A)$. The example fills a nonclosed zero extension with a shell correction, verifies naturality of the tertiary Singer class, and exhibits classes that fail to extend. [Relative Singer Hochschild example](examples/rv-singer-relative.asl)
+
+### Exact-couple comparison for Singer Hochschild pages
+
+For a class $x$ in `SingerHochPage(R,N,q,r,k,p)`, take its canonical page lift $a$. Suppose $r\ge 1$ and $1\le u=p+r\le R$. The consecutive rank windows are $A=(u-1,N)$ and $B=(u,N)$. ASL checks that $\delta a$ has rank filtration at least $u$ and that its page projection gives $d_r(x)$.
+
+`singerHochTowerPartial(x)` gives the Hochschild class of $b=\rho_A(a)$ in $A$, which is closed. `singerHochTowerBoundary(x)` gives the relative class of $c=\rho_B(\delta a)$ in the shell $H^{k+1}(B,A)$. ASL checks that this is the connecting image of $[b]$. `singerHochTowerData(x);` reports the windows and the supports of the partial class, shell class, and page differential in their respective bases.
+
+Let $b_0$ be the canonical Hochschild representative of $[b]$, and choose the canonical primitive $h$ of $b+b_0$ in $A$. A hat denotes ordinary zero extension to $B$. `singerHochTowerWitness(x)` gives the cochain
+
+$$w=\rho_B(a)+\widehat{b_0}+\delta\widehat h.$$
+
+ASL verifies $\rho_A(w)=0$ and $\delta w=c+\delta\widehat{b_0}$. In arity zero it verifies $b=b_0$ and uses a zero correction. At $(R,N,q)=(4,8,0)$, the rank-one $d_2$ fixture has a nonextendable partial class for $(2,8)\subset(3,8)$. The example also verifies a nonzero primitive correction with $\delta w\ne 0$, and a closed lift with a nonzero shell witness. [Singer Hochschild tower example](examples/rv-singer-hoch-tower.asl)
 
 ### Homogeneous rank ideals
 
@@ -4013,6 +4223,663 @@ Both triples need a witness for the middle pair $b,c$. In the upper unitriangula
 Vary the attaching word and the ordered inputs with `awk -v word=aaaa -v queries='aa aaa aaaa aaaaa' -f examples/bracket-relator.awk | nix run path:. -- -`. This attaches a 2-cell by a degree-four map of circles, giving the Moore space $M(\mathbb Z/4,1)$. The four outputs are $\{0\},\{0\},\{y\},\varnothing$. For `word=abAbaBAB` and `queries='abb bab'`, the relator $[[a,b],b]$ gives $\{y\}$ and $\{0\}$. Uppercase letters denote inverses. [Fenn and Sjerve, *Massey Products and Lower Central Series of Free Groups*](https://doi.org/10.4153/CJM-1987-015-5)
 
 **How the search is complete.** Each non-adjacent proper interval $[i,j]$ needs a cochain $a_{ij}$ of degree $1+\sum_{i\le k<j}(d_k-1)$ solving $d a_{ij}=\sum_{i<k<j}a_{ik}\smile a_{kj}$. The interpreter finds a primitive by sparse elimination and varies it by all linear combinations of cohomology representatives. A change by a coboundary $d\lambda$ is an upper unitriangular change of basis $I+\lambda E_{ij}$ on the defining system. It fixes shorter intervals and changes the terminal obstruction only by a coboundary after clearing the top entry. For four inputs ASL can solve the two proper triple conditions as a joint linear system. General searches that reach a resource limit report a diagnostic. For example, five zero degree-one inputs on the wedge of three circles and a 2-sphere reach the current per-statement work budget. A completed `bracket` contains the full answer.
+
+## Negative-definite plumbing forms
+
+`plumbing P{-2,-2}{{0,1}};` declares a weighted tree with vertices numbered from zero. The weights are the diagonal of the intersection matrix $Q$. An edge gives both off-diagonal entries the value $+1$. The edge list is empty for a one-vertex tree. ASL checks that the graph is a simple connected tree and verifies negative definiteness with exact arithmetic. The rank limit is 16.
+
+`plumbForm[P];` prints the rank and $|\det Q|$. Write $A=-Q$. For a characteristic covector $k$, whose entries satisfy $k_i\equiv Q_{ii}\pmod 2$, `plumbClass[P]{k};` prints the coordinates of $A^{-1}(k-\operatorname{diag}Q)/2$ modulo $\mathbb Z^n$. It uses nonnegative numerators and the common denominator $\det A$. These coordinates label the Spin$^c$ torsor and agree for covectors that differ by $2Qx$ with integral $x$. The report also checks whether $k$ and $-k$ give the same class.
+
+`plumbWeight[P]{k}{x}` evaluates the integer $(x^\mathsf{T}Ax-k^\mathsf{T}x)/2$. `plumbSquare[P]{k}` evaluates $k^\mathsf{T}Q^{-1}k$. Both are exact values of type `RVCycloQ(1)` and can be stored with `let`, printed with `show`, or used in assertions and rational operations. The $(-2,-2)$ chain has determinant 3 and gives square $-8/3$ at $k=(2,0)$. [Plumbing forms example](examples/plumbing-forms.asl)
+
+### Lattice sublevels and correction
+
+Write $w_k(x)=(x^\mathsf{T}Ax-k^\mathsf{T}x)/2$. `plumbSublevel[P,h]{k};` counts all integer vertices with $w_k(x)\le h$ and reports the minimum weight and how many vertices attain it. An empty sublevel reports `min none`. ASL slices the positive-definite ellipsoid with exact integer bounds. If the complete search exceeds a work, vertex storage, or arithmetic limit, ASL reports a diagnostic.
+
+`plumbCorrection[P]{k}` returns the exact `RVCycloQ(1)` value
+
+$$\max_{x\in\mathbb Z^n}\frac{(k+2Qx)^\mathsf{T}Q^{-1}(k+2Qx)+n}{4}
+=\frac{n-k^\mathsf{T}A^{-1}k}{4}-2\min_{x\in\mathbb Z^n}w_k(x).$$
+
+The lattice correction depends only on the Spin$^c$ class of $k$. Identifying it with a Heegaard Floer correction term requires further hypotheses on the plumbing. [Lattice sublevels example](examples/plumbing-sublevels.asl)
+
+### Cubical lattice persistence
+
+The cubical sublevel $S_h$ contains each unit coordinate cube whose vertices satisfy $w_k\le h$. Its filtration level is the maximum weight of its vertices. ASL computes ordinary cubical homology over $\mathbb F_2$ using the inclusions $S_a\subseteq S_b$ for $a\le b$.
+
+`plumbBarcode[P,h]{k};` prints the homology degree and endpoints of each interval observed through level $h$. A finite bar `[b,d)` dies at level $d$. A bar `[b,h] (through cutoff)` is still present at the inclusive cutoff $h$. An empty barcode prints `[]`. Intervals with the same birth and death level are omitted. ASL reports a diagnostic if the complex exceeds 50,000 cells or the computation exceeds its work or storage limits.
+
+`plumbPersistentRank[P,q,a,b]{k}` returns the rank of $H_q(S_a;\mathbb F_2)\to H_q(S_b;\mathbb F_2)$ as an exact `RVCycloQ(1)` integer. The degree $q$ is nonnegative and the signed levels satisfy $a\le b$. In the example, a single star has two components that merge at level 1. Joining two copies via a new vertex of weight $-22$ produces a degree-one interval $[1,2)$. [Cubical persistence example](examples/plumbing-persistence.asl)
+
+### Involutive lattice persistence
+
+A characteristic covector $k$ represents a self-conjugate Spin$^c$ class exactly when $c=A^{-1}k$ is integral. The reflection $x\mapsto c-x$ preserves $w_k$. It sends a cube with anchor $x$ and direction set $I$ to the cube with anchor $c-x-\mathbf 1_I$ and the same directions, where $\mathbf 1_I$ has entry 1 on $I$ and 0 elsewhere. ASL checks that this permutation $J$ preserves filtration levels, squares to the identity, and commutes with the cubical boundary over $\mathbb F_2$.
+
+At each level $h$, let $C_*(S_h)$ be the cubical chain complex over $\mathbb F_2$. For a positive integer $N$, ASL computes persistence of the algebraic complex
+
+$$C_*(S_h)\otimes_{\mathbb F_2}\mathbb F_2[u]/(u^N),\qquad
+|u|=-1,\qquad D(xu^j)=(\partial x)u^j+(x+Jx)u^{j+1}.$$
+
+`plumbInvolutiveBarcode[P,N,h]{k};` prints its intervals through cutoff $h$ with signed total homological degrees. `plumbInvolutiveRank[P,N,t,a,b]{k}` returns the rank of the induced homology map from level $a$ to level $b$ in total degree $t$ as an exact `RVCycloQ(1)` integer. The signed levels satisfy $a\le b$. Both commands require a self-conjugate class. ASL bounds the work per statement and the temporary storage per query. Setting $N=1$ recovers the ordinary cubical persistence of this class.
+
+In the example, reflection exchanges the two minimum vertices of `Ell` at level 0. For $N=2$, the map from level 0 to level 1 has rank 0 in degree 0 and rank 1 in degree $-1$. [Involutive persistence example](examples/plumbing-involutive.asl)
+
+### The plumbing $u$-adic spectral sequence
+
+Fix the geometric sublevel $S_h$ and filter the truncated involutive complex by powers of $u$. In layer $j$, a cell of cubical degree $q$ has total degree $q-j$. The first page is $E_1^{j,q}=H_q(S_h;\mathbb F_2)$ in each of the $N$ layers. The differential $d_r$ goes from $(j,q)$ to $(j+r,q+r-1)$, with zero rank when its target lies outside the truncation. The pages stabilize by $E_N$.
+
+`plumbPage[P,N,h,r,j,q]{k}` gives the dimension of $E_r^{j,q}$. `plumbDifferentialRank[P,N,h,r,j,q]{k}` gives the outgoing rank of $d_r$ at that bidegree. Both return an exact `RVCycloQ(1)` integer and require a self-conjugate class, $N\ge 1$, $r\ge 1$, $0\le j<N$, and $q\ge 0$. `plumbSpectral[P,N,h]{k};` lists the nonzero differential ranks with their source and target bidegrees, followed by the stable dimensions indexed by total degree.
+
+ASL computes the pages using the increasing index $p=N-1-j$. A finite interval of length $r$ contributes a rank-one $d_r$ from the death column to the birth column.
+
+With the two exchanged minima of `Ell`, the first differential has rank one wherever the next layer is present. At level 1 in `Joined`, $d_1$ vanishes and $d_2$ has rank one from $(0,0)$ to $(2,1)$ for $N=3$. [Spectral sequence example](examples/plumbing-spectral.asl)
+
+### Equivariant joins of plumbing sublevels
+
+`plumbJoinSpectral[P,m,N,h]{k};` applies the same $u$-adic spectral sequence to the $m$-fold topological join of the cubical sublevel $S_h(P,k)$ with the diagonal reflection. The number of copies $m$ and the truncation length $N$ must be positive. One copy recovers the cubical sublevel, and a join of an empty sublevel is empty. The characteristic class must be self-conjugate.
+
+A join cell is a tuple of cells or empty faces with at least one occupied factor. Its degree is $\sum_i(q_i+1)-1$ over the occupied factors of degrees $q_i$. Over $\mathbb F_2$ the boundary replaces a single occupied factor by a cubical face, with each vertex having the formal empty face as its augmented boundary. The all-empty tuple is discarded, giving ordinary homology in degree zero. ASL constructs these cells, applies reflection factor by factor, and reduces the boundary of the truncated complex with $D=d+u(1+J)$.
+
+`plumbJoinPage[P,m,N,h,r,j,q]{k}` gives the dimension of $E_r^{j,q}$ as an exact `RVCycloQ(1)` integer. `plumbJoinDifferentialRank[P,m,N,h,r,j,q]{k}` gives the rank of the outgoing differential to $(j+r,q+r-1)$. The report lists the nonzero ranks and dimensions of the stable page summed by total degree $q-j$. ASL bounds the cellular and layered workspace and charges computation to the statement's work budget.
+
+In the example, the star's level-zero sublevel consists of two exchanged minima. Seven copies form the boundary of the seven-dimensional cross-polytope, a sphere $S^6$ with the antipodal action. With $N=8$ the reduction gives a single rank-one $d_7$ from $(0,0)$ to $(7,6)$, and both endpoint bidegrees vanish on $E_8$. [Equivariant join example](examples/plumbing-joins.asl)
+
+### Chain witnesses for plumbing transgressions
+
+`plumbJoinWitness[P,m,N,h,r,j,q,b]{k};` prints a chain certificate for the $b$-th independent outgoing $d_r$ at layer $j$ and internal degree $q$. The index $b$ starts at zero and follows the order of the killing columns in persistence reduction. Use $m=1$ for the original cubical sublevel. The sublevel must be nonempty and $j+r<N$.
+
+Over $\mathbb F_2$, each lift $X_i$ is a sorted list of cells in degree $q+i$. ASL checks $\partial X_0=0$ and $\partial X_i=(1+J)X_{i-1}$ for $1\le i<r$. The target is $Y=(1+J)X_{r-1}$. The detector lists the `(layer, cell)` coordinates where a linear functional $\lambda$ on total degree $q-j-1$ is 1. Its support lies in layers $j+1$ through $j+r$. ASL checks that $\lambda$ vanishes on $D$ of every degree-$q-j$ generator from layer $j+1$ onward and that $\lambda(u^{j+r}Y)=1$. This pairing certifies a nonzero target on page $r$.
+
+For one copy, cubical cell IDs start at zero in order of geometric weight, dimension, lexicographic anchor, and direction mask. The mask uses bit $i$ for direction $i$. For multiple copies, let $s$ be the number of cubical cells. Decode join cell $a$ by writing $a+1$ in base $s+1$, with factor zero in the least significant digit. Digit zero is the empty face and digit $c+1$ is cubical cell $c$. In the fourfold join example, cell 3 has code 4 with digits $(1,1,0,0)$, so it joins the first minimum in factor zero with the first minimum in factor one. [Chain witness example](examples/plumbing-witness.asl)
+
+### Euler transgressions of equivariant plumbing joins
+
+`plumbEuler[P,I,h]{k}{chi0,...,chiM}` returns a polynomial over $\mathbb F_2$ in the one to three strictly increasing variable labels in `I`. The characteristic class must be self-conjugate. Supply one character mask per factor of the join of the cubical sublevel. Bit $a$ of a mask specifies whether the generator at position $a$ of `I` reflects that factor. For example, `I=[2,5]` and mask `3` give the character $x_2+x_5$. Mask `0` makes the action on that factor trivial.
+
+ASL checks that the nonempty join has one-dimensional reduced homology in exactly one degree $d\ge 0$ over $\mathbb F_2$. The result has type `RVPoly(I,d+1)` and works with `rvMul`, `add`, and `rvHasse`. For each multi-index $\alpha$, the obstruction is $Y_\alpha=\sum_{a:\alpha_a>0}(1+J_a)X_{\alpha-e_a}$. Here $X_0$ is a vertex, and ASL uses the augmented cellular boundary to solve $\partial X_\alpha=Y_\alpha$ for $1\le |\alpha|\le d$. For $|\alpha|=d+1$, the coefficient of $x^\alpha$ is the class of $Y_\alpha$ in the one-dimensional reduced homology. ASL reports a diagnostic if it reaches a work or storage limit.
+
+The three masks `1,2,3` on the two exchanged minima of `Ell` give $x_0x_1^2+x_0^2x_1$. The seven nonzero masks in three variables give the degree-seven Dickson invariant, with exponents $(1,2,4)$ in all six orders. The connected degree-one homology sphere of `Joined` gives $x_0^2+x_1^2$ with one factor and mask `3`. [Euler transgression example](examples/plumbing-euler.asl)
+
+### Integral Borel homology of plumbing joins
+
+`plumbBorelZ[P,m,h,d,eps]{k};` computes degree-$d$ integral Borel homology of the $m$-fold join of the cubical sublevel for the self-conjugate covector $k$. The coefficient sign `eps` is `1` for constant coefficients and `-1` for the sign representation of $C_2$. The report gives the total chain rank, the free homology rank, and the nonunit Smith factors of its torsion subgroup. An empty sublevel gives the zero group.
+
+Cube orientations follow the increasing coordinate directions. The reflection contributes $(-1)^q$ on a cube of dimension $q$. The ordered join factors use the augmented tensor boundary, with sign $(-1)^{\sum_{a<i}(q_a+1)}$ when taking a boundary in factor $i$ and a vertex-to-empty incidence of $1$. ASL checks the signed chain identities before applying the periodic integral resolution of $C_2$. In resolution degree $p>0$ the horizontal map alternates between $1-\varepsilon J$ for odd $p$ and $1+\varepsilon J$ for even $p$. The vertical boundary gets sign $(-1)^p$. Only total degrees $d-1,d,d+1$ enter the computation.
+
+`plumbBorelWitness[P,m,h,d,eps,i]{k};` prints a cycle $z$ and a chain $b$ with $Db=nz$ for the zero-based torsion index $i$ of order $n$. The chain entries are `(resolution degree, cell ID, coefficient)`, using the same cell IDs as the join witnesses. ASL verifies the boundary equations and the order in the tracked Smith coordinates. `plumbBorelFreeRank[P,m,h,d,eps]{k}` and `plumbBorelTorsionOrder[P,m,h,d,eps,i]{k}` return exact `RVCycloQ(1)` integers for use in expressions.
+
+The fourfold join of the two exchanged minima of `Ell` gives the antipodal $S^3$, with Borel homology that of $\mathbb{RP}^3$. For constant coefficients the example finds $\mathbb Z/2$ in degree 1 and $\mathbb Z$ in degree 3. For sign coefficients it finds $\mathbb Z/2$ in degrees 0 and 2. A reflected interval and an invariant point both give the homology of $BC_2$ with the corresponding coefficients. The reflected interval reverses the orientation of its fixed edge. [Integral Borel example](examples/plumbing-borel.asl)
+
+#### Fiber inclusion and Borel transfer
+
+`plumbBorelTransfer[P,m,h,d,eps]{k};` reports the integral homology of the oriented cubical join and of its Borel chain complex in degree `d`. It displays the fiber inclusion $I$, the transfer $T$, and the signed reflection $J$ on the fiber. Matrices use target generators as rows and source generators as columns. Free generators come first, followed by torsion generators in invariant-factor order. Each torsion row is reduced modulo its stated order.
+
+`plumbBorelInclusionEntry[P,m,h,d,eps,row,column]{k}` and `plumbBorelTransferEntry[P,m,h,d,eps,row,column]{k}` return individual zero-based matrix entries as exact `RVCycloQ(1)` integers. The sign $\varepsilon$ is $1$ or $-1$. At chain level $I(c)=(0,c)$, $T(0,c)=c+\varepsilon Jc$, and $T(p,c)=0$ for $p>0$. ASL checks these chain maps and the identity $TI=1+\varepsilon J$. It verifies $IT=2$ and $TI=1+\varepsilon J$ again as homomorphisms of the reported integral homology groups.
+
+`plumbBorelNormWitness[P,m,h,d,eps,i]{k};` selects Borel homology generator `i` in the same free-then-torsion order. The report gives its oriented chain representative $z$, the chain $ITz$, and the homotopy $H(z)$ obtained by raising resolution degree $p$ by one. Each term is `(p, cell, coefficient)`. ASL checks $dH+Hd=2-IT$ on the degree-$d$ basis and verifies $dH(z)=2z-ITz$ for the displayed witness. In the antipodal $S^3$ example, inclusion and transfer have top coefficients of magnitude 2 and 1, and their product is 2. For a fixed point, the lift fills twice the degree-one torsion cycle even though its transfer is zero. [Borel transfer example](examples/plumbing-borel-transfer.asl)
+
+### Integral Tate homology of signed plumbing joins
+
+`plumbTateZ[P,m,h,n,eps]{k};` uses the same oriented sublevel join and signed reflection $J$ as integral Borel homology. It extends the complete $C_2$ resolution to every integer group degree $p$. A cell $c$ of dimension $q$ occurs once in total degree $n=p+q$. The differential has vertical term $(-1)^p\partial c$ at $p$ and horizontal term $c+(-1)^p\varepsilon Jc$ at $p-1$. The coefficient sign `eps` is `1` or `-1`.
+
+ASL computes the two adjacent signed incidence matrices using the parity of $n-q$. Shifting $p$ by two identifies the complexes in total degrees $n$ and $n+2$. ASL also checks the chain identification $(p,c)\mapsto(-1)^q(p+1,c)$ into the sign $-\varepsilon$ presentation. The unweighted shift $S(p,c)=(p+1,c)$ satisfies $dS+Sd=2\operatorname{id}$ on every column. The exact Smith calculation gives a sum of copies of $\mathbb Z/2$.
+
+`plumbTateRank[P,m,h,n,eps]{k}` returns the number of copies of $\mathbb Z/2$ as an exact `RVCycloQ(1)` integer. `plumbTateWitness[P,m,h,n,eps,i]{k};` reports a Smith cycle $z$ in basis class `i` and the chain $S(z)$. Entries are `(resolution degree, cell index, coefficient)`. ASL checks the cycle, its nonzero Smith coordinate, and $dS(z)=2z$. The input total degree is a signed `i128` integer. Witness labels for $p$ and $p+1$ are printed as exact integers at the endpoints of that range.
+
+The fixed point and reflected interval give $\mathbb Z/2$ in odd total degrees with the trivial sign and in even total degrees with the sign twist. The finite free antipodal join of three copies of the two minima of `Ell` has integral Borel torsion in degree 1 and zero Tate homology in every degree. [Integral Tate example](examples/plumbing-tate.asl)
+
+### Constructive localization of integral Tate homology
+
+`plumbTateLocalization[P,m,h,n,eps]{k};` locates the unique base cube that the reflection sends to itself, when such a cube exists. This cube contains the geometric center. The fixed core $Y$ is the $m$-fold join of the cube and all its faces. The report gives the cube's index, anchor and direction mask, the ambient and core cell counts, and the number of free pairs of cells outside $Y$. When the sublevel contains no fixed cube the core is empty.
+
+In the quotient by the core, take the cell of least index in a free pair as $e$ and put $f=\varepsilon Je$ in the signed cellular basis. The horizontal contraction sends $e$ to zero and $f$ to $-(-1)^p e$ at resolution degree $p+1$. If $v$ is the signed vertical boundary of the quotient, ASL computes $K=s-svs+svsvs-\cdots$. Each successive term lowers the cellular dimension, so the series terminates. Writing $L$ for the boundary from the quotient's chosen cells into $Y$, the chain retraction and homotopy are $r(y,f)=y-LKf$ and $S(y,f)=(0,Kf)$. ASL verifies $dS+Sd=1-ir$, $ri=1$, and $rd=d_Yr$ on the cellular generators of both total parities.
+
+For a nonempty core, the summary reports the maps on the integral Smith generators for the retraction and for the cellular augmentation of $Y$ to a point. The augmentation sends every vertex to $1$. ASL checks that both maps are isomorphisms. An empty core gives rank zero. A nonempty core gives one copy of $\mathbb Z/2$ exactly when $(-1)^n\varepsilon=-1$.
+
+`plumbTateContract[P,m,h,n,eps,i]{k};` checks the identities at one ambient cell of index `i` and reports the chains $r(e_i)$ and $S(e_i)$. Each term is `(resolution degree, cell index, signed coefficient)`. The cell indices use the mixed-radix join coordinates from `plumbJoinWitness`. The perturbation depth is the highest nonzero power of $vs$ contributing to the homotopy, with zero depth for a zero homotopy. A defect bound of zero certifies the chain identities at the selected generator. The example includes a nonzero second-order perturbation term on a free antipodal join, a nonzero retraction from a free edge into the central vertex of a larger interval, and a fixed edge together with both faces. [Tate localization example](examples/plumbing-tate-localization.asl)
+
+### Integral elementary abelian cochains and Euler classes
+
+`EAbCochain(I,d,mask)` is the degree-`d` integral cochain group of the tensor product of the periodic resolutions of the factors of $(C_2)^{|I|}$. The labels in `I` are strictly increasing, as for `RVPoly`. Bit $i$ of the mask specifies the twist $\epsilon_i=(-1)^{\mathrm{bit}_i}$ along the generator at position $i$. The basis is indexed by the weak compositions of $d$ into $|I|$ parts. Cochains support `zero`, `add`, `neg`, and equality, with signed `i128` coefficients. The integral groups with nonempty bases are non-enumerable.
+
+`eabZTerm[I,mask,c]{a0,...}` gives the literal with coefficient `c` on one basis vector. `eabZCoeff{a0,...}(x)` returns its coefficient in `RVCycloQ(1)`. `eabZD(x)` preserves the twist and raises the degree by one. In target coordinate $p$, it sums
+$$
+  (-1)^{\sum_{j<i}p_j}\bigl(1+(-1)^{p_i}\epsilon_i\bigr)x_{p-e_i}
+$$
+over the axes $i$ with $p_i>0$. `eabZMod2(x)` returns the actual polynomial in `RVPoly(I,d)` by reducing each coefficient modulo two.
+
+`eabEulerZ[I]{chi1,...,chim}` computes the Euler cochain of the ordered sum of the indicated real character lines. It uses the signed shuffle of their crossed homomorphisms, in the periodic resolution with odd boundary $1-g$. The output has degree $m$ and twist equal to the bitwise XOR of the masks. An empty sum gives the degree-zero unit, and a trivial character line makes the Euler cochain zero.
+
+`eabEulerDoubleNull[I]{chi1,...,chim}` requires at least one line. It gives a cochain of degree $m-1$ in the total twist whose differential is twice the Euler cochain. ASL checks the cocycle and doubling identities and verifies reduction against the product of the mod-two linear forms. For the seven nonzero rank-three masks, the cochain has coefficient $-2$ at $(2,3,2)$ and six odd coefficients. Its reduction is the Dickson polynomial computed by `plumbEuler` in the plumbing example. [Integral Euler example](examples/elementary-abelian-euler.asl)
+
+### Integral elementary abelian cohomology and Bocksteins
+
+`EAbH(I,d,mask)` is degree-`d` integral cohomology of the elementary abelian group on the selected
+axes `I` with coefficients in the sign character `mask`. The tensor product of the periodic
+resolutions has only finitely many basis cells in each degree. The three full consecutive
+cochain groups used in a query therefore compute the untruncated group cohomology in that degree.
+`eabHDims[I,d,mask];` reports the free rank and the nonunit Smith factors.
+`eabHGen[I,d,mask,i]` selects a generator by zero-based index, with free generators first and
+torsion generators in Smith order. Displayed coordinates use `f` for free and `t` for
+torsion, followed by the index within that summand. Classes support `zero[EAbH(I,d,mask)]`, `add(x,y)`, `neg(x)`
+and integer scaling `eabHScale[n](x)`. The trivial character has a copy of `Z` in degree zero.
+A nontrivial character has zero degree-zero cohomology, and all positive-degree factors have order
+two.
+
+`eabZClass(c)` requires an integral cocycle and projects it into the tracked Smith quotient.
+`eabZRep(x)` gives an integral cocycle representing the class `x`.
+`eabZPrimitive(c)` requires a boundary of positive degree and returns a cochain one degree lower
+whose differential is `c`. The bases for the Smith calculation use increasing lexicographic
+exponent vectors. The representative and primitive are deterministic for that choice of bases.
+
+For `f : RVPoly(I,d)`, `eabBocksteinCochain[mask](f)` takes the integral zero-or-one lift `f̃`
+in twist `mask` and returns the cocycle `d(f̃)/2` in `EAbCochain(I,d+1,mask)`.
+`eabBockstein[mask](f)` returns its class in `EAbH(I,d+1,mask)`. The computation checks exact
+doubling, closedness, and the mod-two identity
+`Sq^1(f) + (sum of variables selected by mask) * f`.
+The class is linear in `f`. Changing the integral lift changes the output cocycle by a boundary.
+The example computes the rank-one sign Bockstein and identifies the Euler class of all seven
+nonzero rank-three characters with the Bockstein of the product of the last six linear forms,
+using the total twist of the seven characters. [Integral cohomology example](examples/elementary-abelian-cohomology.asl)
+
+#### Signed integral cup products
+
+`eabZCup(f,g)` takes integral cochains on the same ordered variable labels. It adds their cochain degrees and XORs their character masks. For monomials with exponent vectors $a,b$ and right character mask $\beta$, the product has exponent $a+b$ and multiplies the input coefficients by
+
+$$(-1)^{\sum_{i\le j} b_i a_j + \sum_{\beta_j=1} a_j}.$$
+
+The sign comes from the tensor Alexander–Whitney diagonal in the signed periodic basis, including transport of the right character along the left factor. The cup is strictly associative, has the untwisted degree-zero unit `eabEulerZ[I]{}`, and obeys the signed Leibniz rule. Reducing a cup modulo two gives the usual `rvMul` product. The order of operands can change the signs of the raw cochain.
+
+`eabHCup(x,y)` multiplies two `EAbH` classes in the same label set via their signed Smith representatives and projects the resulting cocycle. Its degree and twist follow the same rule. The cohomology product is graded commutative. `eabCupSwapNull(f,g)` takes closed cochains of degrees $p,q$ with $p+q>0$ and returns a verified degree-$p+q-1$ cochain $u$ in the total twist with $du=f\smile g-(-1)^{pq}g\smile f$. For two closed degree-zero cochains the difference is zero and the degree −1 primitive lies outside the cochain types. Coefficients are accumulated exactly before checking the signed 128-bit result range.
+
+The [signed cup example](examples/elementary-abelian-cup.asl) checks the order-sensitive product, a nonzero swap boundary with its primitive, the order-two cup square in `EAbH`, and the coefficient −2 in the rank-three integral Dickson Euler cochain.
+
+#### Pullback along binary group homomorphisms
+
+`eabZPull[[i1,...,ir]]{m1,...,ms}(f)` pulls an `EAbCochain(J,n,beta)` back along a homomorphism $(C_2)^I\to(C_2)^J$. There is one row mask per target label in the order of `J`. The bits of each row refer to positions in the new source labels `I`. The degree is unchanged and the new twist is the XOR of the rows selected by `beta`. The ranks and variable labels can differ. Zero rows and empty label lists give the corresponding maps involving the trivial group.
+
+The signed cochain map uses the Eilenberg–Zilber shuffle followed by Alexander–Whitney in the periodic tensor resolutions. When appending source axis $i$ to target block $j$, the sign includes the parity of the earlier slots on source axes greater than $i$ and the transport by the twisted target blocks after $j$. A later block of length zero still contributes its character to that transport. The rephasing multiplies the term for an exponent vector $v$ by $(-1)^{\sum_i\lceil v_i/2\rceil}$ at either end. This gives a map that commutes with `eabZD` and is the identity for the identity matrix. The implementation combines signed contributions using checked wide coefficients before narrowing the final entries to signed `i128`.
+
+`eabHPull[[i1,...,ir]]{m1,...,ms}(x)` applies the same map to an integral `EAbH` class. `eabPolyPull[[i1,...,ir]]{m1,...,ms}(p)` substitutes the binary row forms in an `RVPoly`. Reduction modulo two commutes with pullback on cochains. Class pullback respects composition, cup products, the Euler classes of pulled-back character lines, and the Bockstein with the pulled-back twist.
+
+The example computes two nonzero cochain differences. Pulling back a cup product gives coefficient $-1$ at $(2,0)$ while multiplying the pulled-back cochains gives $+1$. Pulling back in two stages gives coefficient $+2$ at $(2,0)$, while pullback by the composite binary matrix gives zero. In both cases the example uses `eabZPrimitive` and checks its actual signed differential. [Elementary abelian pullback example](examples/elementary-abelian-pullback.asl)
+
+#### Essential elementary abelian cohomology
+
+For positive rank and degree, an integral class with sign twist $\chi$ is essential if it restricts to zero on every index-two subgroup. These subgroups are the kernels of the nonzero binary characters $\lambda$. ASL parameterizes $\ker\lambda$ by its ordered free axes, expressing the first selected axis as the sum of the other axes selected by $\lambda$. It uses the actual twisted integral restriction maps, with the induced character on each subgroup, and solves their simultaneous kernel in the order-two Smith coordinates.
+
+`eabEssential[I,d,χ];` reports the ambient dimension, number of hyperplanes, combined restriction rank, and essential dimension. `eabEssentialGen[I,d,χ,i]` gives a zero-based kernel basis vector in `EAbH(I,d,χ)`. `eabIsEssential(x)` is its membership predicate. `eabEssentialWitness(x);` checks all restrictions for a member and gives a detecting row mask and nonzero target Smith coordinate for an excluded class. The calculation visits at most 4,095 hyperplanes.
+
+Let $D_s$ be the product of all nonzero linear forms in rank $s$ and let $\omega$ be the sum of their characters. For an essential class of degree $d\ge 2^s-1$, `eabDicksonQuotient(x)` returns $Q$ in degree $d-(2^s-1)$ and verifies by sparse exact division and multiplication that the mod-two reduction is $D_sQ$. Independently, the calculation checks that the kernel dimension agrees with the polynomial kernel of $Sq^1+(\chi+\omega)\cdot$ in the quotient degree, using $Sq^1D_s=D_s\omega$. The essential dimension below degree $2^s-1$ is zero.
+
+In rank three the product of all seven integral Euler classes generates the untwisted degree-seven kernel. In degree eight the untwisted kernel vanishes, and twisting by the first character gives a one-dimensional kernel with Dickson quotient $x_0$. The untwisted degree-fifteen calculation in rank four finds one essential generator in an ambient space of dimension 371. [Essential cohomology example](examples/elementary-abelian-essential.asl)
+
+#### First-class elementary abelian maps
+
+`EAbMap(I,J,alpha,beta)` is the finite discrete type of binary matrices for maps $(C_2)^I\to(C_2)^J$ that pull the target character `beta` back to `alpha`. Both label lists are strictly increasing. Each row describes one target coordinate in source positions. In `eabMap[I,J,beta]{rows}` the source character is inferred by XOR of the rows selected by `beta`. `eabMapId[I,chi]` is the identity of the group with character `chi`. `eabMapCompose(f,g)` means $g\circ f$ and requires that the middle labels and characters agree. `eabMapHeap(f,g,h)` takes rowwise XOR of three maps in the same type. `eabMapInv(f)` swaps the endpoints and checks that the matrix is invertible.
+
+`eabMapData[I,J,alpha,beta];` gives the exact cardinality. If `beta=0` and `alpha!=0` the fiber is empty. If both are zero there are $2^{st}$ maps in source and target ranks $s,t$. For nonzero `beta`, the last row selected by `beta` is determined by the other rows and there are $2^{s(t-1)}$ maps. `eabMapAt[I,J,alpha,beta,i]` selects a map by its zero-based unsigned 128-bit ordinal in lexicographic row order. This operation computes just the selected matrix. Finite function domains can enumerate at most 4,096 maps.
+
+`eabZPullAlong(f,x)` and `eabHPullAlong(f,x)` use the signed integral map of resolutions for the evaluated map `f`. The input cochain or class must have the target labels and character. The result has the source labels and character, with the same degree. The example evaluates a single abstraction at two maps that act differently on a class. It also verifies an explicit primitive for the difference between staged and composite pulls on cochains, and equality of the corresponding class pulls. [First-class elementary abelian maps example](examples/elementary-abelian-maps.asl)
+
+### Stabilizer-fixed integral essential classes
+
+For positive rank and degree, `eabParabolic[I,d,chi];` reports the dimension of the integral
+essential space, the number of stabilizer generators used, the rank of the simultaneous
+constraints, and the fixed dimension. The stabilizer consists of all invertible matrices whose
+pullback preserves the coefficient character `chi`. For the trivial character it is the full
+general linear group. For a nontrivial character the calculation uses a basis with that character
+first, then conjugates a generating set for the lower general linear group and its shears back to
+the original coordinates. The stabilizer in rank one is trivial.
+
+`eabParabolicGen[I,d,chi,k]` selects the zero-based `k`-th generator of the fixed subspace as an
+`EAbH(I,d,chi)` class. ASL pulls the integral Smith representatives of the essential basis back
+along the generating matrices, checks that the images are essential, and solves the simultaneous
+fixed-class equations over $\mathbb F_2$ in the order-two Smith coordinates.
+`eabDicksonQuotient(eabParabolicGen[I,d,chi,k])` gives the corresponding fixed polynomial.
+For each generating matrix ASL checks the actual integral class and substitutes into its
+quotient polynomial.
+
+`eabIsParabolic(x)` tests both essentiality and the stabilizer fixed-class condition.
+`eabParabolicWitness(x);` reports a detecting hyperplane for a nonessential class. For an
+essential class moved by a stabilizer element it reports that matrix's row masks and a nonzero
+Smith coordinate in its pullback minus `x`. For example, rows `[2,1]` on axes `[3,8]` with trivial character give
+`eabMap[[3,8],[3,8],0]{2,1}`, which can be applied with `eabHPullAlong`.
+The example checks both failures, a fixed class for a nontrivial character, and the rank-three
+Dickson class. [Stabilizer-fixed essential classes example](examples/elementary-abelian-parabolic.asl)
+
+### Dickson invariant algebra
+
+`Dickson(I,d)` is the homogeneous degree-$d$ part of the Dickson algebra over $\mathbb F_2$ on the ordered variable labels `I`. In rank $s=|I|$, the coordinate at position $i$ is $Q_{s,i}$ of degree $2^s-2^i$, with $0\le i<s$. `dicksonMon[[i1,...,is]]{a0,...,a_{s-1}}` gives the monomial in these generators. Its type records the weighted degree. `add`, `neg`, `zero`, and `dicksonMul` operate on their normalized supports. The finite type can be used in a predicate or lambda within the normal enumeration limit. It enumerates increasing binary masks on the weighted monomials in lexicographic exponent order. The degree-zero component has two elements, and an empty positive component has one, the zero value.
+
+`dicksonExpand(u)` evaluates the Dickson expression as an ordinary `RVPoly(I,d)`. The coefficients $Q_{s,i}$ come from $F_s(T)=\prod_{\ell}(T+\ell)$, where $\ell$ runs over the binary linear forms in rank $s$, including zero. The calculation starts at $F_0(T)=T$ and uses $F_{s+1}(T)=F_s(T)^2+F_s(x_s)F_s(T)$. `dicksonDecompose(p)` removes the lexicographically leading term using the weighted generators, then recomposes the whole answer to check that it equals `p`. It reports a noninvariant polynomial when the required leading term is absent. This gives the inverse on the $GL_s(\mathbb F_2)$-invariant polynomials.
+
+`dicksonIntegral(u)` takes a positive-degree Dickson value whose expansion is $Sq^1$-closed and produces the unique untwisted `EAbH` class with that reduction. In the tensor complex for $Sq^1$, the contraction lowers the first positive exponent if it is even. The calculation checks that applying $Sq^1$ to the resulting antecedent gives the input, then takes its integral Bockstein. Uniqueness uses the exponent-two property of positive-degree integral cohomology. `dicksonOfClass(c)` reduces a positive-degree untwisted class and requires the reduction to have a Dickson normal form.
+
+In rank three, $Q_{3,2}$ in degree 4 lifts, $Sq^1Q_{3,1}=Q_{3,0}$ in degree 7, and $Q_{3,1}^2$ in degree 12 lifts. The example identifies the lift of $Q_{3,0}$ with the seven-line Euler class and verifies multiplication with the untwisted cup product. It also enumerates a degree-12 predicate on the four Dickson values. [Dickson normal form and integral lift example](examples/elementary-abelian-dickson.asl)
+
+### Milnor primitives and Dickson Margolis homology
+
+`dicksonMilnor[k](u)` applies the Milnor primitive $Q_k$ to weighted Dickson coordinates. It raises the degree by $2^{k+1}-1$. In the ordinary polynomial variables this is the derivation $\sum_j x_j^{2^{k+1}}\partial_{x_j}$. In Dickson variables $c_i=Q_{s,i}$, its value on $c_i$ is $c_0$ times the coefficient of $T^{2^i}$ in the remainder of $T^{2^{k+1}}$ modulo the linearized Dickson polynomial. ASL computes the remainders by successive Frobenius squaring and reduction. A derivation step on a formal monomial uses the parity of each exponent.
+
+`dicksonMargolis[I,k,d];` reports the weighted dimension in degree $d$, the outgoing and incoming ranks, and the dimension of $\ker Q_k/\operatorname{im}Q_k$ there. `DicksonMarg(I,k,d)` is the resulting mod-two class type with zero-based generators `dicksonMargolisGen[I,k,d,b]`. Use `dicksonMargolisClass[k](u)` on a cycle and `dicksonMargolisRep(x)` to recover the chosen Dickson representative.
+
+`dicksonMargolisPrimitive[k](u)` recovers a preimage of a boundary, with degree $d-(2^{k+1}-1)$. `dicksonMargolisWitness[k](u);` prints a verified preimage or a dual coefficient support that vanishes on the incoming image and pairs to one with the cycle. Both use bounded homogeneous bases and sparse elimination. In three variables at $k=1$, the preimage of $c_0^2$ is $c_0c_2$, and $c_1c_2^2$ gives the surviving class in degree 14. [Dickson Margolis example](examples/dickson-margolis.asl)
+
+#### Dickson coordinates for a character stabilizer
+
+Fix a nonzero binary character $u=\chi$. Choose the least axis in the support of $\chi$ as the pivot and call the remaining coordinate forms $v_j$. The invariants of the stabilizer of $u$ are $\mathbb F_2[u,C_0,\ldots,C_{s-2}]$, where $C_i$ are the rank-$(s-1)$ Dickson coefficients in $y_j=v_j^2+uv_j$. The $y_j$ are fixed by the shears $v_j\mapsto v_j+u$, and the quotient linear group acts on them by change of basis.
+
+`ParDickson(I,chi,d)` is the finite degree-$d$ component. In `parDicksonMon[I,chi]{a,b0,...}`, the exponent order is $(u,C_0,\ldots,C_{s-2})$. Their weights are $1$ and $2(2^{s-1}-2^i)$. Use `add`, `neg`, `zero` and `parDicksonMul(a,b)` for arithmetic. `parDicksonExpand(a)` produces an ordinary polynomial. `parDicksonDecompose[chi](p)` recovers the invariant coordinates by triangular subtraction in the adapted frame and verifies the result by recomposition.
+
+`parDicksonRestrict[chi](a)` rewrites a full Dickson invariant in the stabilizer algebra. The identity $F_s(T)=F_{s-1}^{y}(T^2+u T)$ gives $c_{s,0}=u C_0$ and $c_{s,i}=C_{i-1}+u^{2^i}C_i$ for $i>0$, with $C_{s-1}=1$. In rank one this sends $c_{1,0}$ to $u$.
+
+In positive degree `parDicksonIntegral[tau](a)` gives a class in `EAbH(I,d,tau*chi)` for `tau` equal to zero or one. The twisted $Sq^1$ differential on a monomial multiplies it by $u$ if the sum of the $u$ exponent, the $C_0$ exponent and `tau` is odd. The $C_0$ exponent is zero in rank one. ASL checks closure in the actual polynomial ring, computes an integral Bockstein lift and verifies its reduction. `parDicksonOfClass[chi](x)` converts eligible classes back to their invariant coordinates. The example reconstructs both fixed essential classes in rank three, degree twelve, and twist one. In degree ten the mixed character $x_0+x_2$ gives a one-dimensional fixed subspace with Dickson quotient $u^3$. [Character stabilizer example](examples/dickson-character-stabilizer.asl)
+
+#### The relative Dickson basis and orbit polynomial
+
+For a nonzero character $u$ in rank $s$, let $m=2^s-1$ and write the full Dickson polynomial as $F_s(T)=T^{2^s}+\sum_{i=0}^{s-1} c_iT^{2^i}$. The character-stabilizer ring is free over the full Dickson ring $D_s$, with basis $1,u,\ldots,u^{m-1}$. Its defining monic relation is $F_s(u)/u=0$, interpreted as evaluating the polynomial $F_s(T)/T$ at $u$. Starting from $C_{s-1}=1$, the recursion $C_{i-1}=c_i+u^{2^i}C_i$ expresses the parabolic generators in the relative basis. ASL reduces powers by the monic relation and checks the coefficients by recomposing in the parabolic ring.
+
+For `f : ParDickson(I,chi,d)`, `parDicksonBaseCoeff[j](f)` returns the coefficient of $u^j$ as `Dickson(I,d-j)`. The index must satisfy $0\le j<m$ and $j\le d$. A missing coefficient in that range is zero. `parDicksonTrace(f)` returns the coefficient of $1$. The trace of $1$ is $m=1$ over $\mathbb F_2$. The nonzero interior coefficients of $F_s(T)/T$ have even descending indices, so the Newton identities give zero trace for $u^j$ when $0<j<m$. In rank one the extension is the identity.
+
+`parDicksonOrbitCoeff[j](f)` returns the coefficient of $T^{m-j}$ in $\prod_{\ell\ne0}(T+f^\ell)$ as `Dickson(I,j*d)`. Each $f^\ell$ is the same parabolic expression interpreted at the nonzero character $\ell$. Index zero gives the leading unit, index one gives the trace, and `parDicksonNorm(f)` gives the constant coefficient. For higher coefficients ASL constructs the conjugate polynomial in the ordinary variables, verifies its coefficients in Dickson coordinates, and checks Cayley–Hamilton in the relative basis. The orbit computation uses checked degree, work and storage bounds.
+
+The example reconstructs the relative relation in rank three, checks that $\operatorname{Nm}(C_0)=c_0^{m-1}$, and gives the norm $c_1^4c_2+c_0^4$ for $C_1$. It shows five nonzero interior orbit coefficients for $uC_1$. [Relative Dickson example](examples/dickson-parabolic-resolvent.asl)
+
+#### Euler–Gysin cohomology of character spheres
+
+`EAbSphereCochain(I,L,q,alpha)` and `EAbSphereH(I,L,q,alpha)` describe the integral Borel cochains and cohomology of the unit sphere of the ordered sum of real character lines `L`. The selected axes `I` are strictly increasing, `L` is nonempty, and `alpha` is the coefficient character. Each mask uses positions in `I`. For $n=|L|$ and $\chi$ the XOR of the line masks, the Thom cofibre sequence gives the Euler–Gysin model
+
+$$K^q=A^q_\alpha\oplus A^{q-n+1}_{\alpha\mathbin{\mathrm{xor}}\chi},\qquad D(a,b)=(da+E\smile b,(-1)^{n+1}db).$$
+
+Here $A$ is the signed periodic cochain complex and $E$ is the integral Euler cochain `eabEulerZ[I]{...}` of `L`. The signed Leibniz identity and $dE=0$ give $D^2=0$. ASL checks the adjacent differentials and computes cohomology using tracked integral Smith form. A negative degree in the second component denotes the zero group. A single character is the zero-sphere with the indicated action on its two points. A trivial line gives zero Euler cochain and a direct sum of the base and shifted cochain complexes.
+
+`eabSphereDims[I,L,q,alpha];` reports the free rank and torsion invariant factors. `eabSphereGen[I,L,q,alpha,i]` selects a zero-based generator, with free generators first. Classes support `zero`, `add`, `neg`, equality, and bounded enumeration when the free rank is zero.
+
+`eabSpherePack[I,L,q,alpha](a,b)` packs both components when the fiber grade is nonnegative. `eabSphereBaseOnly[L](a)` packs $(a,0)$, including below the fiber range. Extract components with `eabSphereBase(c)` and `eabSphereFiber(c)`. `eabSphereD(c)` applies the cone differential. `eabSphereClass(c)` projects a closed cochain to its Smith class, `eabSphereRep(x)` returns a representative, and `eabSpherePrimitive(c)` fills a boundary of positive degree. Representatives and primitives are checked against the actual cone differential.
+
+`eabSphereInclusion[L](x)` sends an ordinary `EAbH` class to the sphere by $(a,0)$. `eabSphereIntegrate(x)` sends a sphere class to the class of $b$ in degree $q-n+1$ and twist $\alpha\mathbin{\mathrm{xor}}\chi$. Fiber extraction and integration require nonnegative fiber degree because the named output types have nonnegative grades.
+
+`eabSphereGysin[I,L,q,alpha];` verifies the three zero composites on the relevant Smith generators, including the zero group in negative fiber degree. For an ordinary class $x$ represented by $b$, `eabSphereEulerBeforeNull[L](x)` gives the cone cochain $(0,b)$ with $D(0,b)=(E\smile b,0)$. For a sphere class $y$ represented by $(a,b)$, `eabSphereEulerAfterNull(y)` gives $-a$ with $d(-a)=E\smile b$. The example shows both nulls, a top integration coefficient of magnitude two for the antipodal $S^3$, and the top groups of the antipodal $S^2$ in the two coefficient systems. [Euler–Gysin sphere example](examples/elementary-abelian-sphere.asl)
+
+#### Secondary Euler–Koszul complexes
+
+`eabKoszulPair K[I]{L}{M}(P);` declares an algebraic secondary Euler–Koszul complex on the selected elementary abelian labels `I`. The ordered character lists `L` and `M` have positive lengths $n,m$, Euler cochains $E,F$, and orientation characters $X,Y$. The evaluated integral cochain $P$ has degree $n+m-1$ and twist $X+Y$. ASL checks the actual signed identity $dP=F\smile E-(-1)^{mn}E\smile F$. The expression `eabCupSwapNull(F,E)` gives one choice of filler.
+
+In total degree $q$ and twist $\alpha$, the four components $(a,b,c,h)$ have base degrees $q,q-n+1,q-m+1,q-n-m+2$ and twists $\alpha,\alpha+X,\alpha+Y,\alpha+X+Y$. Negative base degrees contribute zero. With signed left cup products, the differential is
+
+$$
+D(a,b,c,h)=\left(da+E b+F c+(-1)^mP h,
+(-1)^{n+1}db+(-1)^{m(n+1)}F h,
+(-1)^{m+1}(dc+E h),(-1)^{n+m}dh\right).
+$$
+
+`EAbBiCochain(K,q,alpha)` and `EAbBiH(K,q,alpha)` are the named cochain and cohomology types. `eabBiTerm[K,q,alpha,slot,c]{powers}` puts coefficient `c` at the specified exponent vector in slot 0, 1, 2, or 3. `eabBiD(x)` applies the signed differential and `eabBiClass(x)` checks closure and projects to integral Smith coordinates. `eabBiDims[K,q,alpha];` reports the free rank and torsion orders. `eabBiGen[K,q,alpha,i]` returns a Smith generator, with free generators first. `eabBiRep(x)` returns its chosen cocycle, and `eabBiWitness[K,q,alpha,i];` checks that the torsion generator's cocycle is nonzero in cohomology and prints an explicit primitive for its exact order times the cocycle.
+
+For another declaration with the same labels and ordered character lists, `eabBiGauge[New](x,w)` verifies $P'=P+dW$ with the evaluated cochain $W$ and applies $(a,b,c,h)\mapsto(a+(-1)^{m+1}W\smile h,b,c,h)$ from the source of `x` to `New`. It verifies the chain map on the mixed summands in the adjoining degrees and checks the reversed coordinate change on the representative. The choice of a filler can change cohomology. The example gives two valid fillers producing $(\mathbb Z/2)^2$ and $\mathbb Z/2$ in the same degree and twist, and an exact filler change giving an explicit isomorphism. [Secondary Euler–Koszul example](examples/elementary-abelian-euler-koszul.asl)
+
+#### Secondary Gysin transgressions and mixed lifts
+
+Let a declared Euler–Koszul pair `K` have cocycles $E,F$ in degrees $n,m$ with twists $X,Y$, and filler $P$. The input `h : EAbH(I,r,alpha^X^Y)` belongs in the mixed component of total degree $q=r+n+m-2$. The commands infer $\alpha$ by taking the bitwise XOR of the input twist with $X$ and $Y$.
+
+`eabBiTransgression[K](h);` prints the two primary Smith obstructions $[Fh]$ and $[Eh]$ if either is nonzero. Otherwise ASL takes its tracked representative of $h$ and solves $db=-(-1)^{n+1+m(n+1)}Fh$ and $dc=-Eh$. It prints the lower cochains $b,c$ and the residual cocycle $z=Eb+Fc+(-1)^mPh$. The secondary obstruction lives in $H^{q+1}_{\alpha}$ modulo $E H^{q-n+1}_{\alpha+X}+F H^{q-m+1}_{\alpha+Y}$. This indeterminacy comes from the actual cup images of every side Smith generator, including any free degree-zero generator. Multiplication by two kills the target. If the coset is nonzero, the report gives a binary functional on the target Smith coordinates and checks that it vanishes on all generator images and pairs to one with $[z]$.
+
+`eabBiObstruction[K](h)` returns the secondary coset in `EAbH(I,q+1,alpha)` using the nonpivot Smith coordinates as its canonical representative. It requires vanishing primary obstructions. `eabBiObstructionReduce[K](z)` projects any native target class to those quotient coordinates. `eabBiCanLift[K](h)` is `S.hi` precisely when both stages vanish. When they do, `eabBiLift[K](h)` returns a class of `EAbBiH(K,q,alpha)`. ASL uses the tracked side generators to adjust $b,c$ by actual closed cochains, solves the base equation, verifies the full cycle $(a,b,c,h)$ and checks that its native class recovers the input in the mixed corner.
+
+For two independent sign lines, the example blocks mixed value $1$ at the primary stage and mixed value $2$ at the secondary stage. It constructs the lift $(1,2,2,4)$ for mixed value $4$. It also exhibits a filler-only obstruction and a nonzero indeterminacy image that is removed by quotient projection. These computations use the specified algebraic Euler–Koszul pair, including the declared filler. [Secondary Gysin example](examples/elementary-abelian-secondary-gysin.asl)
+
+### User-defined integral twisted complexes
+
+Declare a finite complex with
+`eabTwisted T[I]{(s0,eta0),(s1,eta1),...}{(row,col,cochain),...};`.
+The positions in the first list are the summand indices. Each shift `s` is nonnegative and each
+`eta` is a character mask in the ordered labels `I`. An entry `a_ij` has `i<j` and its
+expression must have type `EAbCochain(I,s_j-s_i+1,eta_i xor eta_j)`. Missing entries are zero.
+An explicit entry needs a nonnegative degree, even if its expression evaluates to zero.
+The declaration accepts up to 64 summands within the interpreter work and storage limits.
+
+In `EAbTwCochain(T,q,alpha)` summand `i` is in internal degree `q-s_i` and twist
+`alpha xor eta_i`. A negative internal degree contributes no cochains.
+In that summand the differential is
+$$
+ (D x)_i=(-1)^{s_i}d x_i + \sum_{j>i}a_{ij}\smile x_j.
+$$
+A declaration checks every upper-triangular curvature entry, including those with a missing
+direct entry. The equation is
+$$
+ (-1)^{s_i}d a_{ij}+\sum_{i<k<j} a_{ik}\smile a_{kj}=0.
+$$
+A failure identifies the matrix row, column and exponent of a nonzero coefficient. Summation
+uses wide signed integers so cancelling terms need not fit in signed `i128` individually.
+The signed Leibniz rule makes these curvature entries the coefficients of $D^2$. The Smith
+calculation also checks each incoming column against the outgoing differential.
+
+`eabTwEmbed[T,q,alpha,i](v)` embeds an ordinary cochain in summand `i`.
+`eabTwComponent[i](x)` projects back onto a summand of nonnegative internal degree.
+`eabTwD(x)` raises total degree by one. Both `EAbTwCochain(T,q,alpha)` and
+`EAbTwH(T,q,alpha)` have nominal types tied to the declaration `T` and support `zero`, `add`,
+`neg` and equality. Finite cohomology types enumerate within the ordinary ASL limit.
+A cochain type with no basis elements enumerates its single zero value.
+
+`eabTwDims[T,q,alpha];` reports the free rank and Smith torsion of the cohomology of this
+differential. `eabTwGen[T,q,alpha,i]` selects a zero-based generator, with the free generators
+first. `eabTwRep(x)` gives its canonical representative, and `eabTwClass(c)` projects an actual
+cocycle to its class. `eabTwPrimitive(c)` solves for a primitive of a boundary in positive total
+degree. For a torsion generator, `eabTwWitness[T,q,alpha,i]` returns a primitive whose differential
+is its exact order times its canonical representative. Used as a statement it reports the order
+and both cochains.
+
+The eight-summand example computes the mixed coefficient `8` on the rank-three cube,
+uses a nonclosed higher entry to fill repeated-sign curvature, and verifies a torsion witness of
+order three in a complex with different shifts. [Twisted complexes example](examples/elementary-abelian-twisted-complex.asl)
+
+### Integral top-edge survival in a twisted filtration
+
+`eabTwFiltration F(T){level0,...}` assigns one nonnegative level to each summand of a named `eabTwisted` complex. Levels refer to the original summand indices. There is one highest summand, and each nonzero off-diagonal entry must strictly lower the level. For a threshold `l`, the quotient retains exactly the summands with level at least `l`, together with the projected differential. Equivalent thresholds use the same slice type and its least retained level. The profile scans the actual distinct levels from the highest down.
+
+`eabTwTopProfile[F,q,alpha];` computes the image of each quotient's degree-`q`, twist-`alpha` cohomology in the top summand. If the highest summand has shift `s` and character `eta`, the target is `EAbH(I,q-s,alpha XOR eta)`. The calculation takes actual signed Smith representatives of the slice's generators and projects their top components. For a free target it reports the integer image index and successive index, with a free successive quotient when the image drops to zero. For an order-two target it gives the image rank and basis in the target's Smith coordinates, along with each successive rank drop. Both calculations retain the source coordinates that realize the image generators and verify the nested images.
+
+`eabTwTopLift[F,l](h)` uses the grade of a native top class `h` and returns an `EAbTwSliceH(F,l,q,alpha)` value when it admits a lift. `eabTwTopProject(x)` projects a slice class to its native top class. `eabTwTotalLift[F](h)` lifts in the complete twisted complex and returns a native `EAbTwH` value. The selected lifts use tracked Bézout combinations for a free target and sparse binary elimination for an order-two target. ASL verifies the projection of the actual signed representative.
+
+`eabTwTopSurvives[F,l](h)` returns `S.hi` when the top class lies in the image at that threshold. `eabTwTopWitness[F](h);` reports the first failure from the top, including a residue, a zero free image, or an annihilating binary functional that evaluates to one on `h`. `eabTwSliceRep(x)` gives the signed representative in `EAbTwSliceCochain(F,l,q,alpha)`. Use `eabTwSliceD`, `eabTwSliceClass`, and `eabTwSliceComponent[j]` to inspect its differential, class, and original summand `j`.
+
+The cube of three independent Euler lines with the popcount filtration gives successive images $\mathbb Z$, $2\mathbb Z$, $4\mathbb Z$, and $8\mathbb Z$ in degree zero and twist 7. The example checks the two failed lifts and the mixed native representative with coefficients $(1,2,2,4,2,4,4,8)$. It also computes an order-two top class that dies and a shifted unit edge that kills the free image. [Filtered Euler cube and top lifts](examples/elementary-abelian-twisted-filtration.asl)
+
+#### Relative connecting obstructions between filtration levels
+
+For consecutive thresholds of a twisted filtration, let $U$ be the higher slice, $V$ the lower slice, and $B$ the new layer. Given a native top class $h$ surviving in $H^q(U)$, ASL takes an actual old lift $x$ and differentiates the zero extension of its representative to $V$. This gives the signed connecting class $\partial x\in H^{q+1}(B)$.
+
+Changing the lift without changing $h$ changes this class by $\partial\ker\pi$, for the projection $\pi$ to top cohomology. The calculation takes the integral Smith kernel of the projection matrix augmented by the negative top relations. It projects this kernel onto the old cohomology generators and applies the genuine connecting map to every resulting direction. A second Smith presentation quotients by their images and the layer's own torsion relations.
+
+`eabTwObstruction[F,l](h);` reports the old lift, connecting chain, quotient, residue, and residue order at the step ending at `l`. A nonzero residue has a verified integral functional into $\mathbb Z$ or $\mathbb Z/n$ that kills all the indeterminacy and detects the residue. If $h$ already fails at the preceding threshold the report identifies that case. Cochain slots in the report are numbered in the original complex.
+
+For vanishing residue, `eabTwObstructionLift[F,l](h)` returns a cochain in the lower slice. ASL adjusts the antecedent by a kernel element, subtracts an actual layer primitive, and verifies that the new cochain is closed and still projects to $h$. It checks the result against the independently computed top image at the lower threshold.
+
+In the rank-zero example the unadjusted connections for top coefficients $1$ and $3$ are $2$ and $6$. The old lifts change the connection by $6\mathbb Z$, so coefficient one is detected by $2\bmod 6$ and coefficient three closes with midpoint coefficient $-1$. The Euler cube separately detects coefficient four at the last step and closes coefficient eight. [Relative filtration obstruction example](examples/elementary-abelian-filtration-obstruction.asl)
+
+### Integral pages of a twisted filtration
+
+An existing `eabTwFiltration` also defines the full integral cohomological spectral sequence. Its subcomplex `F_p` contains the original summands whose numeric level is at most `p`. The operator `eabTwPageDims[F,r,p,n,alpha];` reports the free rank and invariant factors of `E_r^{p,n}` in total degree `n` and twist `alpha`. Page numbers start at 1. Missing columns, columns below the bottom, and columns above the top give zero groups. A drop across `j` numeric levels can support a `d_j`. Page numbers and signed columns use checked i128 indices. Each query ranges over the finitely many declared summands. The pages stabilize by `E_(top-bottom+1)`, where `top` and `bottom` are the largest and smallest levels.
+
+A cochain `x` in `F_p C^n` lies in `Z_r(p,n)` when `Dx` lies in `F_(p-r) C^(n+1)`. Set `Z_0(p,n) = F_p C^n`. The implementation takes the integral quotient
+```text
+E_r(p,n) = Z_r(p,n) / (Z_(r-1)(p-1,n) + D Z_(r-1)(p+r-1,n-1)).
+```
+The kernels use tracked unimodular Smith coordinates. The denominator is reduced in the saturated integral kernel, so its finite indices are retained.
+
+`EAbTwPage(F,r,p,n,alpha)` is a native class type with zero, addition, negation, and finite enumeration when the group has only torsion and fits the enumeration limit. `eabTwPageGen[F,r,p,n,alpha,b]` chooses a Smith generator, with free generators first. `eabTwPageRep(x)` returns a cochain of the named ambient twisted complex in its original summand order. `eabTwPageClass[F,r,p](c)` projects a total cochain of that complex and checks that it lies in `Z_r(p,n)`. A representative may have nonzero total differential on a finite page.
+
+`eabTwPageD(x)` applies the full signed differential and projects into `EAbTwPage(F,r,p-r,n+1,alpha)`. `eabTwPageWitness(x);` displays the source representative, its actual differential, and the representative of the target class with the denominator comparison verified.
+
+The rank-zero complex with levels `0,1,2` and entries `6,2` has a bottom `Z/6` on `E_2`. The top class maps to `2` modulo `6`, so the next bottom group is `Z/2`. The signed Euler cube exhibits three successive nonzero differentials and a stable top lift whose top coefficient has absolute value 8. [Integral filtration page example](examples/elementary-abelian-filtration-pages.asl)
+
+#### Integral abutment and hidden extensions
+
+`eabTwAbutment[F,q,alpha];` computes the total group $H^q(C)$ and the filtered images $L_p=\operatorname{im}(H^q(F_pC)\to H^q(C))$ of a twisted filtration `F`. It inserts actual filtered cocycles in the full complex and projects them into total Smith coordinates. The relation lattice for the image of a matrix $M$ in the ambient group $\mathbb Z^a/R$ consists of the first coordinates of the integral kernel of $[M\mid-R]$. ASL computes these lattices and verifies the natural identifications $L_p/L_{p-1}\cong E_\infty^{p,q}$ on generators in both directions. The uniform page bound is one more than the difference between the largest and smallest filtration labels.
+
+`eabTwHiddenExtension(x);` analyzes a class on a stabilized `EAbTwPage`. It displays the unadjusted total cocycle $z$ and its order, distinguishing zero, finite order, and infinite order. If the graded class has nonzero finite order $m$, ASL lifts $m[z]$ into $B=L_{p-1}$. It reports the lower class $\beta$, the residue $\beta\bmod mB$, and a full cochain $h$ satisfying $Dh=mz-b$ for the displayed lower cocycle $b$. The residue coordinates have moduli $m$ on free factors and $\gcd(m,t)$ on a torsion factor of order $t$, with free coordinates first. The residue is independent of the lift because adding a lower class changes the multiple by an element of $mB$.
+
+A nonzero residue obstructs a lift of order $m$. When the residue is zero, ASL solves $mw=\beta$ in the lower Smith group, subtracts an actual lower representative, and returns a corrected lift of exact order $m$ with a checked primitive for its $m$-fold multiple. The original and corrected cocycles have the same stable graded class.
+
+The expression `eabTwHiddenExtension(x)` returns the corrected total `EAbTwH` class when a correction exists and the unadjusted total class otherwise. `eabTwHiddenLift(x)` returns the corresponding total cochain, and `eabTwHiddenRawLift(x)` returns the original $z$. For a nonzero torsion input, `eabTwHiddenLowerLift(x)` and `eabTwHiddenCompareNull(x)` give $b$ and $h$. `eabTwHiddenOrderNull(x)` gives the primitive for the corrected order relation when the residue is zero. The example has two order-two graded pieces that abut to either $\mathbb Z/2\oplus\mathbb Z/2$ or $\mathbb Z/4$. It also shows an infinite-order raw lift corrected to order two, and an order-twenty-four raw lift corrected to order eight. [Integral abutment example](examples/elementary-abelian-filtration-abutment.asl)
+
+### Signed maps and homotopies of twisted complexes
+
+`EAbTwHom(K,L,k,zeta)` is the degree-$k$ group of raw matrices from `K` to `L`, with character $\zeta$. The total degree is a signed `i128` integer. For source shifts and characters $(s_j,\eta_j)$ and target data $(t_i,\theta_i)$, entry $(i,j)$ has ordinary cochain degree $k+s_j-t_i$ and character $\eta_j+\theta_i+\zeta$, where the character addition is bitwise XOR. Positions of negative intrinsic degree contribute zero. `eabTwHomEntry[K,L,k,zeta,i,j](a)` embeds a correctly typed cochain at one position. `eabTwHomGet[i,j](f)` reads a position with nonnegative intrinsic degree, returning zero for an omitted entry. Entry operations check the ordinary cochain degree range. Use `zero`, `add`, and `neg` on raw maps, and `eabTwHomId[K]` for the ordinary identity matrix in degree zero and character zero.
+
+If $A$ and $B$ are the source and target twisted differentials' matrices, `eabTwHomD(f)` computes $\partial f$ with entries $(-1)^{t_i}d f_{ij}+\sum_{\ell} B_{i\ell}\smile f_{\ell j}-(-1)^k\sum_{\ell}f_{i\ell}\smile A_{\ell j}$. `eabTwHomCompose(f,g)` applies $f$ first and gives $g\circ f$ by matrix multiplication using signed cups. `eabTwHomAct(f,v)` applies a raw map to a native source cochain. Degrees add and characters XOR, with a nonnegative output total degree required for an ordinary twisted cochain. The differential squares to zero, and composition and action satisfy the graded Leibniz rule. Matrix coefficients are accumulated at wide precision before narrowing.
+
+`EAbTwExt(K,L,k,zeta)` is the integral Smith cohomology of that mapping complex. `eabTwExtDims[K,L,k,zeta];` reports the free rank and torsion orders. `eabTwExtGen[K,L,k,zeta,i]` uses zero-based generator indices, free coordinates first. `eabTwExtClass(f)` requires $\partial f=0$, and `eabTwExtRep(x)` gives a verified closed representative of a native class. `eabTwHomPrimitive(f)` solves $\partial h=f$ for an actual map of degree $k-1$ when $f$ is a boundary. Equal classes are equal modulo these homotopies. `eabTwExtCompose(x,y)` composes representatives and projects the result, and `eabTwExtAct(x,v)` induces the corresponding map on native twisted cohomology. Finite Smith groups support function domains and tables in the same order as their class indices.
+
+For the rank-zero complexes with matrix entry $a$ or $b$ and shifts $[1,0]$, the example gives $\mathbb Z/\gcd(a,b)$ in mapping degrees zero and one. It exhibits a nonzero degree-minus-one homotopy of six times the identity and a genuine degree-one class acting trivially on ordinary cohomology. A character-twisted example produces an actual nonzero cup in one matrix entry. [Differential graded morphisms example](examples/elementary-abelian-dg-morphisms.asl)
+
+#### Integral Toda brackets of mapping classes
+
+For composable classes $f$, $g$ and $h$ of degrees $a,b,c$, ASL takes their signed Smith representatives and checks the two adjacent composites in cohomology. Their primitives satisfy $D u=g\circ f$ and $D v=h\circ g$. The cochain $z=h\circ u-(-1)^c v\circ f$ is closed in degree $a+b+c-1$ with the XOR of all three twists.
+
+`eabTwTodaBase(f,g,h)` gives the class of this cochain. `eabTwTodaData(f,g,h);` reports the full affine bracket through the basepoint and the image of the two indeterminacy summands. ASL composes the actual free and torsion Smith generators with $h$ or $f$, then presents the quotient by those columns and all the target torsion relations over $\mathbb Z$.
+
+`eabTwTodaContains(f,g,h,y)` tests whether the candidate `y` belongs to the bracket. `eabTwTodaWitness(f,g,h,y);` reports either checked cochains for an admitted class or a functional into $\mathbb Z$ or $\mathbb Z/n$ that kills the indeterminacy and detects its difference from the basepoint. For a member, `eabTwTodaU`, `eabTwTodaV` and `eabTwTodaNull` take the same four inputs and return the actual cochains $u'$, $v'$ and $w$. Their differentials verify the two null-homotopies and $D w=h\circ u'-(-1)^c v'\circ f-\operatorname{rep}(y)$.
+
+The rank-zero triangle for multiplication by six has bracket $1+6\mathbb Z$. The example certifies membership of seven and excludes zero by reduction modulo six. A second example with a torsion target has a nonzero final primitive whose differential is twelve times the target generator. A rank-one example gives a nonzero singleton bracket in the sign twist. [Integral Toda bracket example](examples/elementary-abelian-toda.asl)
+
+#### Homotopy fibers of twisted morphisms
+
+`eabTwFiber B(f);` evaluates a closed degree-zero raw map `f` from `K` to `L` of character $\zeta$ and registers `B` as a named twisted complex. Use `eabTwExtRep(x)` to select the representative of an Ext class before defining its fiber. In degree $q$ and twist $\alpha$, the fiber is $L^{q-1}_\alpha\oplus K^q_{\alpha+\zeta}$ with $D(y,x)=(-D_Ly+fx,D_Kx)$. The shifted target slots come first and the source slots follow. The constructor checks closure of the defining map, the new shifts, and the curvature of the actual carrier. The same named carrier works with the ordinary twisted cochain operations and as a raw Hom or Ext endpoint.
+
+`eabTwFiberProjection[B]` gives $p:B\to K$ of degree zero and character $\zeta$. `eabTwFiberInclusion[B]` gives $i:L\to B$ of degree one and character zero. The raw maps `eabTwFiberHomotopy[B]` and `eabTwFiberLift[B]` give $H(y,x)=y$ and $J(x)=(0,x)$, respectively. Their signed Hom differentials satisfy $\partial H=f\circ p$ and $\partial J=i\circ f$. The projection after inclusion is zero. These identities are checked on the matrices.
+
+`eabTwFiberTriangle[B,q,alpha];` reports the five adjacent cohomology groups of the sequence $H^{q-1}(L)\to H^q(B)\to H^q(K)\to H^q(L)\to H^{q+1}(B)$, with the $K$ twist shifted by $\zeta$. It gives sparse column images in the target Smith generators, with free coordinates before torsion. It verifies exactness at all three middle groups by lifting kernel vectors and relations to integer matrices. For the rank-zero degree-one object, the fiber of multiplication by six has $H^2=\mathbb Z/6$, and inclusion induces reduction modulo six.
+
+`eabTwFiberGauge[Old,New](w)` takes a degree-minus-one raw Hom cochain $W$ with the defining endpoints and character. It verifies $f'=f+\partial W$ by taking the Hom differential of the triangular map $(y,x)\mapsto(y+Wx,x)$. It also verifies the opposite map with $-W$ and both strict inverse composites. The example computes a genuinely nonzero $W$ with nonzero differential, acts on the ordinary fiber cochains, and uses the induced isomorphism inside a finite abstraction. [Homotopy fiber example](examples/elementary-abelian-homotopy-fiber.asl)
+
+### Chain-level octahedra of twisted homotopy fibers
+
+`eabTwOctahedron O[Fc,N](Ff,Fg);` takes declared fibers of composable closed degree-zero
+morphisms $f:A\to B$ and $g:B\to C$, with characters $\sigma$ and $\tau$.
+ASL checks their declared middle object, constructs `Fc` as the fiber of $gf$, and constructs
+`N` as the fiber of the map $u:F_f\to F_{gf}$. All three new names must be fresh and distinct.
+The two fibers and the octahedron are registered together after verification.
+
+`eabTwOctU[O]`, `eabTwOctV[O]`, and `eabTwOctH[O]` are typed morphism cochains.
+On the standard fiber slots they act by
+$u(b,a)=(gb,a)$, $v(c,a)=(c,fa)$, and $H(b,a)=(0,b)$.
+The degrees of $u,v,H$ are $0,0,-1$ and their characters are $\tau,0,\tau$.
+The interpreter checks that $u,v$ are closed and $\partial H=vu$.
+
+The `N` slots are $(c,a,b,a')$ in degrees $(q-2,q-1,q-1,q)$.
+The untwisted morphisms `eabTwOctR[O]`, `eabTwOctI[O]`, and `eabTwOctS[O]` have degrees
+$-1,1,-1$, respectively. They act by
+$R(c,a,b,a')=(c,fa-b)$, $I(c,b)=(c,0,-b,0)$, and $S(c,a,b,a')=(0,0,0,a)$.
+ASL composes the actual sparse cochain matrices to verify
+$\partial R=\partial I=0$, $RI=1$, $IR+\partial S=1$, and $S^2=RS=SI=0$.
+The contraction identity accumulates both summands at wide signed precision before narrowing.
+`eabTwOctReport[O];` reports the named fibers, all six map grades and the checked identities.
+
+The example computes the maps $\mathbb Z/2\to\mathbb Z/4\to\mathbb Z/2$ on the degree-two
+fiber cohomology as multiplication by two and reduction modulo two. It also checks an octahedron
+with two nontrivial characters and actual degree-one off-diagonal entries.
+[Chain-level octahedron example](examples/elementary-abelian-fiber-octahedron.asl)
+
+### Signed algebraic Morse reduction
+
+`eabTwMorse R(T){(i1,j1),...};` reduces the named twisted complex `T` at a simultaneous matching. Each pair uses an original row and column that occur in no other pair. Its entry must be the signed unit $+1$ or $-1$ of intrinsic degree zero, so the source and target characters agree and the row shift is one greater than the column shift. ASL reverses the matched arrows in the nonzero entry graph and checks acyclicity. If reversing the matched arrows creates a cycle, the diagnostic gives that cycle in original summand indices. The remaining slots are ordered to make the transferred differential upper triangular.
+
+Write $I_0,P_0$ for the coordinate inclusion and projection on critical slots and $h$ for the reversed signed unit matrix. Let $\Delta$ be the original off-diagonal differential with the pivot entries removed. The finite transfer is
+
+$$T_\Delta=\Delta-\Delta h\Delta+\Delta h\Delta h\Delta-\cdots.$$
+
+Each matrix product uses the actual signed and character-transported cup product. The reduced twisted object has off-diagonal matrix $P_0T_\Delta I_0$. Its three native morphisms are $I=I_0-hT_\Delta I_0$, $P=P_0-P_0T_\Delta h$, and $H=h-hT_\Delta h$. Construction checks the reduced Maurer–Cartan equation and verifies $\partial I=\partial P=0$, $PI=1_R$, $IP+\partial H=1_T$, and $H^2=PH=HI=0$ in the signed mapping complex. The calculation uses the ordinary work, storage and signed coefficient bounds.
+
+`eabTwMorseI[R]`, `eabTwMorseP[R]`, and `eabTwMorseH[R]` give the inclusion `EAbTwHom(R,T,0,0)`, projection `EAbTwHom(T,R,0,0)`, and homotopy `EAbTwHom(T,T,-1,0)`. The reduced name `R` is an ordinary twisted object and can be used with `eabTwD`, `eabTwDims`, and other native commands. `eabTwMorseData[R];` reports the critical slots in their new order and the length of the longest nonzero alternating term in the transfer. Matching all summands gives a zero-summand twisted object whose identity is the empty matrix.
+
+The scalar example transfers two unit pivots to the coefficient $30$ along a length-five path. Its degree-one cohomology is $\mathbb Z/30$, and the signed maps give $I(x)=x+15y-5z$ and $H(C)=z-3y$. The example also checks the ordered product of three Euler lines, a reordering of critical slots, and the zero object. [Signed Morse contraction example](examples/elementary-abelian-morse.asl)
+
+### Signed higher Morse transfer
+
+`eabTwMorseTransfer[R0,...,Rn](f1,...,fn)` takes between 1 and 16 homogeneous `EAbTwHom` matrices between the original objects of the named reductions, in composition order. It returns the actual matrix between the reduced endpoints
+```text
+T_n(f_1,...,f_n) = P_n f_n H_(n-1) f_(n-1) ... H_1 f_1 I_0.
+```
+The output has signed degree `sum |f_j| - n + 1` and twist given by the XOR of the input twists. One matrix gives the ordinary compression `P f I`. When the reduction choices on both sides of an identity arrow agree, `T_1` sends it to the reduced identity and the higher transfers containing it vanish. Adjacent different reduction choices give the indicated comparison matrices.
+
+`eabTwMorseCoherence[R0,...,Rn](f1,...,fn)` computes the signed right-hand side of the higher functor identity and verifies equality with `eabTwHomD(eabTwMorseTransfer[R0,...,Rn](f1,...,fn))`. It supports nonclosed matrices and performs the comparison in the actual signed mapping complex. The input-differential term at position `i` replaces `f_i` by `d f_i` with sign `(-1)^(sum_(s>i) |f_s| - (n-i))`. The cut after position `j` has sign `(-1)^(sum_(s>j) |f_s| - (n-j-1))` multiplying the transfer with `f_(j+1) f_j` composed minus the product of the suffix and prefix transfers. Signed coefficients cancel in wide scratch sums before conversion to i128.
+
+For the rank-zero complex with differential `a ↦ 6b, c ↦ d`, matching `d ← c` gives `T_1(f)=T_1(g)=0` and a common nonzero matrix `b ↦ a` for `T_2(f,g)` through `T_8(f,s,s,s,s,s,s,g)`. Its differential is six times the identity. Raising the intermediate object's shifts gives inputs of degrees `+1` and `-1` with nonzero individual differentials. A rank-one example also gives a degree-one term from the signed coefficient-system differential. [Higher Morse transfer example](examples/elementary-abelian-morse-transfer.asl)
+
+#### Maps of integral filtration pages
+
+`eabTwPageMap[F,G,l](f,x)` applies a closed raw map `f` of signed total degree $k$ and character $\zeta$ to a representative of `x` in `EAbTwPage(F,r,p,n,alpha)`. The map must have the underlying named complexes of the two filtrations as endpoints. Every nonzero matrix entry from slot $j$ to slot $i$ must satisfy $\operatorname{level}_G(i)-\operatorname{level}_F(j)\le\ell$. The target class has grade `EAbTwPage(G,r,p+l,n+k,alpha+zeta)`. The zero map meets every filtration shift. Public grade arithmetic is checked, and auxiliary cuts are saturated only when they select exactly the same finite unsigned levels.
+
+`eabTwPageMapWitness[F,G,l](f,x);` shows the chosen source and its differential, the two raw composites, and the induced target classes. It checks the identity $d_r f=(-1)^k f d_r$ on both the actual cochains and the integral page quotients.
+
+`eabTwPageHomotopy[F,G,l,r,p](f,g,W,z);` takes a raw source cochain $z$ in the numerator of the specified page. It checks that $f,g$ are closed of the same grade and shift, that $W$ has mapping degree $k-1$, and that $\partial W=f-g$. The allowed filtration shift of $W$ is $\ell+r-1$. With $p'=p+\ell$, the report displays $Wz$ in $Z_{r-1}(p'+r-1,n+k-1)$ and $W Dz$ in $Z_{r-1}(p'-1,n+k)$. It checks their actual differentials, the equality $(f-g)z=D(Wz)+(-1)^kW Dz$, and the equality of the induced page classes. Negative formal antecedent degrees are zero. Supplying the raw $z$ retains a certificate even when its class is already zero on that page.
+
+The example has a contractible pair with filtration lag four. The projection and identity differ on $E_4$, and the raw antecedent in the $E_5$ certificate reaches its upper bound. A second map has odd total degree and yields raw values $6b'$ and $-6b'$ in the two differential orders. It also illustrates signed filtration shifts, character transport, and finite native lookup on $\mathbb Z/6$. [Filtered morphism example](examples/elementary-abelian-filtered-maps.asl)
+
+### Integral perturbation of a contraction
+
+`eabTwPerturb RNew[KNew](R,delta,N);` starts from the checked contraction of a Morse reduction named `R` or a previous perturbation. The cochain `delta` has type `EAbTwHom(K,K,1,0)` on its source `K`. ASL checks the Maurer–Cartan equation $\partial\delta+\delta^2=0$ and requires $N>0$ with $(H\delta)^N=0$. It computes $U=1-H\delta+(H\delta)^2-\cdots+(-H\delta)^{N-1}$. Use `eabTwPerturbInverse RNew[KNew](R,delta,U);` to supply a degree-zero untwisted inverse on `K`. Both products with $1+H\delta$ must equal the identity, and this form also applies when $H\delta$ is nonnilpotent.
+
+With $T=\delta U$ and $V=1-TH$, the correction on the old reduced complex is $\epsilon=PTI$. The new complexes have differentials $D_K+\delta$ and $D_R+\epsilon$. ASL checks the transferred Maurer–Cartan equation, combines the old and new entries, and topologically orders the surviving support by original slot index. A surviving cycle is reported in original slot coordinates. The same permutations transport the updated inclusion $UI$, projection $PV$, and homotopy $UH$. ASL checks that the inclusion and projection are closed and verifies the contraction identities on the new complexes, including $PI=1$, $IP+\partial H=1$, and $PH=HI=H^2=0$.
+
+`eabTwPerturbI[RNew]`, `eabTwPerturbP[RNew]`, and `eabTwPerturbH[RNew]` return the updated cochains between the new complexes. `eabTwPerturbU[RNew]`, `eabTwPerturbT[RNew]`, and `eabTwPerturbEpsilon[RNew]` return the inverse, transfer, and correction in their original complex grades. `eabTwPerturbData[RNew];` reports which certificate was checked and lists the original slot index of each new slot. The example gives a third-order correction of $30$, a nonnilpotent inverse yielding order $13$, an iterated correction yielding order $7$, and an ordered cup calculation with signed coefficients. [Integral perturbation example](examples/elementary-abelian-perturbation.asl)
+
+
+#### Integral deformation jets of twisted complexes
+
+`EAbTwDef(K,zeta,N)` is the type of order-$N$ deformations of the named twisted complex `K`. The formal variable $t$ has cochain degree zero and binary character `zeta`. Write `eabTwDef[K,zeta]{a1,...,aN}` with coefficients $a_j$ in `EAbTwHom(K,K,1,j*zeta)`, using binary multiplication of the character by the parity of $j$. Empty braces give the order-zero jet. ASL evaluates the coefficient expressions and checks every coefficient of the Maurer–Cartan equation $D(a)+a^2=0$ through order $N$. Each integral matrix coefficient accumulates exactly before the signed range check. A failure names the first order, matrix entry, and exponent where curvature is nonzero.
+
+`eabTwDefCoeff[j](p)` selects the one-based coefficient and `eabTwDefTruncate[m](p)` retains orders through $m$. A jet has structural equality, and the order-zero type and types with structurally zero coefficient spaces can be enumerated. Jets with potentially nonzero integral coefficient spaces do not have an enumeration operation. The ordinary additive operations apply to their individual cochains.
+
+`eabTwDefObstruction(p)` returns the closed order-$(N+1)$ coefficient $O_{N+1}$ of $a^2$. `eabTwDefClass(p)` gives its `EAbTwExt` class, and `eabTwDefNext(p);` reports a checked primitive of $O_{N+1}$ or a nonzero free or torsion Smith coordinate. `eabTwDefPrimitive(p)` returns that primitive as an ordinary mapping cochain for a zero obstruction class. `eabTwDefLift(p)` adjoins a coefficient whose differential is $-O_{N+1}$, and `eabTwDefExtend(p,a)` checks and adjoins a supplied coefficient. Each jet has at most 256 coefficients.
+
+For jets `p` and `q` of the same positive order $m$ with identical lower coefficients, `eabTwDefDifference(p,q)` gives the class of $p_m-q_m$ in degree one. `eabTwDefGauge(p,q)` gives the degree-zero coefficient $w$ of the chain isomorphism $1+w t^m$ from `p` to `q` when this class vanishes. ASL checks $D w=p_m-q_m$ by accumulating the signed matrix equation before checking its coefficients. This allows an integral gauge and an obstruction lift when a separately formed difference or differential exceeds i128 but the requested coefficient is representable.
+
+`eabTwDefModel J(p);` declares an ordinary twisted complex on the copies $Kt^N,\ldots,Kt^0$. A slot of character $\eta$ in $Kt^j$ has character $\eta+j\zeta$. The differential copies the base differential inside each layer and uses $a_i$ from $Kt^j$ to $Kt^{j+i}$. The declaration verifies the actual upper-triangular differential and has the ordinary 64-summand limit.
+
+The example constructs a jet whose order-three obstruction has order three in $\mathbb Z/6$. Changing one entry makes it a boundary with a nonzero primitive. Their regular realizations have second cohomology $\mathbb Z/72$ and $\mathbb Z/216$. The example checks a nontrivial top gauge, an obstruction in order seven, and the square of a coefficient with nonzero character. [Integral deformation jet example](examples/elementary-abelian-deformation-jets.asl)
+
+### Transferring deformation jets
+
+`eabTwDefTransfer[R](a)` uses the named contraction `R` to send a Maurer–Cartan jet on its source `K` to a jet on its reduced object. `R` may come from `eabTwMorse`, `eabTwPerturb`, or `eabTwPerturbInverse`. The two jets have the same order `N` and formal character `ζ`. Products below are composition, with the rightmost map applied first. For `a(t) = Σ a_m t^m`, ASL computes the finite inverse `U=(1+H a)⁻¹` by convolution. Starting with `U₀=id`, set `T_m=Σ_{i=1}^m a_i U_{m-i}` and `U_m=−H T_m`. The reduced coefficient is `ε_m=P T_m I`. ASL checks the Maurer–Cartan equations and all the chain-map, contraction, and side identities through order `N`.
+
+`eabTwDefTransferI[R,m](a)`, `eabTwDefTransferP[R,m](a)`, and `eabTwDefTransferH[R,m](a)` return the actual map coefficients for `0≤m≤N`. Their degrees are `0,0,−1` respectively, and their twists are `mζ` with addition by XOR. At `m=0` they are the original `I,P,H`. For larger `m` they are `U_m I`, `−P T_m H`, and `U_m H`. These coefficients are homogeneous matrices in the original native Hom types. They collectively satisfy the formal identities and may have nonzero differential individually.
+
+For the first omitted order, `eabTwDefTransferCorrection[R](a)` returns the actual cochain `w=ε̃_{N+1}` obtained by inserting zero as the provisional source coefficient. If `O_K` and `O_R` are the respective raw next curvatures, ASL verifies `∂w+O_R=P O_K I` and compares the Ext² classes in both directions using native Smith coordinates for nonzero cocycles. `eabTwDefTransferCompare[R](a);` reports the omitted order, its twist, and the obstruction findings, including a Smith coordinate witness for a nonzero class. The correction `w` can have nonzero differential. For a chosen source extension coefficient `b`, `eabTwDefTransferNext[R](a,b)` checks `∂b+O_K=0` and gives the checked reduced extension coefficient `w+P b I`.
+
+The [deformation transfer example](examples/elementary-abelian-deformation-transfer.asl) computes source curvature `−4b` and reduced curvature `2b` with a correction whose differential is `−6b`. The shared Ext² obstruction has additive order three. A second example transfers a valid extension, and a two-pivot calculation produces the cubic coefficient `30t³`, matching the arity-three Morse map and the torsion of the materialized complexes.
+
+### Integral formal gauge groupoid
+
+For jets `A` and `B` of the same type `EAbTwDef(K,zeta,N)`, `eabTwGauge(A,B,w1,...,wN)` constructs a checked `EAbTwGauge(K,zeta,N)` from the actual coefficients of `U = id + w1 t + ... + wN t^N`. Its coefficient at index `m` has type `EAbTwHom(K,K,0,m*zeta)`, where the character is the parity multiple of `zeta`. The constructor checks `D_B U = U D_A` through order `N`. Use `eabTwGaugeSource(U)`, `eabTwGaugeTarget(U)`, and `eabTwGaugeCoeff[m](U)` to retrieve its data. Coefficient zero is the identity matrix.
+
+`eabTwGaugeId(A)` gives the identity at `A`. `eabTwGaugeCompose(U,V)` applies `U` first and `V` second. It checks that the middle jets agree coefficient by coefficient, then convolves the matrices integrally. `eabTwGaugeInverse(U)` computes the inverse by a recurrence and verifies both products. Gauge types have groupoid operations and exact equality. The order-zero type is a singleton.
+
+`eabTwGaugeExists(A,B)` decides whether a gauge exists. `eabTwGaugeSolve(A,B)` returns a canonical solution, and `eabTwGaugeWitness(A,B);` reports its coefficients or a dual detector. The solver forms one integral affine Smith system using all the unknowns `w1,...,wN`. The equation at order `m` has left side `partial w_m + sum_(1<=i<m) (b_i w_(m-i) - w_(m-i) a_i)` and right side `a_m-b_m`. A detector reports its sparse coordinates on the order, matrix row, matrix column, and exponent vector. It annihilates all columns over the integers or modulo its indicated divisor and has a nonzero pairing in that group with the right side.
+
+For the two-slot rank-zero complex, `6t` and `6t+6t^2` admit a gauge with a nonzero first coefficient. Replacing the second correction by `2t^2` gives a detector modulo 6. On a zero jet with two degree-zero generators, the commutator of the two elementary gauges has coefficient `diag(1,-1)` at order two. The example also solves a jet with a sign character. [Integral formal gauge example](examples/elementary-abelian-formal-gauge.asl)
+
+### Transport and homotopies of formal gauges
+
+For a named Morse contraction or perturbation contraction `R` from `X` to a
+reduced object, `eabTwGaugeTransfer[R](u)` transfers a gauge \(u:A\to B\) to
+\(P_B u I_A:A'\to B'\). The primes denote the transferred jets. Conversely
+`eabTwGaugeLift[R](A,B,v)` lifts any gauge \(v:A'\to B'\) by
+\(I_B v P_A+\partial_{B,A}H\), where \(H\) is the constant contraction
+homotopy and \(\partial_{B,A}H=D_B H+H D_A\) uses the two deformed
+differentials. Both commands return ordinary `EAbTwGauge` values. They check
+the actual jets, the identity constant coefficient, and both inverse products.
+
+The following expressions return the indicated coefficient of a verified
+homotopy as an ordinary degree −1 `EAbTwHom` value. Coefficient `j` has twist
+`j * character` in the character group and coefficient zero vanishes.
+
+| Expression | Difference certified by its differential |
+| --- | --- |
+| `eabTwGaugeTransferComposition[R,j](u,v)` | \(T(vu)-T(v)T(u)\) |
+| `eabTwGaugeTransferLift[R,j](A,B,v)` | \(T L(v)-v\) |
+| `eabTwGaugeLiftTransfer[R,j](u)` | \(u-L T(u)\) |
+
+The corresponding `eabTwGaugeTransferCompositionWitness[R](u,v);`,
+`eabTwGaugeTransferLiftWitness[R](A,B,v);` and
+`eabTwGaugeLiftTransferWitness[R](u);` statements display the verified
+coefficient matrices in order. `eabTwGaugeHomotopic(u,v)` decides whether two
+gauges with equal source and target jets admit a homotopy with zero constant
+coefficient. `eabTwGaugeHomotopyCoeff[j](u,v)` returns a coefficient of a
+verified solution. `eabTwGaugeHomotopyWitness(u,v);` displays that solution or
+a verified integral or modular detector for the coupled system. All equations
+are checked through the common jet order.
+
+The [gauge transport example](examples/elementary-abelian-gauge-transfer.asl)
+computes a nonzero transfer composition defect and its homotopy, lifts an
+arbitrary reduced gauge, and detects a relative obstruction modulo six.
+
+#### Formal deformation mapping complexes
+
+`eabTwDefObject A(jet);` names the actual validated jet returned by an `EAbTwDef` expression. It stores the jet directly. The source and target of a formal mapping complex can have different underlying twisted complexes. Their selected variables, formal character $\zeta$, and truncation order $N$ must agree.
+
+`EAbDefHom(A,B,k,lambda)` is the degree-$k$ mapping cochain group between the named objects over $S_N=\mathbb Z[t]/(t^{N+1})$, with total character `lambda`. The degree $k$ is signed. `eabDefSeries[A,B,k,lambda]{(j,fj),...}` evaluates the listed `EAbTwHom` coefficients and uses zero for omitted exponents. Coefficient $f_j$ has character $\lambda\mathbin{\mathrm{xor}}(j\bmod 2)\zeta$ and the nominal source and target names of the underlying complexes. `eabDefCoeff[j](f)` extracts it. The formal differential `eabDefD(f)` satisfies
+
+$$ (\partial f)_m=\partial_{\mathrm{base}} f_m+\sum_{i=1}^m\bigl(b_i f_{m-i}-(-1)^k f_{m-i}a_i\bigr). $$
+
+`eabDefCompose(f,g)` composes the first map with the second by truncated convolution, and `eabDefId[A]` is the constant identity. The formal parameter has degree zero, so convolution uses the signs of the underlying Hom compositions. The block from $t^r$ to $t^{r+j}$ has relative character $j\zeta$ because the two $r\zeta$ terms cancel. Multiplying two such blocks sums all paths whose offsets add to the output exponent. This gives the $S_N$-linear block Toeplitz composition and the graded commutator differential. The implementation uses sparse formal coefficients and a shared basis block per degree. A named jet can be used even when its whole ordinary Toeplitz realization exceeds the twisted-complex size limit.
+
+`EAbDefExt(A,B,k,lambda)` is the tracked integral Smith cohomology of this mapping complex. `eabDefDims[A,B,k,lambda];` reports the free rank and invariant factors. `eabDefGen[A,B,k,lambda,i]` selects a generator with free coordinates first. `eabDefClass(f)`, `eabDefRep(x)`, and `eabDefPrimitive(f)` project a closed cochain, lift a class, and fill a boundary, respectively. `eabDefWitness[A,B,k,lambda,i];` displays the cycle and primitive for the order relation at the zero-based torsion index `i`. It checks the differential of the primitive. Cochains and classes support `zero`, `add`, `neg`, and equality. Finite classes have bounded enumeration in mixed-radix Smith order. `eabDefCompose` acts on two classes by composing their actual cocycles before projecting.
+
+`eabDefMulT(f)` and `eabDefMulT(x)` multiply cochains and classes by $t$. They retain the degree, toggle the character by $\zeta$, and discard powers beyond $N$. The example gives a two-term differential $6+t$ at order three. Its first mapping cohomology has order $1296$, $t[1]=-6[1]$, and the constant multiple $1296$ is filled by $216-36t+6t^2-t^3$. The example also covers mixed invariant factors for $6+2t$, a free summand for $2t$, and an odd-degree map at nonzero formal character. [Formal mapping example](examples/elementary-abelian-formal-hom.asl)
+
+#### Monomial bases for integral deformation jets
+
+`eabTwMonomialBase B{chi1,...,chis}{{m11,...,m1s},...};` declares a finite free augmented $\mathbb Z$-algebra. Its basis consists of the monomials $t^\beta$ dividing at least one displayed maximal monomial. The maxima form a distinct antichain. Multiplication adds exponents and is zero when the sum does not survive. The augmentation ideal is nilpotent. The zero-parameter base is written `eabTwMonomialBase Point{}{{}};`. Bases have at most 12 parameters, 128 maxima, and 512 monomials.
+
+`eabTwMonomialData[B];` lists the monomials in increasing total degree, then lexicographically by exponent vector. `eabTwMonomialProduct[B]{a1,...,as}{b1,...,bs};` computes the basis-monomial product. The character of $t^\beta$ is the XOR of the parameter characters with odd exponents.
+
+`EAbTwMultiDef(K,B)` is the type of deformation jets of `K` over this base. `eabTwMultiDef[K,B]{({a1,...,as},f),...}` evaluates the listed positive-monomial coefficients. Missing coefficients at surviving monomials are zero. Each coefficient is a degree-one signed mapping cochain with the character of its monomial. For every surviving positive exponent $\gamma$, ASL verifies
+
+$$\partial a_\gamma + \sum_{\substack{\beta+\delta=\gamma\\\beta,\delta\ne 0}} a_\beta a_\delta=0.$$
+
+The sum uses both orders of distinct exponents, with actual signed matrix composition. A failure names the first monomial and matrix entry with a nonzero curvature coefficient. Use `eabTwMultiCoeff{a1,...,as}(p)` for a coefficient, and `eabTwMultiRestrict[Bsub](p)` for a declared subshape with the same ordered parameters and characters. `eabTwMultiModel J(p);` declares an ordinary twisted complex on the monomial layers in reverse basis order. It copies the base differential and places each $a_\beta$ from layer $t^\alpha$ to $t^{\alpha+\beta}$ when the target survives. The model has the ordinary 64-summand limit.
+
+A border monomial is missing while all of its immediate coordinate predecessors survive. `eabTwMultiObstruction{g1,...,gs}(p)` returns its closed quadratic term, `eabTwMultiClass{g1,...,gs}(p)` gives the `EAbTwExt` class, and `eabTwMultiNext{g1,...,gs}(p);` reports a verified primitive or a detecting Smith coordinate. `eabTwMultiPrimitive{g1,...,gs}(p)` returns the cochain whose differential is the obstruction when the class vanishes. Declare a second base `Bnext` with precisely that one extra monomial. `eabTwMultiLift[Bnext]{g1,...,gs}(p)` adjoins a coefficient with differential equal to the negative obstruction, and `eabTwMultiExtend[Bnext]{g1,...,gs}(p,a)` checks and adjoins a supplied coefficient.
+
+`eabTwMultiSpecialize[zeta,N]{v1,...,vs}(p)` substitutes $t_j\mapsto v_j t$ over $\mathbb Z$ and returns a genuine order-$N$ `EAbTwDef`. Every active parameter has character `zeta`, and every monomial of degree at most $N$ involving only active parameters must survive in `B`. The substitution accumulates all scaled signed coefficients before checking their final `i128` range.
+
+The example exhibits two extendable axes with mixed quadratic obstruction $2b$ of order three in $\mathbb Z/6$. A different tangent coefficient produces an exact quadratic obstruction with a nonzero primitive, a cubic obstruction of order six at $(1,2)$, and zero obstruction at $(2,1)$. The example also verifies a signed Toeplitz realization with independently twisted parameters. [Monomial deformation jet example](examples/elementary-abelian-monomial-jets.asl)
+
+### Signed maps and base change of monomial thickenings
+
+`EAbTwBasePoly(B,chi)` contains the signed integral polynomials of character `chi` on a named monomial base `B`. Write `eabTwBaseTerm[B,c]{powers}` for a coefficient on a surviving monomial, or `eabTwBaseVar[B,i]` for the variable at position `i`. A variable killed by the base gives its canonical zero polynomial. The polynomial operations are `zero`, `add`, `neg`, and `eabTwBaseMul`. The constant monomial has character zero, and multiplication adds characters by XOR.
+
+`eabTwBaseMap[D,E](f1,...,fs)` evaluates one polynomial image for each source parameter. Each image has the character of that parameter and zero constant coefficient. ASL computes every minimal excluded monomial of `D` on the actual images in `E`. An invalid relation reports an exponent and its nonzero substituted coefficient. For example, sending `x` to `x+y` and keeping `y` in the base with `x^2=y^2=0` gives the defect `2xy` for `x^2`.
+
+The type `EAbTwBaseMap(D,E)` records its two named bases. Use `eabTwBaseId[D]`, `eabTwBaseGet[i](f)`, and `eabTwBaseSubstitute(f,p)` for the identity, an image, and arbitrary polynomial substitution. `eabTwBaseCompose(f,g)` applies `f` first and requires the matching named middle base. `eabTwBaseData(f);` computes the rank and kernel and cokernel invariants of the full integral substitution matrix on the surviving monomials, including the unit. `eabTwBaseInverse(f)` requires a square unimodular substitution matrix, solves for the inverse images, and verifies both algebra composites.
+
+`eabTwMultiBaseChange(f,j)` carries a jet on the declared source base to the target. Each target coefficient is the integral sum of the source cochains weighted by their substituted monomial coefficients. Both bases use the ordered EAb labels of the actual complex underlying the jet. The calculation checks the target Maurer–Cartan equations on the resulting signed cochains. Substitution and jet coefficients accumulate in wide arithmetic before checking the signed i128 output range.
+
+Doubling `x` in the square-zero two-variable example gives cokernel `(Z/2)^2`. On the cubic truncation, composing `x ↦ x+y²` and then `y ↦ y+x²` adds the term `2x²y` to the image of `x`. The example checks the resulting jet coefficient and transports an exact cochain with a sign character. [Monomial base map example](examples/elementary-abelian-monomial-base-maps.asl)
+
+#### Signed external products and integral Künneth certificates
+
+`eabTwExternal T(K,L);` declares an ordinary twisted complex on the sorted union of the selected variable labels of `K` and `L`. The label lists must be disjoint and either list may be empty. The summands are ordered lexicographically by their factor slots `(i,j)` with `i` first. Their shifts add and their characters are inflated to the union. For a left entry $A_{ik}$ of intrinsic degree $d$, the entry from $(k,j)$ to $(i,j)$ is $(-1)^{d t_j} A_{ik}$, embedded on the left axes. The corresponding right entry from $(i,l)$ to $(i,j)$ is $(-1)^{s_i} B_{jl}$ on the right axes. The declaration checks the Maurer–Cartan equation and uses the ordinary 64-summand limit.
+
+`eabTwCross[T](x,y)` takes values in the two named factors in declaration order. Both operands may be cochains or both may be cohomology classes. The result is a native value for `T` in the sum of the degrees with the combined character. On cochain terms with powers `a`, `b` in slots `i`, `j`, the sign is $(-1)^{|a|t_j+\sum_{I_u>J_v}a_u b_v}$, where $t_j$ is the right shift and $I,J$ are the respective label lists. ASL verifies the signed Leibniz identity and projects products of cocycles into the target's integral Smith coordinates. The chain and Tor identities are checked in wide arithmetic, including cases where the two sides exceed the signed i128 coefficient range.
+
+`eabTwKunneth[T,n,zeta];` prints the target invariant factors and the actual images of tensor and Tor generators in degree `n`. The combined character `zeta` is read in sorted label order. Tensor pairs use degrees $p+q=n$, and Tor pairs use $p+q=n+1$. ASL checks an integral presentation with the source order relations and verifies in target Smith coordinates that the combined map is an isomorphism.
+
+`eabTwTorCycle[T,p,q,zeta,i,j]` and `eabTwTorClass[T,p,q,zeta,i,j]` give the signed Tor cycle and its class, using the same zero-based generator indices `i,j` as `eabTwGen` in the two factors. Both indices must select torsion generators. If the chosen cocycles are $a,b$ with orders $m,N$ and primitives $Dx=ma$, $Dy=Nb$, put $g=\gcd(m,N)$. The cycle is
+$$ z=(N/g)x\boxtimes b+(-1)^{p+1}(m/g)a\boxtimes y. $$
+`eabTwTorPrimitive[T,p,q,zeta,i,j]` returns $(-1)^{p-1}x\boxtimes y$. Its differential equals $gz$, and the class of $z$ has exact order $g$ in the tensor quotient. For coprime orders the selected cycle is a boundary. Each of these three expressions also accepts an optional `(x,y)` with supplied cochains of degrees $p-1,q-1$ whose differentials satisfy the indicated equations. Changing the primitives can add a tensor class, so this splitting depends on the choices.
+
+The rank-zero product for multiplications by six and ten has one order-two class in each of degrees one and two. A free summand in one factor lets a changed primitive move the Tor lift by a nonzero tensor class. The example also checks the shuffle sign on interlaced labels. [Signed external product example](examples/elementary-abelian-twisted-external.asl)
+
+#### External jets and maps of regular realizations
+
+For jets `a` and `b`, declare the external product `P` of their underlying complexes using `eabTwExternal`. Declare a monomial base `Q` whose parameters are those of `a` followed by those of `b`. Inflate each parameter character to the sorted union of the group labels and let the surviving monomials be exactly the Cartesian product of the two sets of surviving monomials. Then `eabTwMultiExternal[P,Q](a,b)` returns the signed external jet in `EAbTwMultiDef(P,Q)`. Its pure coefficients use the signed external differential and its mixed coefficients vanish. ASL checks the resulting Maurer–Cartan equations.
+
+Declare `Grid` with `eabTwMultiModel` on the external jet, and `Product` with `eabTwExternal` on the separately declared regular realizations. `eabTwMultiExternalIso[Grid,Product]` and `eabTwMultiExternalInverse[Grid,Product]` return degree-zero, character-zero mapping cochains in opposite directions. Their scalar entries are the slot permutation between the two orders of monomial blocks. ASL verifies both chain equations and both inverse compositions.
+
+Given an augmented monomial base map `f`, declare `Source` from a jet `j` and `Target` from `eabTwMultiBaseChange(f,j)` using `eabTwMultiModel`. The expression `eabTwMultiBaseMap[Source,Target](f)` returns the closed mapping cochain that substitutes each source monomial and keeps its underlying complex slot. The declarations retain the evaluated jets so the operations can check the actual input factors, shapes, and base-changed coefficients. Use `eabTwHomAct` for its cochain action and `eabTwExtAct` on its class for the cohomology action.
+
+In the example, the separate square-zero deformation of the two-term complexes with differentials $6+s$ and $9+t$ has cohomology $\mathbb Z/9$ in degrees one and two. Substituting both parameters by $t$ gives $\mathbb Z/3$ in both degrees, and the degree-one generator maps to twice the displayed target generator. For $2+s$ and $2+t$, both models have $\mathbb Z/4$ in degrees one and two, yet the degree-one generator specializes to the actual boundary $D(1-t)$ while the degree-two class of $1$ survives. [External monomial deformation example](examples/elementary-abelian-external-deformations.asl)
+
+### External products of signed DG morphisms
+
+`eabTwHomExternal[P,Q](f,g)` takes maps `f : EAbTwHom(K,KPrime,k,alpha)` and `g : EAbTwHom(L,LPrime,l,beta)`. The products `P` and `Q` must have the respective ordered declared factors `(K,L)` and `(KPrime,LPrime)`. The result is an `EAbTwHom` from `P` to `Q` of degree $k+\ell$, with the two characters inflated into the sorted union of their variable labels. The maps may have negative degree and may have a nonzero differential.
+
+In block $(i',j')\gets(i,j)$, let $s_i,s'_{i'}$ be the left shifts and $t'_{j'}$ the right target shift. ASL multiplies the entry cochains on their disjoint labeled axes with the sign of the axis shuffle and the factor $(-1)^{\ell s_i+(k+s_i-s'_{i'})t'_{j'}}$. These matrices satisfy the signed identities
+$$
+\begin{aligned}
+\partial(f\boxtimes g)&=\partial f\boxtimes g+(-1)^k f\boxtimes\partial g,\\
+(f'\boxtimes g')\circ(f\boxtimes g)
+ &=(-1)^{|g'||f|}(f'\circ f)\boxtimes(g'\circ g),\\
+(f\boxtimes g)(x\boxtimes y)&=(-1)^{\ell|x|}(fx\boxtimes gy).
+\end{aligned}
+$$
+Use `eabTwHomD`, `eabTwHomCompose`, `eabTwHomAct`, and `eabTwCross` to form the corresponding actual cochains. As with other matrix operations, contributions to one coordinate are accumulated before conversion to a signed integer coefficient.
+
+`eabTwHomBraid[P,Q]` requires `Q` to have the reverse ordered factors of `P`. It maps slot $(i,j)$ to $(j,i)$ with sign $(-1)^{s_i t_j}$. The braid is closed and the reverse braid is its verified inverse. On homogeneous maps the naturality identity is $c_{K',L'}\circ(f\boxtimes g)=(-1)^{k\ell}(g\boxtimes f)\circ c_{K,L}$. `eabTwHomAssociate[P,Q]` maps a declared product $(A\boxtimes B)\boxtimes C$ to the declared product $A\boxtimes(B\boxtimes C)$ by rebracketing the original slots. `eabTwHomAssociateInverse[Q,P]` is its inverse. The three factors must be the same declared objects in both products. The example composes these typed matrices around the pentagon and both hexagons. It also checks a nonzero odd interchange, interlaced variable labels, and a negative-degree rectangular tensor. [External DG morphisms example](examples/elementary-abelian-external-morphisms.asl)
+
 
 ## Observing a computation
 

@@ -3,6 +3,7 @@ use crate::bp_page::{Mode as BpPageMode, Operation as BpPageOp};
 use crate::bp_vpage::Operation as BpVPageOp;
 use crate::comodule::Generator;
 use crate::dependent_sets::Operation as SetOperation;
+use crate::elementary_cochains::dickson::parabolic::resolvent::Operation as ParDicksonResolvent;
 use crate::eo::Report as EoReport;
 use crate::error::{Error, Result, Span};
 use crate::hyperelliptic_kummer_surface::hilbert::elliptic_genus::eigenpacket;
@@ -17,6 +18,8 @@ use crate::model::DiffFamily;
 use crate::motivic::Grade as MotivicGrade;
 use crate::odd_cobar::FactorLiteral;
 use crate::odd_massey::Operation as OddSystemOp;
+use crate::plumbing::pages::PageGrade as PlumbPageGrade;
+use crate::rv_poly::hit::transfer::domain::hochschild::relative as singer_relative;
 use crate::real_extensions::Operation as RealExtOp;
 use crate::real_rho::{self, Operation as RealRhoOp};
 use crate::rho_bock;
@@ -65,6 +68,15 @@ pub(crate) const MAX_IDENTIFIER_BYTES: usize = 128;
 pub(crate) struct Label {
     pub(crate) text: String,
     pub(crate) span: Span,
+}
+
+pub(crate) struct PlumbBorelSpec<D = usize> {
+    pub(crate) name: Label,
+    pub(crate) copies: usize,
+    pub(crate) height: i128,
+    pub(crate) degree: D,
+    pub(crate) twist: crate::plumbing::borel::Twist,
+    pub(crate) characteristic: Vec<i128>,
 }
 
 pub(crate) struct ParsedType {
@@ -125,6 +137,10 @@ pub(crate) enum TypeForm {
     PCeAn(usize, usize, usize, usize, usize, usize),
     CobarAn(usize, usize, usize),
     Ext(usize, usize),
+    SingerHoch(crate::rv_poly::hit::transfer::domain::hochschild::Grade, bool),
+    SingerHochPage(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
+    SingerRelHH(singer_relative::Grade),
+    Singer(usize, usize),
     ExtAn(usize, usize, usize),
     XExt(Box<ParsedType>, usize, usize),
     MapCobar(Box<ParsedType>, Box<ParsedType>, usize, i64),
@@ -297,6 +313,24 @@ pub(crate) enum TypeForm {
     VExt(QSpec<i64>),
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
+    ParDickson(Vec<usize>, usize, usize),
+    Dickson(Vec<usize>, usize),
+    DicksonMarg(Vec<usize>, usize, usize),
+    EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwBasePoly(Label, usize),
+    EAbTwBaseMap(Label, Label),
+    EAbTwMultiDef(Label, Label),
+    EAbTwDef(Label, usize, usize),
+    EAbTwGauge(Label, usize, usize),
+    EAbTwHom(Box<EAbTwHomSpec>, bool),
+    EAbDefHom(Box<EAbTwHomSpec>, bool),
+    EAbTwSlice(Box<EAbTwSliceSpec>, bool),
+    EAbTwPage(Box<EAbTwPageSpec>),
+    EAbCochain(Vec<usize>, usize, usize),
+    EAbH(Vec<usize>, usize, usize),
+    EAbSphere(ParsedSphereGrade, bool),
+    EAbMap(Box<EAbMapSpec>),
+    EAbBi(Box<EAbBiSpec>, bool),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
     RVNegativeCyclic(RvNCSpec, bool),
@@ -516,6 +550,21 @@ pub(crate) enum RvDegree {
 pub(crate) enum RvSchemeOp {
     Colon,
     Saturate,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum HitOperation {
+    Normal,
+    Lift(usize),
+    Kameko,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerOutput {
+    Cobar,
+    Ext,
+    Sq0Image,
+    Sq0Null,
 }
 
 pub(crate) struct RvMatrixSpec {
@@ -812,7 +861,1036 @@ pub(crate) struct MapGenerator {
     pub(crate) span: Span,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerUnary {
+    Cobar,
+    Image,
+    Sq0,
+    Indecomposable,
+}
+
+impl SingerUnary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerCobar",
+            Self::Image => "singerImage",
+            Self::Sq0 => "singerSq0",
+            Self::Indecomposable => "singerIndecomposable",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerCoherence {
+    Associator,
+    Secondary,
+    Null,
+}
+
+impl SingerCoherence {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Associator => "singerAssociator",
+            Self::Secondary => "singerSecondary",
+            Self::Null => "singerCoherenceNull",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerRepaired {
+    Cobar,
+    Class,
+}
+
+impl SingerRepaired {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerRepairedCobar",
+            Self::Class => "singerRepairedClass",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHigher {
+    Cobar,
+    Class,
+    Null,
+}
+
+impl SingerHigher {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerHigherCobar",
+            Self::Class => "singerHigherClass",
+            Self::Null => "singerHigherNull",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerSymmetry {
+    Cobar,
+    Class,
+    Null,
+    Swap,
+}
+
+impl SingerSymmetry {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerCommutator",
+            Self::Class => "singerSymmetryClass",
+            Self::Null => "singerSymmetryNull",
+            Self::Swap => "singerSwapHomotopy",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHochOp {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+}
+
+impl SingerHochOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochD" => Some(Self::Differential),
+            "singerHHClass" => Some(Self::Class),
+            "singerHHRep" => Some(Self::Representative),
+            "singerHochPrimitive" => Some(Self::Primitive),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "singerHochD",
+            Self::Class => "singerHHClass",
+            Self::Representative => "singerHHRep",
+            Self::Primitive => "singerHochPrimitive",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SingerCupOp {
+    Cochain,
+    Cohomology,
+    Page,
+}
+
+impl SingerCupOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochCup" => Some(Self::Cochain),
+            "singerHHCup" => Some(Self::Cohomology),
+            "singerHochPageCup" => Some(Self::Page),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "singerHochCup",
+            Self::Cohomology => "singerHHCup",
+            Self::Page => "singerHochPageCup",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHochPageOp {
+    Differential,
+    Lift,
+    Class { r: usize, p: usize },
+}
+
+impl SingerHochPageOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "singerHochPageD",
+            Self::Lift => "singerHochPageLift",
+            Self::Class { .. } => "singerHochPageClass",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHHMasseyOp {
+    Cochain,
+    Class,
+    Contains,
+    Lift,
+}
+
+impl SingerHHMasseyOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "singerHHMasseyCochain",
+            Self::Class => "singerHHMassey",
+            Self::Contains => "singerHHMasseyContains",
+            Self::Lift => "singerHHMasseyLift",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerWindowOp {
+    RestrictCochain,
+    ZeroExtend,
+    RestrictClass,
+    RelativeClass,
+    RelativeRepresentative,
+    Connect,
+    Extend,
+    ExtendCochain,
+}
+
+impl SingerWindowOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochRestrict" => Some(Self::RestrictCochain),
+            "singerHochZeroExtend" => Some(Self::ZeroExtend),
+            "singerHHRestrict" => Some(Self::RestrictClass),
+            "singerRelHHClass" => Some(Self::RelativeClass),
+            "singerRelHHRep" => Some(Self::RelativeRepresentative),
+            "singerHHConnect" => Some(Self::Connect),
+            "singerHHExtend" => Some(Self::Extend),
+            "singerHHExtendCochain" => Some(Self::ExtendCochain),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::RestrictCochain => "singerHochRestrict",
+            Self::ZeroExtend => "singerHochZeroExtend",
+            Self::RestrictClass => "singerHHRestrict",
+            Self::RelativeClass => "singerRelHHClass",
+            Self::RelativeRepresentative => "singerRelHHRep",
+            Self::Connect => "singerHHConnect",
+            Self::Extend => "singerHHExtend",
+            Self::ExtendCochain => "singerHHExtendCochain",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHochTowerOp {
+    Partial,
+    Boundary,
+    Witness,
+}
+
+impl SingerHochTowerOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochTowerPartial" => Some(Self::Partial),
+            "singerHochTowerBoundary" => Some(Self::Boundary),
+            "singerHochTowerWitness" => Some(Self::Witness),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Partial => "singerHochTowerPartial",
+            Self::Boundary => "singerHochTowerBoundary",
+            Self::Witness => "singerHochTowerWitness",
+        }
+    }
+}
+
+pub(crate) struct EAbTwHomSpec {
+    pub(crate) source: Label,
+    pub(crate) target: Label,
+    pub(crate) degree: i128,
+    pub(crate) twist: usize,
+}
+
+pub(crate) struct EAbTwSpec {
+    pub(crate) name: Label,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+pub(crate) struct EAbTwTorSpec {
+    pub(crate) name: Label,
+    pub(crate) degrees: [usize; 2],
+    pub(crate) twist: usize,
+    pub(crate) indices: [usize; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTorOp {
+    Cycle,
+    Class,
+    Primitive,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwMonoidalMap {
+    Braid,
+    Associate,
+    AssociateInverse,
+}
+
+impl EAbTwTorOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cycle => "eabTwTorCycle",
+            Self::Class => "eabTwTorClass",
+            Self::Primitive => "eabTwTorPrimitive",
+        }
+    }
+}
+
+pub(crate) struct EAbTwPageSpec {
+    pub(crate) name: Label,
+    pub(crate) r: i128,
+    pub(crate) p: i128,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+pub(crate) struct EAbTwPageMapSpec {
+    pub(crate) source: Label,
+    pub(crate) target: Label,
+    pub(crate) shift: i128,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwPageOp {
+    Class,
+    Representative,
+    Differential,
+    Negate,
+}
+
+#[derive(Clone)]
+pub(crate) struct EAbTwSliceSpec {
+    pub(crate) name: Label,
+    pub(crate) level: usize,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+pub(crate) struct EAbTwDeclaration {
+    pub(crate) name: Label,
+    pub(crate) indices: Vec<usize>,
+    pub(crate) summands: Vec<(usize, usize)>,
+    pub(crate) entries: Vec<(usize, usize, ParsedExpr)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHomOp {
+    Get(usize, usize),
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Negate,
+}
+
+impl EAbTwHomOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Get(..) => "eabTwHomGet",
+            Self::Differential => "eabTwHomD",
+            Self::Class => "eabTwExtClass",
+            Self::Representative => "eabTwExtRep",
+            Self::Primitive => "eabTwHomPrimitive",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHomBinary {
+    Compose(bool),
+    Act(bool),
+}
+
+impl EAbTwHomBinary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose(false) => "eabTwHomCompose",
+            Self::Compose(true) => "eabTwExtCompose",
+            Self::Act(false) => "eabTwHomAct",
+            Self::Act(true) => "eabTwExtAct",
+        }
+    }
+
+    pub(crate) fn cohomology(self) -> bool {
+        match self { Self::Compose(value) | Self::Act(value) => value }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwOp {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Component(usize),
+    Embed(usize),
+    Negate,
+}
+
+impl EAbTwOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "eabTwD",
+            Self::Class => "eabTwClass",
+            Self::Representative => "eabTwRep",
+            Self::Primitive => "eabTwPrimitive",
+            Self::Component(_) => "eabTwComponent",
+            Self::Embed(_) => "eabTwEmbed",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+pub(crate) enum EAbUnary {
+    Differential,
+    ModTwo,
+    Coefficient(Vec<usize>),
+    Negate,
+}
+
+impl EAbUnary {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Differential => "eabZD",
+            Self::ModTwo => "eabZMod2",
+            Self::Coefficient(_) => "eabZCoeff",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbHUnary {
+    Class,
+    Representative,
+    Primitive,
+    Bockstein(usize, bool),
+    Scale(i128),
+}
+
+impl EAbHUnary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabZClass",
+            Self::Representative => "eabZRep",
+            Self::Primitive => "eabZPrimitive",
+            Self::Bockstein(_, false) => "eabBocksteinCochain",
+            Self::Bockstein(_, true) => "eabBockstein",
+            Self::Scale(_) => "eabHScale",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbCupOp {
+    Raw,
+    Cohomology,
+    SwapNull,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbBiTransgressionOp {
+    Lift,
+    Obstruction,
+    Reduce,
+    CanLift,
+}
+
+impl EAbBiTransgressionOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Lift => "eabBiLift",
+            Self::Obstruction => "eabBiObstruction",
+            Self::Reduce => "eabBiObstructionReduce",
+            Self::CanLift => "eabBiCanLift",
+        }
+    }
+}
+
+impl EAbCupOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Raw => "eabZCup",
+            Self::Cohomology => "eabHCup",
+            Self::SwapNull => "eabCupSwapNull",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbPullback {
+    Cochain,
+    Class,
+    Polynomial,
+}
+
+impl EAbPullback {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "eabZPull",
+            Self::Class => "eabHPull",
+            Self::Polynomial => "eabPolyPull",
+        }
+    }
+
+    pub(crate) fn operand(self) -> &'static str {
+        match self {
+            Self::Cochain => "an EAbCochain cochain",
+            Self::Class => "an EAbH class",
+            Self::Polynomial => "an RVPoly polynomial",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbEssentialOp {
+    Membership,
+    Quotient,
+}
+
+impl EAbEssentialOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Membership => "eabIsEssential",
+            Self::Quotient => "eabDicksonQuotient",
+        }
+    }
+}
+
+pub(crate) struct EAbMapSpec {
+    pub(crate) source: Vec<usize>,
+    pub(crate) target: Vec<usize>,
+    pub(crate) alpha: usize,
+    pub(crate) beta: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbMapOp {
+    Compose,
+    Heap,
+    Inverse,
+    CochainPull,
+    ClassPull,
+}
+
+impl EAbMapOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose => "eabMapCompose",
+            Self::Heap => "eabMapHeap",
+            Self::Inverse => "eabMapInv",
+            Self::CochainPull => "eabZPullAlong",
+            Self::ClassPull => "eabHPullAlong",
+        }
+    }
+
+    fn arity(self) -> usize {
+        match self {
+            Self::Compose | Self::CochainPull | Self::ClassPull => 2,
+            Self::Heap => 3,
+            Self::Inverse => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DicksonUnary {
+    Expand,
+    Decompose,
+    Integral,
+    OfClass,
+}
+
+impl DicksonUnary {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "dicksonExpand" => Self::Expand,
+            "dicksonDecompose" => Self::Decompose,
+            "dicksonIntegral" => Self::Integral,
+            "dicksonOfClass" => Self::OfClass,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Expand => "dicksonExpand",
+            Self::Decompose => "dicksonDecompose",
+            Self::Integral => "dicksonIntegral",
+            Self::OfClass => "dicksonOfClass",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DicksonMargOp {
+    Milnor(usize),
+    Class(usize),
+    Primitive(usize),
+    Representative,
+}
+
+impl DicksonMargOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Milnor(_) => "dicksonMilnor",
+            Self::Class(_) => "dicksonMargolisClass",
+            Self::Primitive(_) => "dicksonMargolisPrimitive",
+            Self::Representative => "dicksonMargolisRep",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ParDicksonOp {
+    Expand,
+    Decompose(usize),
+    Restrict(usize),
+    Integral(usize),
+    OfClass(usize),
+    Resolvent(ParDicksonResolvent),
+}
+
+impl ParDicksonOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Expand => "parDicksonExpand",
+            Self::Decompose(_) => "parDicksonDecompose",
+            Self::Restrict(_) => "parDicksonRestrict",
+            Self::Integral(_) => "parDicksonIntegral",
+            Self::OfClass(_) => "parDicksonOfClass",
+            Self::Resolvent(operation) => operation.name(),
+        }
+    }
+}
+
+pub(crate) struct EAbBiSpec {
+    pub(crate) name: Label,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbBiOp {
+    Class,
+    Representative,
+    Differential,
+    Negate,
+}
+
+impl EAbBiOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabBiClass",
+            Self::Representative => "eabBiRep",
+            Self::Differential => "eabBiD",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+pub(crate) struct ParsedSphereGrade {
+    pub(crate) indices: Vec<usize>,
+    pub(crate) characters: Vec<usize>,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SphereOperation {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Base,
+    Fiber,
+    BaseOnly,
+    Inclusion,
+    Integration,
+    EulerBeforeNull,
+    EulerAfterNull,
+    Negate,
+}
+
+impl SphereOperation {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "eabSphereD",
+            Self::Class => "eabSphereClass",
+            Self::Representative => "eabSphereRep",
+            Self::Primitive => "eabSpherePrimitive",
+            Self::Base => "eabSphereBase",
+            Self::Fiber => "eabSphereFiber",
+            Self::BaseOnly => "eabSphereBaseOnly",
+            Self::Inclusion => "eabSphereInclusion",
+            Self::Integration => "eabSphereIntegrate",
+            Self::EulerBeforeNull => "eabSphereEulerBeforeNull",
+            Self::EulerAfterNull => "eabSphereEulerAfterNull",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTopOp {
+    Lift,
+    TotalLift,
+    Survives,
+    Project,
+    Representative,
+    Class,
+    Differential,
+    Component(usize),
+    Negate,
+}
+
+impl EAbTwTopOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Lift => "eabTwTopLift",
+            Self::TotalLift => "eabTwTotalLift",
+            Self::Survives => "eabTwTopSurvives",
+            Self::Project => "eabTwTopProject",
+            Self::Representative => "eabTwSliceRep",
+            Self::Class => "eabTwSliceClass",
+            Self::Differential => "eabTwSliceD",
+            Self::Component(_) => "eabTwSliceComponent",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHiddenOp {
+    Class,
+    Lift,
+    RawLift,
+    LowerLift,
+    CompareNull,
+    OrderNull,
+}
+
+impl EAbTwHiddenOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabTwHiddenExtension",
+            Self::Lift => "eabTwHiddenLift",
+            Self::RawLift => "eabTwHiddenRawLift",
+            Self::LowerLift => "eabTwHiddenLowerLift",
+            Self::CompareNull => "eabTwHiddenCompareNull",
+            Self::OrderNull => "eabTwHiddenOrderNull",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTodaOp {
+    Contains,
+    U,
+    V,
+    Null,
+}
+
+impl EAbTwTodaOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Contains => "eabTwTodaContains",
+            Self::U => "eabTwTodaU",
+            Self::V => "eabTwTodaV",
+            Self::Null => "eabTwTodaNull",
+        }
+    }
+}
+
+pub(crate) enum TwistedPerturbationCertificate {
+    Nilpotent(usize),
+    Inverse(ParsedExpr),
+}
+
+pub(crate) struct TwistedPerturbationSpec {
+    pub(crate) reduced: Label,
+    pub(crate) source: Label,
+    pub(crate) contraction: Label,
+    pub(crate) delta: ParsedExpr,
+    pub(crate) certificate: TwistedPerturbationCertificate,
+}
+
+pub(crate) struct TwistedOctahedronSpec {
+    pub(crate) name: Label,
+    pub(crate) composite: Label,
+    pub(crate) nested: Label,
+    pub(crate) first: Label,
+    pub(crate) second: Label,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwGaugeTransportOp {
+    Transfer,
+    Lift,
+    Composition,
+    TransferLift,
+    LiftTransfer,
+    Homotopy,
+    Homotopic,
+}
+
+impl EAbTwGaugeTransportOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Transfer => "eabTwGaugeTransfer",
+            Self::Lift => "eabTwGaugeLift",
+            Self::Composition => "eabTwGaugeTransferComposition",
+            Self::TransferLift => "eabTwGaugeTransferLift",
+            Self::LiftTransfer => "eabTwGaugeLiftTransfer",
+            Self::Homotopy => "eabTwGaugeHomotopyCoeff",
+            Self::Homotopic => "eabTwGaugeHomotopic",
+        }
+    }
+
+    fn has_contraction(self) -> bool {
+        !matches!(self, Self::Homotopy | Self::Homotopic)
+    }
+
+    pub(crate) fn takes_jets(self) -> bool {
+        matches!(self, Self::Lift | Self::TransferLift)
+    }
+
+    fn has_coefficient(self) -> bool {
+        matches!(self, Self::Composition | Self::TransferLift | Self::LiftTransfer | Self::Homotopy)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwGaugeOp {
+    Build,
+    Identity,
+    Coefficient(usize),
+    Source,
+    Target,
+    Compose,
+    Inverse,
+    Solve,
+    Exists,
+}
+
+impl EAbTwGaugeOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Build => "eabTwGauge",
+            Self::Identity => "eabTwGaugeId",
+            Self::Coefficient(_) => "eabTwGaugeCoeff",
+            Self::Source => "eabTwGaugeSource",
+            Self::Target => "eabTwGaugeTarget",
+            Self::Compose => "eabTwGaugeCompose",
+            Self::Inverse => "eabTwGaugeInverse",
+            Self::Solve => "eabTwGaugeSolve",
+            Self::Exists => "eabTwGaugeExists",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefOp {
+    Coeff(usize),
+    Truncate(usize),
+    Obstruction,
+    Class,
+    Primitive,
+    Lift,
+}
+
+impl EAbTwDefOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Coeff(_) => "eabTwDefCoeff",
+            Self::Truncate(_) => "eabTwDefTruncate",
+            Self::Obstruction => "eabTwDefObstruction",
+            Self::Class => "eabTwDefClass",
+            Self::Primitive => "eabTwDefPrimitive",
+            Self::Lift => "eabTwDefLift",
+        }
+    }
+}
+
+pub(crate) enum EAbTwBaseLiteral {
+    Term(i128, Vec<usize>),
+    Variable(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwBaseUnary {
+    Get(usize),
+    Inverse,
+    Negate,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwBaseBinary {
+    Compose,
+    Substitute,
+    Multiply,
+    Change,
+}
+
+impl EAbTwBaseBinary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose => "eabTwBaseCompose",
+            Self::Substitute => "eabTwBaseSubstitute",
+            Self::Multiply => "eabTwBaseMul",
+            Self::Change => "eabTwMultiBaseChange",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefPair {
+    Extend,
+    Difference,
+    Gauge,
+}
+
+impl EAbTwDefPair {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Extend => "eabTwDefExtend",
+            Self::Difference => "eabTwDefDifference",
+            Self::Gauge => "eabTwDefGauge",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefTransferOp {
+    Jet,
+    Map(crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow, usize),
+    Correction,
+    Next,
+}
+
+impl EAbTwDefTransferOp {
+    pub(crate) fn name(self) -> &'static str {
+        use crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow;
+        match self {
+            Self::Jet => "eabTwDefTransfer",
+            Self::Map(Arrow::Inclusion, _) => "eabTwDefTransferI",
+            Self::Map(Arrow::Projection, _) => "eabTwDefTransferP",
+            Self::Map(Arrow::Homotopy, _) => "eabTwDefTransferH",
+            Self::Correction => "eabTwDefTransferCorrection",
+            Self::Next => "eabTwDefTransferNext",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbDefOp {
+    Coefficient(usize),
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    TimesT,
+    Negate,
+}
+
+impl EAbDefOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Coefficient(_) => "eabDefCoeff",
+            Self::Differential => "eabDefD",
+            Self::Class => "eabDefClass",
+            Self::Representative => "eabDefRep",
+            Self::Primitive => "eabDefPrimitive",
+            Self::TimesT => "eabDefMulT",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+pub(crate) enum EAbTwMultiOp {
+    Coeff(Vec<usize>),
+    Restrict(Label),
+    Obstruction(Vec<usize>),
+    Class(Vec<usize>),
+    Primitive(Vec<usize>),
+    Lift(Label, Vec<usize>),
+    Specialize(usize, usize, Vec<i128>),
+}
+
+impl EAbTwMultiOp {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Coeff(_) => "eabTwMultiCoeff",
+            Self::Restrict(_) => "eabTwMultiRestrict",
+            Self::Obstruction(_) => "eabTwMultiObstruction",
+            Self::Class(_) => "eabTwMultiClass",
+            Self::Primitive(_) => "eabTwMultiPrimitive",
+            Self::Lift(..) => "eabTwMultiLift",
+            Self::Specialize(..) => "eabTwMultiSpecialize",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
+    EAbTwPerturbationMap(
+        crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow,
+        Label,
+    ),
+    EAbTwOctMap(crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron::Arrow, Label),
+    ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
+    ParDicksonMul(Box<[ParsedExpr; 2]>),
+    ParDicksonUnary(ParDicksonOp, Box<ParsedExpr>),
+    DicksonMonomial(Vec<usize>, Vec<usize>),
+    DicksonMul(Box<[ParsedExpr; 2]>),
+    DicksonUnary(DicksonUnary, Box<ParsedExpr>),
+    DicksonMargGen(Vec<usize>, usize, usize, usize, Span),
+    DicksonMargOp(DicksonMargOp, Box<ParsedExpr>),
+    SingerHochGenerator(
+        crate::rv_poly::hit::transfer::domain::hochschild::Grade,
+        bool,
+        usize,
+        Span,
+    ),
+    SingerHochPageGenerator(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade, usize, Span),
+    SingerHochTower(SingerHochTowerOp, Box<ParsedExpr>),
+    SingerHochPageOperation(SingerHochPageOp, Box<ParsedExpr>),
+    SingerHochTertiary(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
+    SingerHochOperation(SingerHochOp, Box<ParsedExpr>),
+    SingerHochCup(SingerCupOp, Box<[ParsedExpr; 2]>),
+    SingerHHMasseyOrigin(SingerHHMasseyOp, Box<[ParsedExpr; 3]>),
+    SingerHHMasseyCandidate(SingerHHMasseyOp, Box<[ParsedExpr; 4]>),
+    SingerRelGenerator(singer_relative::Grade, usize, Span),
+    SingerWindowOperation(
+        SingerWindowOp,
+        Option<singer_relative::Window>,
+        Box<ParsedExpr>,
+    ),
+    SingerGenerator(usize, usize, usize, Span),
+    SingerUnary(SingerUnary, Box<ParsedExpr>),
+    SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
+    SingerHigher(SingerHigher, Box<[ParsedExpr]>),
+    SingerRepaired(SingerRepaired, Box<[ParsedExpr; 4]>),
+    SingerQuarticCount(Box<[ParsedExpr; 5]>),
+    SingerQuarticSelect(bool, i128, Box<[ParsedExpr; 5]>),
+    SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
+    SingerProduct(Box<[ParsedExpr; 2]>),
+    SingerProductNull(Box<[ParsedExpr; 2]>),
+    SingerSymmetry(SingerSymmetry, Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
     Postnikov(Box<crate::rv_crossed::postnikov::Expression>),
     DrinfeldDouble(Box<crate::rv_crossed::drinfeld_double::Expression>),
@@ -1001,6 +2079,90 @@ pub(crate) enum ExprForm {
     WzwCoordinate(Vec<i128>, Box<ParsedExpr>),
     LensTv(usize, usize, usize, i128),
     WzwTv(usize, usize, Vec<crate::rv_lens::Step>),
+    PlumbWeight(Label, Vec<i128>, Vec<i128>),
+    PlumbSquare(Label, Vec<i128>),
+    PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbTateRank(Box<PlumbBorelSpec<i128>>),
+    PlumbBorelTransferEntry(
+        Box<PlumbBorelSpec>,
+        crate::plumbing::borel::transfer::Direction,
+        usize,
+        usize,
+    ),
+    PlumbCorrection(Label, Vec<i128>),
+    PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
+    PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
+    PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
+    PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
+    EAbParabolicGenerator(Vec<usize>, usize, usize, usize),
+    EAbIsParabolic(Box<ParsedExpr>),
+    EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
+    EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
+    EAbTwPageGenerator(Box<EAbTwPageSpec>, usize),
+    EAbTwHidden(EAbTwHiddenOp, Box<ParsedExpr>),
+    EAbTwPageOperation(EAbTwPageOp, Option<Box<(Label, i128, i128)>>, Box<ParsedExpr>),
+    EAbTwPageMap(Box<EAbTwPageMapSpec>, Box<[ParsedExpr; 2]>),
+    EAbTwObstructionLift(Label, usize, Box<ParsedExpr>),
+    EAbHGenerator(Vec<usize>, usize, usize, usize),
+    EAbHOperation(EAbHUnary, Box<ParsedExpr>),
+    EAbPullback(EAbPullback, Box<[Vec<usize>; 2]>, Box<ParsedExpr>),
+    EAbMapLiteral(Box<[Vec<usize>; 3]>, usize),
+    EAbMapId(Vec<usize>, usize),
+    EAbMapAt(Box<EAbMapSpec>, u128),
+    EAbMapOperation(EAbMapOp, Box<[ParsedExpr]>),
+    EAbCup(EAbCupOp, Box<[ParsedExpr; 2]>),
+    EAbSphereGenerator(ParsedSphereGrade, usize),
+    EAbSpherePack(ParsedSphereGrade, Box<[ParsedExpr; 2]>),
+    EAbSphereOperation(SphereOperation, Option<Vec<usize>>, Box<ParsedExpr>),
+    EAbBiGenerator(Box<EAbBiSpec>, usize),
+    EAbBiTerm(Box<EAbBiSpec>, usize, i128, Vec<usize>),
+    EAbBiOperation(EAbBiOp, Box<ParsedExpr>),
+    EAbBiGauge(Label, Box<[ParsedExpr; 2]>),
+    EAbBiTransgression(EAbBiTransgressionOp, Label, Box<ParsedExpr>),
+    EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
+    EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
+    EAbTwHomExternal(Box<[Label; 2]>, Box<[ParsedExpr; 2]>),
+    EAbTwMonoidalMap(EAbTwMonoidalMap, Box<[Label; 2]>),
+    EAbTwCross(Label, Box<[ParsedExpr; 2]>),
+    EAbTwTor(EAbTwTorOp, Box<EAbTwTorSpec>, Option<Box<[ParsedExpr; 2]>>),
+    EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
+    EAbTwHomId(Label),
+    EAbDefId(Label),
+    EAbDefGen(Box<EAbTwHomSpec>, usize),
+    EAbDefSeries(Box<EAbTwHomSpec>, Vec<(usize, ParsedExpr)>),
+    EAbDefOperation(EAbDefOp, Box<ParsedExpr>),
+    EAbDefCompose(Box<[ParsedExpr; 2]>),
+    EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
+    EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwGaugeTransport(EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[ParsedExpr]>),
+    EAbTwGauge(EAbTwGaugeOp, Box<[ParsedExpr]>),
+    EAbTwBaseLiteral(Label, EAbTwBaseLiteral),
+    EAbTwBaseMap(Box<[Label; 2]>, Box<[ParsedExpr]>),
+    EAbTwBaseId(Label),
+    EAbTwBaseUnary(EAbTwBaseUnary, Box<ParsedExpr>),
+    EAbTwBaseBinary(EAbTwBaseBinary, Box<[ParsedExpr; 2]>),
+    EAbTwMultiDef(Label, Label, Vec<(Vec<usize>, ParsedExpr)>),
+    EAbTwMultiOp(Box<EAbTwMultiOp>, Box<ParsedExpr>),
+    EAbTwMultiExtend(Label, Vec<usize>, Box<[ParsedExpr; 2]>),
+    EAbTwMultiExternal(Box<[Label; 2]>, Box<[ParsedExpr; 2]>),
+    EAbTwMultiExternalIso(bool, Box<[Label; 2]>),
+    EAbTwMultiBaseMap(Box<[Label; 2]>, Box<ParsedExpr>),
+    EAbTwDef(Label, usize, Vec<ParsedExpr>),
+    EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
+    EAbTwDefTransfer(EAbTwDefTransferOp, Label, Box<ParsedExpr>, Option<Box<ParsedExpr>>),
+    EAbTwDefBinary(EAbTwDefPair, Box<[ParsedExpr; 2]>),
+    EAbTwTodaBase(Box<[ParsedExpr; 3]>),
+    EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
+    EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
+    EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
+    EAbTwMorseTransfer(bool, Box<[Label]>, Box<[ParsedExpr]>),
+    EAbTwMorseMap(crate::elementary_cochains::twisted_complex::morphisms::morse::Canonical, Label),
+    EAbTwFiberCanonical(crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical, Label),
+    EAbTwFiberGauge(Box<[Label; 2]>, Box<ParsedExpr>),
+    EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
+    EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
+    EAbEuler(Vec<usize>, Vec<usize>, bool),
+    EAbOperation(EAbUnary, Box<ParsedExpr>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -1117,6 +2279,10 @@ pub(crate) enum ExprForm {
     BpVPageOperation(Label, BpVPageOp, Box<ParsedExpr>),
     RvMinor(RvMatrixSpec, Vec<Generator>, Vec<Generator>),
     RvHasse(Vec<usize>, Box<ParsedExpr>),
+    RvHit(HitOperation, Box<ParsedExpr>),
+    RvHitInvariant(Vec<usize>, usize, usize),
+    RvHitInvariantQ(Box<ParsedExpr>),
+    RvSinger(SingerOutput, Vec<usize>, usize, usize),
     RvVanish(usize, Vec<usize>, Box<ParsedExpr>),
     RvInMinors(RvMatrixSpec, usize, Box<ParsedExpr>),
     RvIdeal(RvIdealOp, Label, Box<ParsedExpr>),
@@ -1325,6 +2491,77 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbTwPerturbation(Box<TwistedPerturbationSpec>),
+    EAbTwPerturbationData(Label),
+    EAbTwOctahedron(Box<TwistedOctahedronSpec>),
+    EAbTwOctReport(Label),
+    EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwExternal(Label, [Label; 2]),
+    EAbTwKunneth(Box<EAbTwSpec>),
+    EAbTwMorse(Label, Label, Vec<(usize, usize)>),
+    EAbTwMorseData(Label),
+    EAbTwFiber(Label, Box<ParsedExpr>),
+    EAbTwFiberTriangle(Box<EAbTwSpec>),
+    EAbTwFiltration(Label, Label, Vec<usize>),
+    EAbTwTopProfile(Box<EAbTwSpec>),
+    EAbTwTopWitness(Label, Box<ParsedExpr>),
+    EAbTwDims(Box<EAbTwSpec>, Option<usize>),
+    EAbTwDefTransferCompare(Label, Box<ParsedExpr>),
+    EAbTwGaugeTransportWitness(EAbTwGaugeTransportOp, Option<Label>, Box<[ParsedExpr]>),
+    EAbTwGaugeWitness(Box<[ParsedExpr; 2]>),
+    EAbTwMonomialBase(Label, Vec<usize>, Vec<Vec<usize>>),
+    EAbTwBaseData(Box<ParsedExpr>),
+    EAbTwMonomialData(Label),
+    EAbTwMonomialProduct(Label, Vec<usize>, Vec<usize>),
+    EAbTwMultiNext(Vec<usize>, Box<ParsedExpr>),
+    EAbTwMultiModel(Label, Box<ParsedExpr>),
+    EAbTwDefNext(Box<ParsedExpr>),
+    EAbTwDefModel(Label, Box<ParsedExpr>),
+    EAbTwTodaData(Box<[ParsedExpr; 3]>),
+    EAbTwTodaWitness(Box<[ParsedExpr; 4]>),
+    EAbTwExtDims(Box<EAbTwHomSpec>),
+    EAbDefObject(Label, Box<ParsedExpr>),
+    EAbDefDims(Box<EAbTwHomSpec>, Option<usize>),
+    DicksonMargDims(Vec<usize>, usize, usize),
+    DicksonMargWitness(usize, Box<ParsedExpr>),
+    EAbMapData(Box<EAbMapSpec>),
+    EAbParabolic(Vec<usize>, usize, usize),
+    EAbParabolicWitness(Box<ParsedExpr>),
+    EAbEssentialDims(Vec<usize>, usize, usize),
+    EAbEssentialWitness(Box<ParsedExpr>),
+    EAbKoszulPair(Label, Box<[Vec<usize>; 3]>, Box<ParsedExpr>),
+    EAbBiDims(Box<EAbBiSpec>),
+    EAbBiWitness(Box<EAbBiSpec>, usize),
+    EAbBiTransgression(Label, Box<ParsedExpr>),
+    EAbTwPageDims(Box<EAbTwPageSpec>),
+    EAbTwPageMapWitness(Box<EAbTwPageMapSpec>, Box<[ParsedExpr; 2]>),
+    EAbTwPageHomotopy(Box<(EAbTwPageMapSpec, i128, i128)>, Box<[ParsedExpr; 4]>),
+    EAbTwAbutment(Box<EAbTwSpec>),
+    EAbTwHiddenReport(Box<ParsedExpr>),
+    EAbTwPageWitness(Box<ParsedExpr>),
+    EAbTwObstruction(Label, usize, Box<ParsedExpr>),
+    EAbHDims(Vec<usize>, usize, usize),
+    EAbSphereReport(ParsedSphereGrade, bool),
+    DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
+    PlumbForm(Label),
+    PlumbClass(Label, Vec<i128>),
+    PlumbSublevel(Label, i128, Vec<i128>),
+    PlumbBarcode(Label, i128, Vec<i128>),
+    PlumbInvolutiveBarcode(Label, usize, i128, Vec<i128>),
+    PlumbSpectral(Label, Option<usize>, usize, i128, Vec<i128>),
+    PlumbJoinWitness {
+        name: Label,
+        copies: usize,
+        layers: usize,
+        height: i128,
+        grade: PlumbPageGrade,
+        index: usize,
+        characteristic: Vec<i128>,
+    },
+    PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbBorelTransfer(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbTate(Box<PlumbBorelSpec<i128>>, Option<usize>),
+    PlumbTateLocalization(Box<PlumbBorelSpec<i128>>, Option<usize>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -1650,6 +2887,8 @@ pub(crate) enum StatementForm {
     BpTripleContains(Box<[ParsedExpr; 2]>),
     BpTripleSize(ParsedExpr),
     ExtDimension(usize, usize),
+    SingerGauge(usize, usize, bool),
+    SingerJointGauge(usize, usize, bool),
     MExtDimension(MotivicGrade),
     RMExtDimension(MotivicGrade),
     RealRhoDimension(real_rho::Grade),
@@ -1688,6 +2927,22 @@ pub(crate) enum StatementForm {
     RvHochster(Label, Vec<usize>, i64),
     RvBetti(RvGradeSpec),
     RvMinors(RvMatrixSpec, usize),
+    RvHitDimension(Vec<usize>, usize),
+    RvHitInvariants(Vec<usize>, usize),
+    RvHitInvariantKameko(Vec<usize>, usize),
+    RvKamekoRank(Vec<usize>, usize),
+    RvSingerData(Vec<usize>, usize),
+    RvSingerSq0Data(Vec<usize>, usize, usize),
+    SingerHochDims(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
+    SingerHHMasseyChoice(Box<[ParsedExpr; 4]>),
+    SingerHochTowerData(Box<ParsedExpr>),
+    SingerHochPageDims(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
+    SingerHHWindowData(singer_relative::Grade),
+    SingerIndecomposables(usize, usize),
+    SingerRepairData(Box<[ParsedExpr; 4]>),
+    SingerQuarticDistribution(Box<[ParsedExpr; 4]>),
+    SingerQuarticWitness(i128, Box<[ParsedExpr; 5]>),
+    SingerHigherLocus(Option<Box<ParsedExpr>>, Box<[ParsedExpr]>),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -2306,6 +3561,16 @@ impl<'src> Parser<'src> {
     fn exponents(&mut self) -> Result<Vec<usize>> {
         self.expect(Token::LBracket)?;
         self.unsigned_list(Token::RBracket)
+    }
+
+    fn hit_basis_index(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let selected = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let degree = self.number()?.0;
+        self.expect(Token::Comma)?;
+        let index = self.number()?.0;
+        self.expect(Token::RBracket)?;
+        Ok((selected, degree, index))
     }
 
     fn unsigned_list(&mut self, closing: Token<'src>) -> Result<Vec<usize>> {
@@ -15251,6 +16516,468 @@ impl<'src> Parser<'src> {
     pub(crate) fn statement(&mut self) -> Result<Option<Statement>> {
         let span = self.span();
         let kind = match self.token() {
+            Token::Word("plumbing") => {
+                self.advance()?;
+                let name = self.label()?;
+                let weights = self.plumbing_vector("vertex weight")?;
+                StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
+            }
+            Token::Word("dicksonMargolis") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, k, degree) = self.dickson_margolis_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::DicksonMargDims(indices, k, degree)
+            }
+            Token::Word("dicksonMargolisWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let k = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                StatementForm::DicksonMargWitness(k, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabParabolic") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbParabolic(indices, degree, twist)
+            }
+            Token::Word("eabParabolicWitness") => {
+                self.advance()?;
+                StatementForm::EAbParabolicWitness(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabEssential") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbEssentialDims(indices, degree, twist)
+            }
+            Token::Word("eabEssentialWitness") => {
+                self.advance()?;
+                StatementForm::EAbEssentialWitness(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word(name @ ("eabSphereDims" | "eabSphereGysin")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_sphere_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbSphereReport(spec, name == "eabSphereGysin")
+            }
+            Token::Word("eabKoszulPair") => {
+                self.advance()?;
+                let name = self.label()?;
+                let labels = self.exponents()?;
+                self.expect(Token::LBrace)?;
+                let left = self.unsigned_list(Token::RBrace)?;
+                self.expect(Token::LBrace)?;
+                let right = self.unsigned_list(Token::RBrace)?;
+                let filler = Box::new(self.paren_expr(0)?);
+                StatementForm::EAbKoszulPair(name, Box::new([labels, left, right]), filler)
+            }
+            Token::Word(command @ ("eabBiDims" | "eabBiWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_bi_spec()?);
+                let form = if command == "eabBiWitness" {
+                    self.expect(Token::Comma)?;
+                    StatementForm::EAbBiWitness(spec, self.number()?.0)
+                } else {
+                    StatementForm::EAbBiDims(spec)
+                };
+                self.expect(Token::RBracket)?;
+                form
+            }
+            Token::Word("eabBiTransgression") => {
+                self.advance()?;
+                let (pair, input) = self.eab_bi_transgression_input(0)?;
+                StatementForm::EAbBiTransgression(pair, Box::new(input))
+            }
+            Token::Word("eabTwAbutment") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwAbutment(Box::new(spec))
+            }
+            Token::Word("eabTwHiddenExtension") => {
+                self.advance()?;
+                StatementForm::EAbTwHiddenReport(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwPageDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageDims(Box::new(spec))
+            }
+            Token::Word("eabTwPageWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwPageWitness(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwPageMapWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_page_map_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageMapWitness(spec, Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwPageHomotopy") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_map_spec()?;
+                self.expect(Token::Comma)?;
+                let r = self.signed_wide("a positive page number", "page number")?;
+                self.expect(Token::Comma)?;
+                let p = self.signed_wide("a signed filtration column", "filtration column")?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageHomotopy(Box::new((spec, r, p)), Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwObstruction") => {
+                self.advance()?;
+                let (name, level) = self.eab_tw_obstruction_address()?;
+                StatementForm::EAbTwObstruction(name, level, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabHDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbHDims(indices, degree, twist)
+            }
+            Token::Word("eabMapData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_map_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbMapData(Box::new(spec))
+            }
+            Token::Word("eabTwFiltration") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let complex = self.label()?;
+                self.expect(Token::RParen)?;
+                self.expect(Token::LBrace)?;
+                let levels = self.unsigned_list(Token::RBrace)?;
+                StatementForm::EAbTwFiltration(name, complex, levels)
+            }
+            Token::Word("eabTwTopProfile") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwTopProfile(spec)
+            }
+            Token::Word("eabTwTopWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwTopWitness(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwExternal") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let left = self.label()?;
+                self.expect(Token::Comma)?;
+                let right = self.label()?;
+                self.expect(Token::RParen)?;
+                StatementForm::EAbTwExternal(name, [left, right])
+            }
+            Token::Word("eabTwKunneth") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwKunneth(spec)
+            }
+            Token::Word("eabTwisted") => {
+                self.advance()?;
+                StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
+            }
+            Token::Word("eabTwDefTransferCompare") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwDefTransferCompare(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word(command @ ("eabTwGaugeTransferCompositionWitness" | "eabTwGaugeTransferLiftWitness"
+                | "eabTwGaugeLiftTransferWitness" | "eabTwGaugeHomotopyWitness")) => {
+                use EAbTwGaugeTransportOp::*;
+                let op = match command {
+                    "eabTwGaugeTransferCompositionWitness" => Composition,
+                    "eabTwGaugeTransferLiftWitness" => TransferLift,
+                    "eabTwGaugeLiftTransferWitness" => LiftTransfer,
+                    _ => Homotopy,
+                };
+                self.advance()?;
+                let (name, _) = self.eab_tw_gauge_transport_address(op, true)?;
+                let inputs = self.eab_tw_gauge_transport_operands(op, 0)?;
+                StatementForm::EAbTwGaugeTransportWitness(op, name, inputs)
+            }
+            Token::Word("eabTwGaugeWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwGaugeWitness(Box::new(self.paren_pair(0)?))
+            }
+            Token::Word("eabTwMonomialBase") => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_MAXIMA;
+                self.advance()?;
+                let name = self.label()?;
+                let characters = self.eab_tw_multi_exponent()?;
+                self.expect(Token::LBrace)?;
+                let mut maxima = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if maxima.len() == MAX_MAXIMA {
+                            return Err(Error::new(name.span, "too many maximal exponent vectors"));
+                        }
+                        maxima.push(self.eab_tw_multi_exponent()?);
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                StatementForm::EAbTwMonomialBase(name, characters, maxima)
+            }
+            Token::Word("eabTwBaseData") => {
+                self.advance()?;
+                StatementForm::EAbTwBaseData(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwMonomialData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwMonomialData(name)
+            }
+            Token::Word("eabTwMonomialProduct") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                let first = self.eab_tw_multi_exponent()?;
+                let second = self.eab_tw_multi_exponent()?;
+                StatementForm::EAbTwMonomialProduct(name, first, second)
+            }
+            Token::Word("eabTwMultiNext") => {
+                self.advance()?;
+                let powers = self.eab_tw_multi_exponent()?;
+                StatementForm::EAbTwMultiNext(powers, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwMultiModel") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwMultiModel(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwDefNext") => {
+                self.advance()?;
+                StatementForm::EAbTwDefNext(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwDefObject") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbDefObject(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word(name @ ("eabDefDims" | "eabDefWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_hom_spec()?;
+                let index = if name == "eabDefWitness" {
+                    self.expect(Token::Comma)?;
+                    Some(self.number()?.0)
+                } else {
+                    None
+                };
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbDefDims(Box::new(spec), index)
+            }
+            Token::Word("eabTwDefModel") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwDefModel(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwTodaData") => {
+                self.advance()?;
+                StatementForm::EAbTwTodaData(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwTodaWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwTodaWitness(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwExtDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_hom_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwExtDims(Box::new(spec))
+            }
+            Token::Word("eabTwOctahedron") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LBracket)?;
+                let composite = self.label()?;
+                self.expect(Token::Comma)?;
+                let nested = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LParen)?;
+                let first = self.label()?;
+                self.expect(Token::Comma)?;
+                let second = self.label()?;
+                self.expect(Token::RParen)?;
+                StatementForm::EAbTwOctahedron(Box::new(TwistedOctahedronSpec {
+                    name, composite, nested, first, second,
+                }))
+            }
+            Token::Word("eabTwOctReport") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwOctReport(name)
+            }
+            Token::Word(command @ ("eabTwPerturb" | "eabTwPerturbInverse")) => {
+                self.advance()?;
+                StatementForm::EAbTwPerturbation(Box::new(
+                    self.eab_tw_perturbation(command == "eabTwPerturbInverse")?,
+                ))
+            }
+            Token::Word("eabTwPerturbData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPerturbationData(name)
+            }
+            Token::Word("eabTwMorse") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let source = self.label()?;
+                self.expect(Token::RParen)?;
+                self.expect(Token::LBrace)?;
+                let matching = self.eab_morse_matching()?;
+                StatementForm::EAbTwMorse(name, source, matching)
+            }
+            Token::Word("eabTwMorseData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwMorseData(name)
+            }
+            Token::Word("eabTwFiber") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwFiber(name, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwFiberTriangle") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwFiberTriangle(spec)
+            }
+            Token::Word(name @ ("eabTwDims" | "eabTwWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                let index = if name == "eabTwWitness" {
+                    self.expect(Token::Comma)?;
+                    Some(self.number()?.0)
+                } else {
+                    None
+                };
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwDims(spec, index)
+            }
+            Token::Word("plumbForm") => {
+                self.advance()?;
+                StatementForm::PlumbForm(self.plumbing_name()?)
+            }
+            Token::Word("plumbClass") => {
+                self.advance()?;
+                let name = self.plumbing_name()?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbClass(name, characteristic)
+            }
+            Token::Word(command @ ("plumbSublevel" | "plumbBarcode")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::Comma)?;
+                let level = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                if command == "plumbBarcode" {
+                    StatementForm::PlumbBarcode(name, level, characteristic)
+                } else {
+                    StatementForm::PlumbSublevel(name, level, characteristic)
+                }
+            }
+            Token::Word("plumbJoinSpectral") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (name, copies, layers, height) = self.plumbing_join_parameters()?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbSpectral(name, Some(copies), layers, height, characteristic)
+            }
+            Token::Word(name @ ("plumbBorelTransfer" | "plumbBorelNormWitness")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_borel(name == "plumbBorelNormWitness")?;
+                StatementForm::PlumbBorelTransfer(Box::new(spec), index)
+            }
+            Token::Word(name @ ("plumbBorelZ" | "plumbBorelWitness")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_borel(name == "plumbBorelWitness")?;
+                StatementForm::PlumbBorel(Box::new(spec), index)
+            }
+            Token::Word(name @ ("plumbTateZ" | "plumbTateWitness")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_tate(name == "plumbTateWitness")?;
+                StatementForm::PlumbTate(Box::new(spec), index)
+            }
+            Token::Word(name @ ("plumbTateLocalization" | "plumbTateContract")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_tate(name == "plumbTateContract")?;
+                StatementForm::PlumbTateLocalization(Box::new(spec), index)
+            }
+            Token::Word("plumbJoinWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (name, copies, layers, height) = self.plumbing_join_parameters()?;
+                let grade = self.plumbing_page_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbJoinWitness {
+                    name,
+                    copies,
+                    layers,
+                    height,
+                    grade,
+                    index,
+                    characteristic,
+                }
+            }
+            Token::Word(command @ ("plumbInvolutiveBarcode" | "plumbSpectral")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (name, layers, level) = self.plumbing_layered_parameters()?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                if command == "plumbSpectral" {
+                    StatementForm::PlumbSpectral(name, None, layers, level, characteristic)
+                } else {
+                    StatementForm::PlumbInvolutiveBarcode(name, layers, level, characteristic)
+                }
+            }
             Token::Word(command @ ("shkuranishi" | "shkuranishiEq" | "shkuranishiDims")) => {
                 self.sheaf_kuranishi_statement(command)?
             }
@@ -18098,6 +19825,20 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::ExtDimension(s, t)
             }
+            Token::Word(command @ ("singerGauge" | "singerGaugeWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (rank, degree) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerGauge(rank, degree, command == "singerGaugeWitness")
+            }
+            Token::Word(command @ ("singerJointGauge" | "singerJointWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (rank, degree) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerJointGauge(rank, degree, command == "singerJointWitness")
+            }
             Token::Word("extandim") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -18964,6 +20705,94 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
+            Token::Word(command @ ("singerHigherLocus" | "singerHigherChoice")) => {
+                use crate::rv_poly::hit::transfer::domain::coherence::higher::locus;
+                self.advance()?;
+                self.expect(Token::LParen)?;
+                let candidate = if command == "singerHigherChoice" {
+                    let candidate = self.expr(1)?;
+                    self.expect(Token::Comma)?;
+                    Some(Box::new(candidate))
+                } else {
+                    None
+                };
+                let arguments = self.singer_higher_arguments(0, span, command)?;
+                locus::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                StatementForm::SingerHigherLocus(candidate, arguments)
+            }
+            Token::Word("singerRepairData") => {
+                self.advance()?;
+                StatementForm::SingerRepairData(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("singerQuarticDistribution") => {
+                self.advance()?;
+                StatementForm::SingerQuarticDistribution(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("singerQuarticWitness") => {
+                self.advance()?;
+                let index = self.singer_quartic_index()?;
+                StatementForm::SingerQuarticWitness(index, Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("singerHochTowerData") => {
+                self.advance()?;
+                StatementForm::SingerHochTowerData(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("singerHochPageDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let grade = self.singer_hoch_page_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerHochPageDims(grade)
+            }
+            Token::Word("singerHHMasseyChoice") => {
+                self.advance()?;
+                StatementForm::SingerHHMasseyChoice(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("singerHHWindowData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let grade = self.singer_relative_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerHHWindowData(grade)
+            }
+            Token::Word("singerHochDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let grade = self.singer_hoch_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerHochDims(grade)
+            }
+            Token::Word("singerIndecomposables") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (rank, degree) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerIndecomposables(rank, degree)
+            }
+            Token::Word("rvSingerSq0Data") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (selected, degree, index) = self.hit_basis_index()?;
+                StatementForm::RvSingerSq0Data(selected, degree, index)
+            }
+            Token::Word(
+                command @ ("rvHitDimension" | "rvKamekoRank" | "rvHitInvariants" | "rvHitInvariantKameko" | "rvSingerData"),
+            ) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let degree = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                match command {
+                    "rvHitDimension" => StatementForm::RvHitDimension(indices, degree),
+                    "rvKamekoRank" => StatementForm::RvKamekoRank(indices, degree),
+                    "rvHitInvariants" => StatementForm::RvHitInvariants(indices, degree),
+                    "rvHitInvariantKameko" => StatementForm::RvHitInvariantKameko(indices, degree),
+                    "rvSingerData" => StatementForm::RvSingerData(indices, degree),
+                    _ => unreachable!(),
+                }
+            }
             Token::Word("rvminors") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -19145,6 +20974,53 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let (n, s, t) = self.profile_bidegree()?;
         Ok((p, n, s, t))
+    }
+
+    fn singer_hoch_page_grade(
+        &mut self,
+    ) -> Result<crate::rv_poly::hit::transfer::domain::hochschild::page::Grade> {
+        use crate::rv_poly::hit::transfer::domain::hochschild;
+        let (rank, stem) = self.bidegree()?;
+        self.expect(Token::Comma)?;
+        let (shift, r) = self.bidegree()?;
+        self.expect(Token::Comma)?;
+        let (arity, p) = self.bidegree()?;
+        Ok(hochschild::page::Grade {
+            chain: hochschild::Grade {
+                rank,
+                stem,
+                shift,
+                arity,
+            },
+            r,
+            p,
+        })
+    }
+
+    fn singer_hoch_grade(
+        &mut self,
+    ) -> Result<crate::rv_poly::hit::transfer::domain::hochschild::Grade> {
+        let (rank, stem) = self.bidegree()?;
+        self.expect(Token::Comma)?;
+        let (shift, arity) = self.bidegree()?;
+        Ok(crate::rv_poly::hit::transfer::domain::hochschild::Grade {
+            rank,
+            stem,
+            shift,
+            arity,
+        })
+    }
+
+    fn singer_relative_grade(&mut self) -> Result<singer_relative::Grade> {
+        use singer_relative::{Grade, Window};
+        let (rank, stem) = self.bidegree()?;
+        let small = Window { rank, stem };
+        self.expect(Token::Comma)?;
+        let (rank, stem) = self.bidegree()?;
+        let large = Window { rank, stem };
+        self.expect(Token::Comma)?;
+        let (shift, arity) = self.bidegree()?;
+        Grade::new(small, large, shift, arity)
     }
 
     fn bidegree(&mut self) -> Result<(usize, usize)> {
@@ -19936,6 +21812,120 @@ impl<'src> Parser<'src> {
             let modulus = self.number()?.0;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::CurveDiff(family, cover, modulus), 0);
+        }
+        if matches!(name.text.as_str(), "EAbSphereH" | "EAbSphereCochain")
+            && self.eat(Token::LParen)?
+        {
+            let spec = self.eab_sphere_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbSphere(spec, name.text == "EAbSphereH"), 0);
+        }
+        if name.text == "EAbH" && self.eat(Token::LParen)? {
+            let (indices, degree, twist) = self.eab_h_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbH(indices, degree, twist), 0);
+        }
+        if name.text == "EAbMap" && self.eat(Token::LParen)? {
+            let spec = self.eab_map_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbMap(Box::new(spec)), 0);
+        }
+        if matches!(name.text.as_str(), "EAbBiH" | "EAbBiCochain") && self.eat(Token::LParen)? {
+            let spec = Box::new(self.eab_bi_spec()?);
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbBi(spec, name.text == "EAbBiH"), 0);
+        }
+        if name.text == "EAbTwPage" && self.eat(Token::LParen)? {
+            let spec = self.eab_tw_page_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwPage(Box::new(spec)), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwSliceH" | "EAbTwSliceCochain") && self.eat(Token::LParen)? {
+            let filter = self.label()?;
+            self.expect(Token::Comma)?;
+            let (level, _) = self.number()?;
+            self.expect(Token::Comma)?;
+            let (degree, twist) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            let spec = EAbTwSliceSpec { name: filter, level, degree, twist };
+            return ty(span, TypeForm::EAbTwSlice(Box::new(spec), name.text == "EAbTwSliceH"), 0);
+        }
+        if name.text == "EAbTwGauge" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let (character, order) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwGauge(object, character, order), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwBasePoly" | "EAbTwBaseMap") && self.eat(Token::LParen)? {
+            let base = self.label()?;
+            self.expect(Token::Comma)?;
+            let form = if name.text == "EAbTwBasePoly" {
+                TypeForm::EAbTwBasePoly(base, self.number()?.0)
+            } else {
+                TypeForm::EAbTwBaseMap(base, self.label()?)
+            };
+            self.expect(Token::RParen)?;
+            return ty(span, form, 0);
+        }
+        if name.text == "EAbTwMultiDef" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let base = self.label()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwMultiDef(object, base), 0);
+        }
+        if name.text == "EAbTwDef" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let (character, order) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwDef(object, character, order), 0);
+        }
+        if matches!(name.text.as_str(), "EAbDefHom" | "EAbDefExt") && self.eat(Token::LParen)? {
+            let spec = self.eab_tw_hom_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(
+                span,
+                TypeForm::EAbDefHom(Box::new(spec), name.text == "EAbDefExt"),
+                0,
+            );
+        }
+        if matches!(name.text.as_str(), "EAbTwHom" | "EAbTwExt") && self.eat(Token::LParen)? {
+            let spec = self.eab_tw_hom_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwHom(Box::new(spec), name.text == "EAbTwExt"), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwH" | "EAbTwCochain") && self.eat(Token::LParen)? {
+            let spec = Box::new(self.eab_tw_spec()?);
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTw(spec, name.text == "EAbTwH"), 0);
+        }
+        if name.text == "EAbCochain" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (degree, twist) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbCochain(indices, degree, twist), 0);
+        }
+        if name.text == "DicksonMarg" && self.eat(Token::LParen)? {
+            let (indices, k, degree) = self.dickson_margolis_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::DicksonMarg(indices, k, degree), 0);
+        }
+        if name.text == "ParDickson" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (chi, degree) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::ParDickson(indices, chi, degree), 0);
+        }
+        if name.text == "Dickson" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (degree, _) = self.number()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::Dickson(indices, degree), 0);
         }
         if name.text == "RVPoly" && self.eat(Token::LParen)? {
             let selected = self.exponents()?;
@@ -20914,9 +22904,24 @@ impl<'src> Parser<'src> {
             };
             return ty(span, kind, 0);
         }
+        if name.text == "SingerHochPage" && self.eat(Token::LParen)? {
+            let grade = self.singer_hoch_page_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::SingerHochPage(grade), 0);
+        }
+        if name.text == "SingerRelHH" && self.eat(Token::LParen)? {
+            let grade = self.singer_relative_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::SingerRelHH(grade), 0);
+        }
+        if matches!(name.text.as_str(), "SingerHoch" | "SingerHH") && self.eat(Token::LParen)? {
+            let grade = self.singer_hoch_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::SingerHoch(grade, name.text == "SingerHH"), 0);
+        }
         if matches!(
             name.text.as_str(),
-            "A" | "Bar" | "H2" | "H" | "Susp" | "Stable" | "Cobar" | "Ext"
+            "A" | "Bar" | "H2" | "H" | "Susp" | "Stable" | "Cobar" | "Ext" | "Singer"
         ) && self.eat(Token::LParen)?
         {
             let (kind, depth) = if matches!(name.text.as_str(), "A" | "Bar" | "H2") {
@@ -20927,10 +22932,11 @@ impl<'src> Parser<'src> {
                     _ => TypeForm::Operations(degree),
                 };
                 (kind, 0)
-            } else if matches!(name.text.as_str(), "Cobar" | "Ext") {
+            } else if matches!(name.text.as_str(), "Cobar" | "Ext" | "Singer") {
                 let (s, t) = self.bidegree()?;
                 let kind = match name.text.as_str() {
                     "Cobar" => TypeForm::Cobar(s, t),
+                    "Singer" => TypeForm::Singer(s, t),
                     _ => TypeForm::Ext(s, t),
                 };
                 (kind, 0)
@@ -21005,6 +23011,30 @@ impl<'src> Parser<'src> {
             head = expr(span, ExprForm::Call(Box::new(head), Box::new(arg)), depth)?;
         }
         Ok(head)
+    }
+
+    fn singer_higher_arguments(
+        &mut self,
+        nest: usize,
+        span: Span,
+        name: &str,
+    ) -> Result<Box<[ParsedExpr]>> {
+        use crate::rv_poly::hit::transfer::domain::coherence::higher::MAX_ARITY;
+        let mut arguments = Vec::new();
+        while self.token() != Token::RParen {
+            if arguments.len() == MAX_ARITY {
+                return Err(Error::new(
+                    span,
+                    format!("{} accepts at most {} inputs", name, MAX_ARITY),
+                ));
+            }
+            arguments.push(self.expr(nest + 1)?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RParen)?;
+        Ok(arguments.into_boxed_slice())
     }
 
     fn arguments(&mut self, nest: usize) -> Result<Vec<ParsedExpr>> {
@@ -21840,6 +23870,54 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::RvTorGenerator(grade, index, at), 0);
                 }
+                if matches!((name.text.as_str(), self.token()),
+                    ("dicksonMilnor" | "dicksonMargolisGen" | "dicksonMargolisClass" | "dicksonMargolisPrimitive", Token::LBracket)
+                        | ("dicksonMargolisRep", Token::LParen)
+                ) {
+                    return self.dickson_margolis_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "parDicksonExpand" | "parDicksonMul" | "parDicksonTrace" | "parDicksonNorm",
+                        Token::LParen
+                    )
+                        | (
+                            "parDicksonMon"
+                                | "parDicksonRestrict"
+                                | "parDicksonDecompose"
+                                | "parDicksonIntegral"
+                                | "parDicksonOfClass"
+                                | "parDicksonBaseCoeff"
+                                | "parDicksonOrbitCoeff",
+                            Token::LBracket
+                        )
+                ) {
+                    return self.par_dickson_expression(&name.text, span, nest);
+                }
+                if name.text == "dicksonMon" && self.eat(Token::LBracket)? {
+                    let indices = self.exponents()?;
+                    self.expect(Token::RBracket)?;
+                    self.expect(Token::LBrace)?;
+                    let powers = self.unsigned_list(Token::RBrace)?;
+                    return expr(span, ExprForm::DicksonMonomial(indices, powers), 0);
+                }
+                if name.text == "dicksonMul" && self.token() == Token::LParen {
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(span, ExprForm::DicksonMul(Box::new(operands)), depth);
+                }
+                if let Some(operation) = DicksonUnary::from_name(&name.text) {
+                    if self.token() == Token::LParen {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::DicksonUnary(operation, Box::new(input)),
+                            depth,
+                        );
+                    }
+                }
                 if name.text == "rvmon" && self.eat(Token::LBracket)? {
                     let selected = self.exponents()?;
                     self.expect(Token::RBracket)?;
@@ -22219,6 +24297,53 @@ impl<'src> Parser<'src> {
                     let input = self.paren_expr(nest)?;
                     let depth = input.depth + 1;
                     return expr(span, ExprForm::RvHasse(orders, Box::new(input)), depth);
+                }
+                if matches!(name.text.as_str(), "rvHitNormal" | "rvKameko")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "rvHitNormal" {
+                        HitOperation::Normal
+                    } else {
+                        HitOperation::Kameko
+                    };
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::RvHit(operation, Box::new(input)), depth);
+                }
+                if name.text == "rvHitLift" && self.eat(Token::LBracket)? {
+                    let power = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::RvHit(HitOperation::Lift(power), Box::new(input)),
+                        depth,
+                    );
+                }
+                if name.text == "rvHitInvariant" && self.eat(Token::LBracket)? {
+                    let (selected, degree, index) = self.hit_basis_index()?;
+                    return expr(span, ExprForm::RvHitInvariant(selected, degree, index), 0);
+                }
+                if name.text == "rvHitInvariantQ" && self.token() == Token::LParen {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::RvHitInvariantQ(Box::new(input)), depth);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "rvSingerCobar" | "rvSingerExt" | "rvSingerSq0Image" | "rvSingerSq0Null"
+                ) && self.eat(Token::LBracket)?
+                {
+                    let output = match name.text.as_str() {
+                        "rvSingerCobar" => SingerOutput::Cobar,
+                        "rvSingerExt" => SingerOutput::Ext,
+                        "rvSingerSq0Image" => SingerOutput::Sq0Image,
+                        "rvSingerSq0Null" => SingerOutput::Sq0Null,
+                        _ => unreachable!(),
+                    };
+                    let (selected, degree, index) = self.hit_basis_index()?;
+                    return expr(span, ExprForm::RvSinger(output, selected, degree, index), 0);
                 }
                 if name.text == "rvVanish" && self.eat(Token::LBracket)? {
                     let (modulus, _) = self.number()?;
@@ -25355,6 +27480,308 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::ExtGenerator(s, t, index, at), 0);
                 }
+                if self.token() == Token::LParen {
+                    if let Some(operation) = SingerCupOp::from_name(&name.text) {
+                        return self.singer_cup(operation, span, nest);
+                    }
+                }
+                if matches!(name.text.as_str(), "singerHHMasseyCochain" | "singerHHMassey")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerHHMasseyCochain" {
+                        SingerHHMasseyOp::Cochain
+                    } else {
+                        SingerHHMasseyOp::Class
+                    };
+                    let args = self.paren_arguments::<3>(nest)?;
+                    let depth = args.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerHHMasseyOrigin(operation, Box::new(args)), depth);
+                }
+                if matches!(name.text.as_str(), "singerHHMasseyContains" | "singerHHMasseyLift")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerHHMasseyContains" {
+                        SingerHHMasseyOp::Contains
+                    } else {
+                        SingerHHMasseyOp::Lift
+                    };
+                    let args = self.paren_arguments::<4>(nest)?;
+                    let depth = args.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerHHMasseyCandidate(operation, Box::new(args)), depth);
+                }
+                if self.token() == Token::LParen {
+                    if let Some(operation) = SingerHochTowerOp::from_name(&name.text) {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::SingerHochTower(operation, Box::new(input)),
+                            depth,
+                        );
+                    }
+                }
+                if name.text == "singerHochPageGen" && self.eat(Token::LBracket)? {
+                    let grade = self.singer_hoch_page_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::SingerHochPageGenerator(grade, index, at), 0);
+                }
+                if name.text == "singerHochPageClass" && self.eat(Token::LBracket)? {
+                    let (r, p) = self.bidegree()?;
+                    self.expect(Token::RBracket)?;
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHochPageOperation(
+                            SingerHochPageOp::Class { r, p },
+                            Box::new(input),
+                        ),
+                        depth,
+                    );
+                }
+                if matches!(name.text.as_str(), "singerHochPageD" | "singerHochPageLift")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerHochPageD" {
+                        SingerHochPageOp::Differential
+                    } else {
+                        SingerHochPageOp::Lift
+                    };
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHochPageOperation(operation, Box::new(input)),
+                        depth,
+                    );
+                }
+                if matches!(name.text.as_str(), "singerHochGen" | "singerHHGen")
+                    && self.eat(Token::LBracket)?
+                {
+                    let grade = self.singer_hoch_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    let cohomology = name.text == "singerHHGen";
+                    return expr(
+                        span,
+                        ExprForm::SingerHochGenerator(grade, cohomology, index, at),
+                        0,
+                    );
+                }
+                if name.text == "singerHochTertiary" && self.eat(Token::LBracket)? {
+                    let (rank, stem) = self.bidegree()?;
+                    self.expect(Token::RBracket)?;
+                    let grade = crate::rv_poly::hit::transfer::domain::hochschild::Grade {
+                        rank,
+                        stem,
+                        shift: 1,
+                        arity: 3,
+                    };
+                    return expr(span, ExprForm::SingerHochTertiary(grade), 0);
+                }
+                if let Some(operation) =
+                    SingerHochOp::from_name(&name.text).filter(|_| self.token() == Token::LParen)
+                {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHochOperation(operation, Box::new(input)),
+                        depth,
+                    );
+                }
+                if name.text == "singerRelHHGen" && self.eat(Token::LBracket)? {
+                    let grade = self.singer_relative_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::SingerRelGenerator(grade, index, at), 0);
+                }
+                if let Some(operation) = SingerWindowOp::from_name(&name.text) {
+                    let relative_rep = matches!(operation, SingerWindowOp::RelativeRepresentative);
+                    let active = if relative_rep {
+                        self.token() == Token::LParen
+                    } else {
+                        self.eat(Token::LBracket)?
+                    };
+                    if active {
+                        let bound = if relative_rep {
+                            None
+                        } else {
+                            let (rank, stem) = self.bidegree()?;
+                            self.expect(Token::RBracket)?;
+                            Some(singer_relative::Window { rank, stem })
+                        };
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::SingerWindowOperation(operation, bound, Box::new(input)),
+                            depth,
+                        );
+                    }
+                }
+                if name.text == "singerGen" && self.eat(Token::LBracket)? {
+                    let (rank, degree) = self.bidegree()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::SingerGenerator(rank, degree, index, at), 0);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerAssociator" | "singerSecondary" | "singerCoherenceNull"
+                ) && self.token() == Token::LParen
+                {
+                    let operation = match name.text.as_str() {
+                        "singerAssociator" => SingerCoherence::Associator,
+                        "singerSecondary" => SingerCoherence::Secondary,
+                        _ => SingerCoherence::Null,
+                    };
+                    let arguments = self.paren_triple(nest)?;
+                    let depth = arguments
+                        .iter()
+                        .map(|argument| argument.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerCoherence(operation, Box::new(arguments)),
+                        depth,
+                    );
+                }
+                if name.text == "singerHigherContains" && self.eat(Token::LParen)? {
+                    use crate::rv_poly::hit::transfer::domain::coherence::higher::locus;
+                    let candidate = self.expr(nest + 1)?;
+                    self.expect(Token::Comma)?;
+                    let arguments =
+                        self.singer_higher_arguments(nest, span, "singerHigherContains")?;
+                    locus::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                    let depth = arguments
+                        .iter()
+                        .fold(candidate.depth, |depth, argument| depth.max(argument.depth))
+                        + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHigherContains(Box::new(candidate), arguments),
+                        depth,
+                    );
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerHigherCobar" | "singerHigherClass" | "singerHigherNull"
+                ) && self.eat(Token::LParen)?
+                {
+                    use crate::rv_poly::hit::transfer::domain::coherence::higher;
+                    let operation = match name.text.as_str() {
+                        "singerHigherCobar" => SingerHigher::Cobar,
+                        "singerHigherClass" => SingerHigher::Class,
+                        _ => SingerHigher::Null,
+                    };
+                    let arguments = self.singer_higher_arguments(nest, span, operation.name())?;
+                    higher::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                    let depth = arguments
+                        .iter()
+                        .map(|argument| argument.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    return expr(span, ExprForm::SingerHigher(operation, arguments), depth);
+                }
+                if matches!(name.text.as_str(), "singerRepairedCobar" | "singerRepairedClass")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerRepairedCobar" {
+                        SingerRepaired::Cobar
+                    } else {
+                        SingerRepaired::Class
+                    };
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands.iter().map(|operand| operand.depth).max().unwrap_or(0) + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerRepaired(operation, Box::new(operands)),
+                        depth,
+                    );
+                }
+                if name.text == "singerQuarticCount" && self.token() == Token::LParen {
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands.iter().map(|operand| operand.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerQuarticCount(Box::new(operands)), depth);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerQuarticCobar" | "singerQuarticNull"
+                ) && self.token() == Token::LBracket
+                {
+                    let index = self.singer_quartic_index()?;
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands
+                        .iter()
+                        .map(|operand| operand.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    let null = name.text == "singerQuarticNull";
+                    return expr(
+                        span,
+                        ExprForm::SingerQuarticSelect(null, index, Box::new(operands)),
+                        depth,
+                    );
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerCommutator"
+                        | "singerSymmetryClass"
+                        | "singerSymmetryNull"
+                        | "singerSwapHomotopy"
+                ) && self.token() == Token::LParen
+                {
+                    let operation = match name.text.as_str() {
+                        "singerCommutator" => SingerSymmetry::Cobar,
+                        "singerSymmetryClass" => SingerSymmetry::Class,
+                        "singerSymmetryNull" => SingerSymmetry::Null,
+                        _ => SingerSymmetry::Swap,
+                    };
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerSymmetry(operation, Box::new(operands)),
+                        depth,
+                    );
+                }
+                if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
+                    && self.token() == Token::LParen
+                {
+                    let arguments = self.paren_pair(nest)?;
+                    let depth = arguments[0].depth.max(arguments[1].depth) + 1;
+                    let form = if name.text == "singerProduct" {
+                        ExprForm::SingerProduct(Box::new(arguments))
+                    } else {
+                        ExprForm::SingerProductNull(Box::new(arguments))
+                    };
+                    return expr(span, form, depth);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerCobar" | "singerImage" | "singerSq0" | "singerIndecomposable"
+                ) && self.token() == Token::LParen
+                {
+                    let action = match name.text.as_str() {
+                        "singerCobar" => SingerUnary::Cobar,
+                        "singerImage" => SingerUnary::Image,
+                        "singerSq0" => SingerUnary::Sq0,
+                        _ => SingerUnary::Indecomposable,
+                    };
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::SingerUnary(action, Box::new(input)), depth);
+                }
                 if name.text == "extangen" && self.eat(Token::LBracket)? {
                     let (n, s, t) = self.profile_bidegree()?;
                     self.expect(Token::Comma)?;
@@ -25799,6 +28226,482 @@ impl<'src> Parser<'src> {
                     let q = self.signed_wide("a signed lens parameter", "lens parameter")?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::LensTv(rank, level, p, q), 0);
+                }
+                if name.text == "plumbCorrection" && self.token() == Token::LBracket {
+                    let plumbing = self.plumbing_name()?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    return expr(span, ExprForm::PlumbCorrection(plumbing, characteristic), 0);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZTerm" | "eabEulerZ" | "eabEulerDoubleNull", Token::LBracket)
+                        | ("eabZCoeff", Token::LBrace)
+                        | ("eabZD" | "eabZMod2", Token::LParen)
+                ) {
+                    return self.eab_expression(&name.text, span, nest);
+                }
+                if name.text == "eabParabolicGen" && self.eat(Token::LBracket)? {
+                    let (indices, degree, twist) = self.eab_h_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, _) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbParabolicGenerator(indices, degree, twist, index), 0);
+                }
+                if name.text == "eabIsParabolic" && self.token() == Token::LParen {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::EAbIsParabolic(Box::new(input)), depth);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabEssentialGen", Token::LBracket)
+                        | ("eabIsEssential" | "eabDicksonQuotient", Token::LParen)
+                ) {
+                    return self.eab_essential_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabTwFiberProjection" | "eabTwFiberInclusion" | "eabTwFiberHomotopy"
+                            | "eabTwFiberLift" | "eabTwFiberGauge",
+                        Token::LBracket
+                    )
+                ) {
+                    return self.eab_tw_fiber_expression(&name.text, span, nest);
+                }
+                if matches!(name.text.as_str(), "eabTwMorseTransfer" | "eabTwMorseCoherence")
+                    && self.eat(Token::LBracket)?
+                {
+                    return self.eab_tw_morse_transfer(&name.text, span, nest);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "eabTwMorseI" | "eabTwMorseP" | "eabTwMorseH"
+                ) && self.eat(Token::LBracket)?
+                {
+                    use crate::elementary_cochains::twisted_complex::morphisms::morse::Canonical;
+                    let kind = match name.text.as_str() {
+                        "eabTwMorseI" => Canonical::Inclusion,
+                        "eabTwMorseP" => Canonical::Projection,
+                        _ => Canonical::Homotopy,
+                    };
+                    let name = self.label()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbTwMorseMap(kind, name), 0);
+                }
+                if matches!(name.text.as_str(),
+                    "eabTwDefTransfer" | "eabTwDefTransferI" | "eabTwDefTransferP" | "eabTwDefTransferH"
+                    | "eabTwDefTransferCorrection" | "eabTwDefTransferNext")
+                    && self.token() == Token::LBracket
+                {
+                    return self.eab_tw_def_transfer(&name.text, span, nest);
+                }
+                if let Some(kind) = eab_tw_perturbation_arrow(&name.text) {
+                    if self.eat(Token::LBracket)? {
+                        let name = self.label()?;
+                        self.expect(Token::RBracket)?;
+                        return expr(span, ExprForm::EAbTwPerturbationMap(kind, name), 0);
+                    }
+                }
+                if self.token() == Token::LParen {
+                    use EAbTwHiddenOp as Hidden;
+                    let operation = match name.text.as_str() {
+                        "eabTwHiddenExtension" => Some(Hidden::Class),
+                        "eabTwHiddenLift" => Some(Hidden::Lift),
+                        "eabTwHiddenRawLift" => Some(Hidden::RawLift),
+                        "eabTwHiddenLowerLift" => Some(Hidden::LowerLift),
+                        "eabTwHiddenCompareNull" => Some(Hidden::CompareNull),
+                        "eabTwHiddenOrderNull" => Some(Hidden::OrderNull),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(span, ExprForm::EAbTwHidden(operation, Box::new(input)), depth);
+                    }
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwPageGen" | "eabTwPageClass", Token::LBracket)
+                        | ("eabTwPageRep" | "eabTwPageD", Token::LParen)
+                ) {
+                    return self.eab_tw_page_expression(&name.text, span, nest);
+                }
+                if name.text == "eabTwPageMap" && self.eat(Token::LBracket)? {
+                    let spec = Box::new(self.eab_tw_page_map_spec()?);
+                    self.expect(Token::RBracket)?;
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                    return expr(span, ExprForm::EAbTwPageMap(spec, Box::new(inputs)), depth);
+                }
+                if name.text == "eabTwObstructionLift" && self.token() == Token::LBracket {
+                    let (name, level) = self.eab_tw_obstruction_address()?;
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::EAbTwObstructionLift(name, level, Box::new(input)),
+                        depth,
+                    );
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabHGen" | "eabHScale" | "eabBockstein" | "eabBocksteinCochain", Token::LBracket)
+                        | ("eabZClass" | "eabZRep" | "eabZPrimitive", Token::LParen)
+                ) {
+                    return self.eab_h_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabSphereGen" | "eabSpherePack" | "eabSphereBaseOnly"
+                         | "eabSphereInclusion" | "eabSphereEulerBeforeNull", Token::LBracket)
+                    | ("eabSphereD" | "eabSphereClass" | "eabSphereRep" | "eabSpherePrimitive"
+                         | "eabSphereBase" | "eabSphereFiber" | "eabSphereIntegrate"
+                         | "eabSphereEulerAfterNull", Token::LParen)
+                ) {
+                    return self.eab_sphere_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZCup" | "eabHCup" | "eabCupSwapNull", Token::LParen)
+                ) {
+                    let operation = match name.text.as_str() {
+                        "eabZCup" => EAbCupOp::Raw,
+                        "eabHCup" => EAbCupOp::Cohomology,
+                        _ => EAbCupOp::SwapNull,
+                    };
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(span, ExprForm::EAbCup(operation, Box::new(operands)), depth);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZPull" | "eabHPull" | "eabPolyPull", Token::LBracket)
+                ) {
+                    return self.eab_pullback(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabMap" | "eabMapId" | "eabMapAt", Token::LBracket)
+                ) {
+                    return self.eab_map_literal(&name.text, span);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabMapCompose" | "eabMapHeap" | "eabMapInv" | "eabZPullAlong" | "eabHPullAlong",
+                        Token::LParen
+                    )
+                ) {
+                    return self.eab_map_operation(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabBiGen" | "eabBiTerm" | "eabBiGauge", Token::LBracket)
+                        | ("eabBiClass" | "eabBiRep" | "eabBiD", Token::LParen)
+                ) {
+                    return self.eab_bi_expression(&name.text, span, nest);
+                }
+                if self.token() == Token::LBracket {
+                    let operation = match name.text.as_str() {
+                        "eabBiLift" => Some(EAbBiTransgressionOp::Lift),
+                        "eabBiObstruction" => Some(EAbBiTransgressionOp::Obstruction),
+                        "eabBiObstructionReduce" => Some(EAbBiTransgressionOp::Reduce),
+                        "eabBiCanLift" => Some(EAbBiTransgressionOp::CanLift),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        let (pair, input) = self.eab_bi_transgression_input(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::EAbBiTransgression(operation, pair, Box::new(input)),
+                            depth,
+                        );
+                    }
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwGen" | "eabTwWitness" | "eabTwEmbed" | "eabTwComponent"
+                        | "eabTwCross" | "eabTwTorCycle" | "eabTwTorClass" | "eabTwTorPrimitive",
+                        Token::LBracket)
+                        | ("eabTwD" | "eabTwClass" | "eabTwRep" | "eabTwPrimitive", Token::LParen)
+                ) {
+                    return self.eab_tw_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwGaugeTransfer" | "eabTwGaugeLift" | "eabTwGaugeTransferComposition"
+                        | "eabTwGaugeTransferLift" | "eabTwGaugeLiftTransfer" | "eabTwGaugeHomotopyCoeff", Token::LBracket)
+                        | ("eabTwGaugeHomotopic", Token::LParen)
+                ) {
+                    return self.eab_tw_gauge_transport_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwGaugeCoeff", Token::LBracket)
+                        | ("eabTwGauge" | "eabTwGaugeId" | "eabTwGaugeSource" | "eabTwGaugeTarget"
+                            | "eabTwGaugeInverse" | "eabTwGaugeCompose" | "eabTwGaugeSolve"
+                            | "eabTwGaugeExists", Token::LParen)
+                ) {
+                    return self.eab_tw_gauge_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwBaseTerm" | "eabTwBaseVar" | "eabTwBaseMap" | "eabTwBaseId"
+                        | "eabTwBaseGet", Token::LBracket)
+                    | ("eabTwBaseInverse" | "eabTwBaseCompose" | "eabTwBaseSubstitute"
+                        | "eabTwBaseMul" | "eabTwMultiBaseChange", Token::LParen)
+                ) {
+                    return self.eab_tw_base_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwMultiExternal" | "eabTwMultiExternalIso" | "eabTwMultiExternalInverse"
+                        | "eabTwMultiBaseMap", Token::LBracket)
+                ) {
+                    return self.eab_tw_multi_external_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabTwMultiDef"
+                            | "eabTwMultiRestrict"
+                            | "eabTwMultiLift"
+                            | "eabTwMultiExtend"
+                            | "eabTwMultiSpecialize",
+                        Token::LBracket
+                    ) | (
+                        "eabTwMultiCoeff"
+                            | "eabTwMultiObstruction"
+                            | "eabTwMultiClass"
+                            | "eabTwMultiPrimitive",
+                        Token::LBrace
+                    )
+                ) {
+                    return self.eab_tw_multi_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabTwDef" | "eabTwDefCoeff" | "eabTwDefTruncate",
+                        Token::LBracket
+                    ) | (
+                        "eabTwDefObstruction"
+                            | "eabTwDefClass"
+                            | "eabTwDefPrimitive"
+                            | "eabTwDefLift"
+                            | "eabTwDefExtend"
+                            | "eabTwDefDifference"
+                            | "eabTwDefGauge",
+                        Token::LParen
+                    )
+                ) {
+                    return self.eab_tw_def_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "eabTwTodaBase"
+                        | "eabTwTodaContains"
+                        | "eabTwTodaU"
+                        | "eabTwTodaV"
+                        | "eabTwTodaNull"
+                ) && self.token() == Token::LParen
+                {
+                    return self.eab_tw_toda_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabDefId" | "eabDefGen" | "eabDefSeries" | "eabDefCoeff",
+                        Token::LBracket
+                    ) | (
+                        "eabDefCompose"
+                            | "eabDefD"
+                            | "eabDefClass"
+                            | "eabDefRep"
+                            | "eabDefPrimitive"
+                            | "eabDefMulT",
+                        Token::LParen
+                    )
+                ) {
+                    return self.eab_def_hom_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwHomId" | "eabTwHomEntry" | "eabTwHomGet" | "eabTwExtGen"
+                        | "eabTwHomExternal" | "eabTwHomBraid" | "eabTwHomAssociate"
+                        | "eabTwHomAssociateInverse", Token::LBracket)
+                        | ("eabTwHomD" | "eabTwHomPrimitive" | "eabTwExtClass" | "eabTwExtRep"
+                            | "eabTwHomCompose" | "eabTwExtCompose" | "eabTwHomAct" | "eabTwExtAct", Token::LParen)
+                ) {
+                    return self.eab_tw_hom_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwTopLift" | "eabTwTotalLift" | "eabTwTopSurvives" | "eabTwSliceComponent", Token::LBracket)
+                        | ("eabTwTopProject" | "eabTwSliceRep" | "eabTwSliceD" | "eabTwSliceClass", Token::LParen)
+                ) {
+                    return self.eab_tw_top_expression(&name.text, span, nest);
+                }
+                if self.token() == Token::LBracket {
+                    use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron::Arrow;
+                    let arrow = match name.text.as_str() {
+                        "eabTwOctU" => Some(Arrow::U),
+                        "eabTwOctV" => Some(Arrow::V),
+                        "eabTwOctH" => Some(Arrow::H),
+                        "eabTwOctR" => Some(Arrow::R),
+                        "eabTwOctI" => Some(Arrow::I),
+                        "eabTwOctS" => Some(Arrow::S),
+                        _ => None,
+                    };
+                    if let Some(arrow) = arrow {
+                        self.expect(Token::LBracket)?;
+                        let name = self.label()?;
+                        self.expect(Token::RBracket)?;
+                        return expr(span, ExprForm::EAbTwOctMap(arrow, name), 0);
+                    }
+                }
+                if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
+                    use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
+                    let plumbing = self.label()?;
+                    self.expect(Token::Comma)?;
+                    self.expect(Token::LBracket)?;
+                    let selected = self.plumbing_euler_list(
+                        Token::RBracket,
+                        MAX_VARIABLES,
+                        "selected variables",
+                    )?;
+                    self.expect(Token::Comma)?;
+                    let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    self.expect(Token::LBrace)?;
+                    let masks =
+                        self.plumbing_euler_list(Token::RBrace, MAX_MASKS, "character masks")?;
+                    return expr(
+                        span,
+                        ExprForm::PlumbEuler(plumbing, selected, height, characteristic, masks),
+                        0,
+                    );
+                }
+                if name.text == "plumbPersistentRank" && self.eat(Token::LBracket)? {
+                    let plumbing = self.label()?;
+                    self.expect(Token::Comma)?;
+                    let (degree, _) = self.number()?;
+                    self.expect(Token::Comma)?;
+                    let source = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::Comma)?;
+                    let target = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = ExprForm::PlumbPersistentRank(
+                        plumbing,
+                        degree,
+                        source,
+                        target,
+                        characteristic,
+                    );
+                    return expr(span, form, 0);
+                }
+                if name.text == "plumbInvolutiveRank" && self.eat(Token::LBracket)? {
+                    let plumbing = self.label()?;
+                    self.expect(Token::Comma)?;
+                    let (layers, _) = self.number()?;
+                    self.expect(Token::Comma)?;
+                    let degree =
+                        self.signed_wide("a signed plumbing degree", "plumbing involutive degree")?;
+                    self.expect(Token::Comma)?;
+                    let source = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::Comma)?;
+                    let target = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = ExprForm::PlumbInvolutiveRank(
+                        plumbing,
+                        layers,
+                        degree,
+                        source,
+                        target,
+                        characteristic,
+                    );
+                    return expr(span, form, 0);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "plumbPage"
+                        | "plumbDifferentialRank"
+                        | "plumbJoinPage"
+                        | "plumbJoinDifferentialRank"
+                ) && self.eat(Token::LBracket)?
+                {
+                    let (plumbing, copies, layers, height) = if matches!(
+                        name.text.as_str(),
+                        "plumbJoinPage" | "plumbJoinDifferentialRank"
+                    ) {
+                        let (plumbing, copies, layers, height) = self.plumbing_join_parameters()?;
+                        (plumbing, Some(copies), layers, height)
+                    } else {
+                        let (plumbing, layers, height) = self.plumbing_layered_parameters()?;
+                        (plumbing, None, layers, height)
+                    };
+                    let grade = self.plumbing_page_grade()?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = ExprForm::PlumbPage(
+                        plumbing,
+                        copies,
+                        layers,
+                        height,
+                        grade,
+                        matches!(
+                            name.text.as_str(),
+                            "plumbDifferentialRank" | "plumbJoinDifferentialRank"
+                        ),
+                        characteristic,
+                    );
+                    return expr(span, form, 0);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "plumbBorelInclusionEntry" | "plumbBorelTransferEntry"
+                ) && self.token() == Token::LBracket
+                {
+                    use crate::plumbing::borel::transfer::Direction;
+                    let (spec, [row, column]) = self.plumbing_borel_arguments()?;
+                    let direction = if name.text == "plumbBorelInclusionEntry" {
+                        Direction::Inclusion
+                    } else {
+                        Direction::Transfer
+                    };
+                    return expr(
+                        span,
+                        ExprForm::PlumbBorelTransferEntry(Box::new(spec), direction, row, column),
+                        0,
+                    );
+                }
+                if matches!(name.text.as_str(), "plumbBorelFreeRank" | "plumbBorelTorsionOrder")
+                    && self.token() == Token::LBracket
+                {
+                    let (spec, index) = self.plumbing_borel(name.text == "plumbBorelTorsionOrder")?;
+                    return expr(span, ExprForm::PlumbBorel(Box::new(spec), index), 0);
+                }
+                if name.text == "plumbTateRank" && self.token() == Token::LBracket {
+                    let (spec, _) = self.plumbing_tate(false)?;
+                    return expr(span, ExprForm::PlumbTateRank(Box::new(spec)), 0);
+                }
+                if matches!(name.text.as_str(), "plumbWeight" | "plumbSquare")
+                    && self.token() == Token::LBracket
+                {
+                    let plumbing = self.plumbing_name()?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = if name.text == "plumbWeight" {
+                        let point = self.plumbing_vector("lattice vector")?;
+                        ExprForm::PlumbWeight(plumbing, characteristic, point)
+                    } else {
+                        ExprForm::PlumbSquare(plumbing, characteristic)
+                    };
+                    return expr(span, form, 0);
                 }
                 if name.text == "rvWzwTV" && self.eat(Token::LBracket)? {
                     let (rank, level) = self.fusion_grade()?;
@@ -27148,6 +30051,186 @@ impl<'src> Parser<'src> {
         self.signed_list(Token::RBracket, expected, label)
     }
 
+    fn plumbing_name(&mut self) -> Result<Label> {
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        self.expect(Token::RBracket)?;
+        Ok(name)
+    }
+
+    fn plumbing_layered_parameters(&mut self) -> Result<(Label, usize, i128)> {
+        let name = self.label()?;
+        let (layers, height) = self.plumbing_layers_height()?;
+        Ok((name, layers, height))
+    }
+
+    fn plumbing_join_parameters(&mut self) -> Result<(Label, usize, usize, i128)> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (copies, _) = self.number()?;
+        let (layers, height) = self.plumbing_layers_height()?;
+        Ok((name, copies, layers, height))
+    }
+
+    fn plumbing_borel(&mut self, indexed: bool) -> Result<(PlumbBorelSpec, Option<usize>)> {
+        self.plumbing_resolution(indexed, "Borel", |parser| Ok(parser.number()?.0))
+    }
+
+    fn plumbing_tate(&mut self, indexed: bool) -> Result<(PlumbBorelSpec<i128>, Option<usize>)> {
+        self.plumbing_resolution(indexed, "Tate", |parser| {
+            parser.signed_wide("a signed Tate total degree", "plumbing Tate total degree")
+        })
+    }
+
+    fn plumbing_resolution<D>(
+        &mut self,
+        indexed: bool,
+        theory: &str,
+        degree: impl FnOnce(&mut Self) -> Result<D>,
+    ) -> Result<(PlumbBorelSpec<D>, Option<usize>)> {
+        if indexed {
+            let (spec, [index]) = self.plumbing_resolution_arguments(theory, degree)?;
+            Ok((spec, Some(index)))
+        } else {
+            let (spec, []) = self.plumbing_resolution_arguments(theory, degree)?;
+            Ok((spec, None))
+        }
+    }
+
+    fn plumbing_borel_arguments<const N: usize>(&mut self) -> Result<(PlumbBorelSpec, [usize; N])> {
+        self.plumbing_resolution_arguments("Borel", |parser| Ok(parser.number()?.0))
+    }
+
+    fn plumbing_resolution_arguments<D, const N: usize>(
+        &mut self,
+        theory: &str,
+        degree: impl FnOnce(&mut Self) -> Result<D>,
+    ) -> Result<(PlumbBorelSpec<D>, [usize; N])> {
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let copies = self.number()?.0;
+        self.expect(Token::Comma)?;
+        let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
+        self.expect(Token::Comma)?;
+        let degree = degree(self)?;
+        self.expect(Token::Comma)?;
+        let span = self.span();
+        let sign_label = format!("plumbing {theory} coefficient sign");
+        let sign = self.signed_wide(&format!("a {theory} coefficient sign"), &sign_label)?;
+        let twist = crate::plumbing::borel::Twist::new(sign)
+            .map_err(|_| Error::new(span, format!("{sign_label} must be 1 or -1")))?;
+        let mut indices = [0; N];
+        for index in &mut indices {
+            self.expect(Token::Comma)?;
+            *index = self.number()?.0;
+        }
+        self.expect(Token::RBracket)?;
+        let characteristic = self.plumbing_vector("characteristic vector")?;
+        Ok((
+            PlumbBorelSpec {
+                name,
+                copies,
+                height,
+                degree,
+                twist,
+                characteristic,
+            },
+            indices,
+        ))
+    }
+
+    fn plumbing_layers_height(&mut self) -> Result<(usize, i128)> {
+        self.expect(Token::Comma)?;
+        let (layers, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
+        Ok((layers, height))
+    }
+
+    fn plumbing_page_grade(&mut self) -> Result<PlumbPageGrade> {
+        self.expect(Token::Comma)?;
+        let (page, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let (layer, _) = self.number()?;
+        self.expect(Token::Comma)?;
+        let (degree, _) = self.number()?;
+        Ok(PlumbPageGrade {
+            page,
+            layer,
+            degree,
+        })
+    }
+
+    fn plumbing_euler_list(
+        &mut self,
+        closing: Token<'src>,
+        limit: usize,
+        label: &str,
+    ) -> Result<Vec<usize>> {
+        let mut entries = Vec::new();
+        while self.token() != closing {
+            if entries.len() == limit {
+                return Err(Error::new(
+                    self.span(),
+                    format!("plumbing Euler {label} exceed the limit of {limit} entries"),
+                ));
+            }
+            entries.push(self.number()?.0);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(closing)?;
+        Ok(entries)
+    }
+
+    fn plumbing_vector(&mut self, label: &str) -> Result<Vec<i128>> {
+        use crate::plumbing::MAX_RANK;
+        self.expect(Token::LBrace)?;
+        let label = format!("plumbing {label}");
+        let mut entries = Vec::new();
+        while self.token() != Token::RBrace {
+            if entries.len() == MAX_RANK {
+                return Err(Error::new(
+                    self.span(),
+                    format!("{label} exceeds the limit of {MAX_RANK} entries"),
+                ));
+            }
+            entries.push(self.signed_wide("a signed plumbing integer", &label)?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(entries)
+    }
+
+    fn plumbing_edges(&mut self) -> Result<Vec<[usize; 2]>> {
+        use crate::plumbing::MAX_RANK;
+        self.expect(Token::LBrace)?;
+        let mut edges = Vec::new();
+        while self.token() != Token::RBrace {
+            if edges.len() == MAX_RANK - 1 {
+                return Err(Error::new(
+                    self.span(),
+                    format!("plumbing exceeds the limit of {} edges", MAX_RANK - 1),
+                ));
+            }
+            self.expect(Token::LBrace)?;
+            let first = self.number()?.0;
+            self.expect(Token::Comma)?;
+            let second = self.number()?.0;
+            self.expect(Token::RBrace)?;
+            edges.push([first, second]);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(edges)
+    }
+
     fn signed_list(&mut self, end: Token<'src>, expected: &str, label: &str) -> Result<Vec<i128>> {
         let mut values = Vec::new();
         while self.token() != end {
@@ -27251,6 +30334,1294 @@ impl<'src> Parser<'src> {
         Ok(mu)
     }
 
+    fn singer_quartic_index(&mut self) -> Result<i128> {
+        self.expect(Token::LBracket)?;
+        let index = self.signed_wide("a signed quartic choice index", "quartic choice index")?;
+        self.expect(Token::RBracket)?;
+        Ok(index)
+    }
+
+    fn par_dickson_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = match name {
+            "parDicksonMon" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let (chi, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let powers = self.unsigned_list(Token::RBrace)?;
+                return expr(span, ExprForm::ParDicksonMonomial(indices, chi, powers), 0);
+            }
+            "parDicksonMul" => {
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::ParDicksonMul(Box::new(operands)), depth);
+            }
+            "parDicksonExpand" => ParDicksonOp::Expand,
+            "parDicksonTrace" => ParDicksonOp::Resolvent(ParDicksonResolvent::Trace),
+            "parDicksonNorm" => ParDicksonOp::Resolvent(ParDicksonResolvent::Norm),
+            _ => {
+                self.expect(Token::LBracket)?;
+                let (value, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                match name {
+                    "parDicksonDecompose" => ParDicksonOp::Decompose(value),
+                    "parDicksonRestrict" => ParDicksonOp::Restrict(value),
+                    "parDicksonIntegral" => ParDicksonOp::Integral(value),
+                    "parDicksonOfClass" => ParDicksonOp::OfClass(value),
+                    "parDicksonBaseCoeff" => {
+                        ParDicksonOp::Resolvent(ParDicksonResolvent::BaseCoefficient(value))
+                    }
+                    "parDicksonOrbitCoeff" => {
+                        ParDicksonOp::Resolvent(ParDicksonResolvent::OrbitCoefficient(value))
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::ParDicksonUnary(operation, Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_sphere_grade(&mut self) -> Result<ParsedSphereGrade> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let characters = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(ParsedSphereGrade { indices, characters, degree, twist })
+    }
+
+    fn eab_sphere_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use SphereOperation as Op;
+        let (operation, characters) = match name {
+            "eabSphereGen" | "eabSpherePack" => {
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_sphere_grade()?;
+                if name == "eabSphereGen" {
+                    self.expect(Token::Comma)?;
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbSphereGenerator(spec, index), 0);
+                }
+                self.expect(Token::RBracket)?;
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::EAbSpherePack(spec, Box::new(operands)), depth);
+            }
+            "eabSphereBaseOnly" | "eabSphereInclusion" | "eabSphereEulerBeforeNull" => {
+                let operation = match name {
+                    "eabSphereBaseOnly" => Op::BaseOnly,
+                    "eabSphereInclusion" => Op::Inclusion,
+                    _ => Op::EulerBeforeNull,
+                };
+                self.expect(Token::LBracket)?;
+                let characters = self.exponents()?;
+                self.expect(Token::RBracket)?;
+                (operation, Some(characters))
+            }
+            "eabSphereD" => (Op::Differential, None),
+            "eabSphereClass" => (Op::Class, None),
+            "eabSphereRep" => (Op::Representative, None),
+            "eabSpherePrimitive" => (Op::Primitive, None),
+            "eabSphereBase" => (Op::Base, None),
+            "eabSphereFiber" => (Op::Fiber, None),
+            "eabSphereIntegrate" => (Op::Integration, None),
+            "eabSphereEulerAfterNull" => (Op::EulerAfterNull, None),
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbSphereOperation(operation, characters, Box::new(input)), depth)
+    }
+
+    fn eab_bi_spec(&mut self) -> Result<EAbBiSpec> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbBiSpec {
+            name,
+            degree,
+            twist,
+        })
+    }
+
+    fn eab_bi_transgression_input(&mut self, nest: usize) -> Result<(Label, ParsedExpr)> {
+        self.expect(Token::LBracket)?;
+        let pair = self.label()?;
+        self.expect(Token::RBracket)?;
+        Ok((pair, self.paren_expr(nest)?))
+    }
+
+    fn eab_bi_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabBiGen" | "eabBiTerm" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_bi_spec()?);
+                self.expect(Token::Comma)?;
+                let index = self.number()?.0;
+                let form = if name == "eabBiGen" {
+                    self.expect(Token::RBracket)?;
+                    ExprForm::EAbBiGenerator(spec, index)
+                } else {
+                    self.expect(Token::Comma)?;
+                    let coefficient = self.signed_wide(
+                        "a signed secondary Euler–Koszul coefficient",
+                        "secondary Euler–Koszul coefficient",
+                    )?;
+                    self.expect(Token::RBracket)?;
+                    self.expect(Token::LBrace)?;
+                    let powers = self.unsigned_list(Token::RBrace)?;
+                    ExprForm::EAbBiTerm(spec, index, coefficient, powers)
+                };
+                return expr(span, form, 0);
+            }
+            "eabBiGauge" => {
+                self.expect(Token::LBracket)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::EAbBiGauge(target, Box::new(operands)), depth);
+            }
+            "eabBiClass" => EAbBiOp::Class,
+            "eabBiRep" => EAbBiOp::Representative,
+            "eabBiD" => EAbBiOp::Differential,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbBiOperation(operation, Box::new(input)), depth)
+    }
+
+    fn eab_tw_obstruction_address(&mut self) -> Result<(Label, usize)> {
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (level, _) = self.number()?;
+        self.expect(Token::RBracket)?;
+        Ok((name, level))
+    }
+
+    fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok((indices, degree, twist))
+    }
+
+    fn eab_essential_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabEssentialGen" => {
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(
+                    span,
+                    ExprForm::EAbEssentialGenerator(indices, degree, twist, index),
+                    0,
+                );
+            }
+            "eabIsEssential" => EAbEssentialOp::Membership,
+            "eabDicksonQuotient" => EAbEssentialOp::Quotient,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbEssential(operation, Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_h_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabHGen" => {
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbHGenerator(indices, degree, twist, index), 0);
+            }
+            "eabHScale" => {
+                self.expect(Token::LBracket)?;
+                let scale = self.signed_wide("a signed cohomology scalar", "cohomology scalar")?;
+                self.expect(Token::RBracket)?;
+                EAbHUnary::Scale(scale)
+            }
+            "eabBockstein" | "eabBocksteinCochain" => {
+                self.expect(Token::LBracket)?;
+                let (twist, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                EAbHUnary::Bockstein(twist, name == "eabBockstein")
+            }
+            "eabZClass" => EAbHUnary::Class,
+            "eabZRep" => EAbHUnary::Representative,
+            "eabZPrimitive" => EAbHUnary::Primitive,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbHOperation(operation, Box::new(input)), depth)
+    }
+
+    fn eab_pullback(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabZPull" => EAbPullback::Cochain,
+            "eabHPull" => EAbPullback::Class,
+            "eabPolyPull" => EAbPullback::Polynomial,
+            _ => unreachable!(),
+        };
+        self.expect(Token::LBracket)?;
+        let source = self.exponents()?;
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LBrace)?;
+        let rows = self.unsigned_list(Token::RBrace)?;
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbPullback(operation, Box::new([source, rows]), Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_map_spec(&mut self) -> Result<EAbMapSpec> {
+        let source = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let target = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (alpha, beta) = self.bidegree()?;
+        Ok(EAbMapSpec {
+            source,
+            target,
+            alpha,
+            beta,
+        })
+    }
+
+    fn eab_map_literal(&mut self, name: &str, span: Span) -> Result<ParsedExpr> {
+        self.expect(Token::LBracket)?;
+        let kind = match name {
+            "eabMap" => {
+                let source = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let target = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let beta = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let rows = self.unsigned_list(Token::RBrace)?;
+                ExprForm::EAbMapLiteral(Box::new([source, target, rows]), beta)
+            }
+            "eabMapId" => {
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let character = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                ExprForm::EAbMapId(indices, character)
+            }
+            "eabMapAt" => {
+                let spec = self.eab_map_spec()?;
+                self.expect(Token::Comma)?;
+                let ordinal = self.wide_unsigned("elementary abelian map ordinal")?;
+                self.expect(Token::RBracket)?;
+                ExprForm::EAbMapAt(Box::new(spec), ordinal)
+            }
+            _ => unreachable!(),
+        };
+        expr(span, kind, 0)
+    }
+
+    fn eab_map_operation(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabMapCompose" => EAbMapOp::Compose,
+            "eabMapHeap" => EAbMapOp::Heap,
+            "eabMapInv" => EAbMapOp::Inverse,
+            "eabZPullAlong" => EAbMapOp::CochainPull,
+            "eabHPullAlong" => EAbMapOp::ClassPull,
+            _ => unreachable!(),
+        };
+        self.expect(Token::LParen)?;
+        let inputs = self.arguments(nest)?;
+        let arity = operation.arity();
+        if inputs.len() != arity {
+            let unit = if arity == 1 { "argument" } else { "arguments" };
+            return Err(Error::new(
+                span,
+                format!("{} requires {arity} {unit}", operation.name()),
+            ));
+        }
+        let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+        expr(
+            span,
+            ExprForm::EAbMapOperation(operation, inputs.into_boxed_slice()),
+            depth,
+        )
+    }
+
+    fn eab_tw_page_address(&mut self) -> Result<(Label, i128, i128)> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let r = self.signed_wide("a positive page number", "page number")?;
+        self.expect(Token::Comma)?;
+        let p = self.signed_wide("a signed filtration column", "filtration column")?;
+        Ok((name, r, p))
+    }
+
+    fn eab_tw_page_map_spec(&mut self) -> Result<EAbTwPageMapSpec> {
+        let source = self.label()?;
+        self.expect(Token::Comma)?;
+        let target = self.label()?;
+        self.expect(Token::Comma)?;
+        let shift = self.signed_wide("a signed map filtration shift", "map filtration shift")?;
+        Ok(EAbTwPageMapSpec { source, target, shift })
+    }
+
+    fn eab_tw_page_spec(&mut self) -> Result<EAbTwPageSpec> {
+        let (name, r, p) = self.eab_tw_page_address()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbTwPageSpec { name, r, p, degree, twist })
+    }
+
+    fn eab_tw_page_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwPageOp::{Class, Differential, Representative};
+        let (operation, address) = match name {
+            "eabTwPageGen" => {
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_spec()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwPageGenerator(Box::new(spec), index), 0);
+            }
+            "eabTwPageClass" => {
+                self.expect(Token::LBracket)?;
+                let address = self.eab_tw_page_address()?;
+                self.expect(Token::RBracket)?;
+                (Class, Some(Box::new(address)))
+            }
+            "eabTwPageD" => (Differential, None),
+            "eabTwPageRep" => (Representative, None),
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwPageOperation(operation, address, Box::new(input)), depth)
+    }
+
+    fn eab_tw_top_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwTopOp::*;
+        let mut filter = None;
+        let op = match name {
+            "eabTwTopLift" | "eabTwTopSurvives" | "eabTwTotalLift" => {
+                self.expect(Token::LBracket)?;
+                let label = self.label()?;
+                let level = if name == "eabTwTotalLift" {
+                    None
+                } else {
+                    self.expect(Token::Comma)?;
+                    Some(self.number()?.0)
+                };
+                self.expect(Token::RBracket)?;
+                filter = Some(Box::new((label, level)));
+                match name {
+                    "eabTwTopLift" => Lift,
+                    "eabTwTopSurvives" => Survives,
+                    _ => TotalLift,
+                }
+            }
+            "eabTwSliceComponent" => {
+                self.expect(Token::LBracket)?;
+                let (slot, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                Component(slot)
+            }
+            "eabTwTopProject" => Project,
+            "eabTwSliceRep" => Representative,
+            "eabTwSliceClass" => Class,
+            "eabTwSliceD" => Differential,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwTop(op, filter, Box::new(input)), depth)
+    }
+
+    fn eab_tw_morse_transfer(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::morse_transfer::MAX_ARITY;
+
+        let mut reductions = Vec::new();
+        while self.token() != Token::RBracket {
+            if reductions.len() == MAX_ARITY + 1 {
+                return Err(Error::new(self.span(), format!("{name} accepts at most {} reduction labels", MAX_ARITY + 1)));
+            }
+            reductions.push(self.label()?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LParen)?;
+        let mut inputs = Vec::new();
+        let mut depth = 0;
+        while self.token() != Token::RParen {
+            if inputs.len() == MAX_ARITY {
+                return Err(Error::new(self.span(), format!("{name} accepts at most {MAX_ARITY} matrix operands")));
+            }
+            let input = self.expr(nest + 1)?;
+            depth = depth.max(input.depth);
+            inputs.push(input);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RParen)?;
+        let form = ExprForm::EAbTwMorseTransfer(
+            name == "eabTwMorseCoherence",
+            reductions.into_boxed_slice(),
+            inputs.into_boxed_slice(),
+        );
+        expr(span, form, depth + 1)
+    }
+
+    fn eab_morse_matching(&mut self) -> Result<Vec<(usize, usize)>> {
+        use crate::elementary_cochains::twisted_complex::MAX_SUMMANDS;
+
+        let mut matching = Vec::new();
+        while self.token() != Token::RBrace {
+            if matching.len() == MAX_SUMMANDS / 2 {
+                return Err(Error::new(
+                    self.span(),
+                    format!("Morse matching allows at most {} pairs", MAX_SUMMANDS / 2),
+                ));
+            }
+            self.expect(Token::LParen)?;
+            matching.push(self.bidegree()?);
+            self.expect(Token::RParen)?;
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(matching)
+    }
+
+    fn eab_tw_fiber_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical;
+        self.expect(Token::LBracket)?;
+        let first = self.label()?;
+        let kind = match name {
+            "eabTwFiberProjection" => Canonical::Projection,
+            "eabTwFiberInclusion" => Canonical::Inclusion,
+            "eabTwFiberHomotopy" => Canonical::Homotopy,
+            "eabTwFiberLift" => Canonical::Lift,
+            "eabTwFiberGauge" => {
+                self.expect(Token::Comma)?;
+                let second = self.label()?;
+                self.expect(Token::RBracket)?;
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                return expr(
+                    span,
+                    ExprForm::EAbTwFiberGauge(Box::new([first, second]), Box::new(input)),
+                    depth,
+                );
+            }
+            _ => unreachable!(),
+        };
+        self.expect(Token::RBracket)?;
+        expr(span, ExprForm::EAbTwFiberCanonical(kind, first), 0)
+    }
+
+    fn eab_tw_spec(&mut self) -> Result<EAbTwSpec> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbTwSpec { name, degree, twist })
+    }
+
+    fn eab_tw_hom_spec(&mut self) -> Result<EAbTwHomSpec> {
+        let source = self.label()?;
+        self.expect(Token::Comma)?;
+        let target = self.label()?;
+        self.expect(Token::Comma)?;
+        let degree = self.signed_wide("a signed mapping degree", "twisted mapping degree")?;
+        self.expect(Token::Comma)?;
+        let twist = self.number()?.0;
+        Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_gauge_transport_address(
+        &mut self, op: EAbTwGaugeTransportOp, report: bool,
+    ) -> Result<(Option<Label>, Option<usize>)> {
+        let with_index = !report && op.has_coefficient();
+        let with_contraction = op.has_contraction();
+        if !with_index && !with_contraction {
+            return Ok((None, None));
+        }
+        self.expect(Token::LBracket)?;
+        let name = with_contraction.then(|| self.label()).transpose()?;
+        if with_index && with_contraction {
+            self.expect(Token::Comma)?;
+        }
+        let index = with_index.then(|| self.number().map(|number| number.0)).transpose()?;
+        self.expect(Token::RBracket)?;
+        Ok((name, index))
+    }
+
+    fn eab_tw_gauge_transport_operands(
+        &mut self, op: EAbTwGaugeTransportOp, nest: usize,
+    ) -> Result<Box<[ParsedExpr]>> {
+        use EAbTwGaugeTransportOp::*;
+        Ok(match op {
+            Transfer | LiftTransfer => Box::new([self.paren_expr(nest)?]),
+            Composition | Homotopy | Homotopic => Box::new(self.paren_pair(nest)?),
+            Lift | TransferLift => Box::new(self.paren_triple(nest)?),
+        })
+    }
+
+    fn eab_tw_gauge_transport_expression(&mut self, command: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwGaugeTransportOp::*;
+        let op = match command {
+            "eabTwGaugeTransfer" => Transfer,
+            "eabTwGaugeLift" => Lift,
+            "eabTwGaugeTransferComposition" => Composition,
+            "eabTwGaugeTransferLift" => TransferLift,
+            "eabTwGaugeLiftTransfer" => LiftTransfer,
+            "eabTwGaugeHomotopyCoeff" => Homotopy,
+            "eabTwGaugeHomotopic" => Homotopic,
+            _ => unreachable!(),
+        };
+        let (name, index) = self.eab_tw_gauge_transport_address(op, false)?;
+        let inputs = self.eab_tw_gauge_transport_operands(op, nest)?;
+        let depth = 1 + inputs.iter().map(|value| value.depth).max().unwrap_or(0);
+        expr(span, ExprForm::EAbTwGaugeTransport(op, name, index, inputs), depth)
+    }
+
+    fn eab_tw_gauge_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwGaugeOp::*;
+        let operation = match name {
+            "eabTwGauge" => Build,
+            "eabTwGaugeId" => Identity,
+            "eabTwGaugeCoeff" => {
+                self.expect(Token::LBracket)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                Coefficient(index)
+            }
+            "eabTwGaugeSource" => Source,
+            "eabTwGaugeTarget" => Target,
+            "eabTwGaugeCompose" => Compose,
+            "eabTwGaugeInverse" => Inverse,
+            "eabTwGaugeSolve" => Solve,
+            "eabTwGaugeExists" => Exists,
+            _ => unreachable!(),
+        };
+        let inputs: Box<[ParsedExpr]> = match operation {
+            Build => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::MAX_ORDER;
+                let mut values = Vec::new();
+                self.expect(Token::LParen)?;
+                while self.token() != Token::RParen {
+                    if values.len() == MAX_ORDER + 2 {
+                        return Err(Error::new(span, "formal gauge coefficient count exceeds the order limit"));
+                    }
+                    values.push(self.expr(nest + 1)?);
+                    if !self.eat(Token::Comma)? { break; }
+                }
+                self.expect(Token::RParen)?;
+                if values.len() < 2 {
+                    return Err(Error::new(span, "formal gauge constructor requires source and target jets"));
+                }
+                values.into_boxed_slice()
+            }
+            Compose | Solve | Exists => Box::new(self.paren_pair(nest)?),
+            Identity | Coefficient(_) | Source | Target | Inverse => Box::new([self.paren_expr(nest)?]),
+        };
+        let depth = 1 + inputs.iter().map(|value| value.depth).max().unwrap_or(0);
+        expr(span, ExprForm::EAbTwGauge(operation, inputs), depth)
+    }
+
+    fn eab_def_hom_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        use EAbDefOp as Op;
+        let operation = match name {
+            "eabDefId" => {
+                self.expect(Token::LBracket)?;
+                let object = self.label()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbDefId(object), 0);
+            }
+            "eabDefGen" | "eabDefSeries" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_hom_spec()?);
+                if name == "eabDefGen" {
+                    self.expect(Token::Comma)?;
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbDefGen(spec, index), 0);
+                }
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let mut coefficients = Vec::new();
+                let mut depth = 0;
+                while !self.eat(Token::RBrace)? {
+                    use crate::elementary_cochains::twisted_complex::morphisms::deformation::MAX_ORDER;
+                    if coefficients.len() > MAX_ORDER {
+                        return Err(Error::new(
+                            span,
+                            "formal coefficient count exceeds the deformation order limit",
+                        ));
+                    }
+                    self.expect(Token::LParen)?;
+                    let index = self.number()?.0;
+                    self.expect(Token::Comma)?;
+                    let coefficient = self.expr(nest + 1)?;
+                    depth = depth.max(coefficient.depth + 1);
+                    self.expect(Token::RParen)?;
+                    coefficients.push((index, coefficient));
+                    if !self.eat(Token::Comma)? {
+                        self.expect(Token::RBrace)?;
+                        break;
+                    }
+                }
+                return expr(span, ExprForm::EAbDefSeries(spec, coefficients), depth);
+            }
+            "eabDefCompose" => {
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::EAbDefCompose(Box::new(operands)), depth);
+            }
+            "eabDefCoeff" => {
+                self.expect(Token::LBracket)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                Op::Coefficient(index)
+            }
+            "eabDefD" => Op::Differential,
+            "eabDefClass" => Op::Class,
+            "eabDefRep" => Op::Representative,
+            "eabDefPrimitive" => Op::Primitive,
+            "eabDefMulT" => Op::TimesT,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbDefOperation(operation, Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_tw_multi_exponent(&mut self) -> Result<Vec<usize>> {
+        self.expect(Token::LBrace)?;
+        self.unsigned_list(Token::RBrace)
+    }
+
+    fn eab_tw_base_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwBaseBinary::*;
+        let unary = match name {
+            "eabTwBaseVar" | "eabTwBaseTerm" => {
+                self.expect(Token::LBracket)?;
+                let base = self.label()?;
+                self.expect(Token::Comma)?;
+                let literal = if name == "eabTwBaseVar" {
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    EAbTwBaseLiteral::Variable(index)
+                } else {
+                    let coefficient = self.signed_wide("an integral coefficient", "monomial base coefficient")?;
+                    self.expect(Token::RBracket)?;
+                    EAbTwBaseLiteral::Term(coefficient, self.eab_tw_multi_exponent()?)
+                };
+                return expr(span, ExprForm::EAbTwBaseLiteral(base, literal), 0);
+            }
+            "eabTwBaseId" => {
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwBaseId(name), 0);
+            }
+            "eabTwBaseMap" => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_PARAMETERS;
+                self.expect(Token::LBracket)?;
+                let source = self.label()?;
+                self.expect(Token::Comma)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LParen)?;
+                let mut inputs = Vec::new();
+                while self.token() != Token::RParen {
+                    if inputs.len() == MAX_PARAMETERS {
+                        return Err(Error::new(span, "too many monomial base images"));
+                    }
+                    inputs.push(self.expr(nest + 1)?);
+                    if !self.eat(Token::Comma)? { break; }
+                }
+                self.expect(Token::RParen)?;
+                let depth = inputs.iter().map(|input| input.depth + 1).max().unwrap_or(0);
+                return expr(span, ExprForm::EAbTwBaseMap(Box::new([source, target]), inputs.into_boxed_slice()), depth);
+            }
+            "eabTwBaseGet" => {
+                self.expect(Token::LBracket)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwBaseUnary::Get(index)
+            }
+            "eabTwBaseInverse" => EAbTwBaseUnary::Inverse,
+            _ => {
+                let op = match name {
+                    "eabTwBaseCompose" => Compose,
+                    "eabTwBaseSubstitute" => Substitute,
+                    "eabTwBaseMul" => Multiply,
+                    "eabTwMultiBaseChange" => Change,
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwBaseBinary(op, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwBaseUnary(unary, Box::new(input)), depth)
+    }
+
+    fn eab_tw_multi_external_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        self.expect(Token::LBracket)?;
+        let first = self.label()?;
+        self.expect(Token::Comma)?;
+        let second = self.label()?;
+        self.expect(Token::RBracket)?;
+        let labels = Box::new([first, second]);
+        match name {
+            "eabTwMultiExternal" => {
+                let inputs = self.paren_pair(nest)?;
+                let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                expr(span, ExprForm::EAbTwMultiExternal(labels, Box::new(inputs)), depth)
+            }
+            "eabTwMultiBaseMap" => {
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                expr(span, ExprForm::EAbTwMultiBaseMap(labels, Box::new(input)), depth)
+            }
+            _ => expr(span, ExprForm::EAbTwMultiExternalIso(name == "eabTwMultiExternalInverse", labels), 0),
+        }
+    }
+
+    fn eab_tw_multi_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        use EAbTwMultiOp::{Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize};
+        let operation = match name {
+            "eabTwMultiDef" => {
+                self.expect(Token::LBracket)?;
+                let object = self.label()?;
+                self.expect(Token::Comma)?;
+                let base = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let mut coefficients = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if coefficients.len() == crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_MONOMIALS {
+                            return Err(Error::new(span, "too many multi-parameter coefficients"));
+                        }
+                        self.expect(Token::LParen)?;
+                        let powers = self.eab_tw_multi_exponent()?;
+                        self.expect(Token::Comma)?;
+                        let input = self.expr(nest + 1)?;
+                        self.expect(Token::RParen)?;
+                        coefficients.push((powers, input));
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                let depth = coefficients
+                    .iter()
+                    .map(|(_, input)| input.depth + 1)
+                    .max()
+                    .unwrap_or(0);
+                return expr(
+                    span,
+                    ExprForm::EAbTwMultiDef(object, base, coefficients),
+                    depth,
+                );
+            }
+            "eabTwMultiCoeff" => Coeff(self.eab_tw_multi_exponent()?),
+            "eabTwMultiObstruction" => Obstruction(self.eab_tw_multi_exponent()?),
+            "eabTwMultiClass" => Class(self.eab_tw_multi_exponent()?),
+            "eabTwMultiPrimitive" => Primitive(self.eab_tw_multi_exponent()?),
+            "eabTwMultiSpecialize" => {
+                self.expect(Token::LBracket)?;
+                let (character, order) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let direction = self.signed_list(
+                    Token::RBrace,
+                    "an integer direction coordinate",
+                    "direction coordinate",
+                )?;
+                Specialize(character, order, direction)
+            }
+            _ => {
+                self.expect(Token::LBracket)?;
+                let base = self.label()?;
+                self.expect(Token::RBracket)?;
+                match name {
+                    "eabTwMultiRestrict" => Restrict(base),
+                    "eabTwMultiLift" => Lift(base, self.eab_tw_multi_exponent()?),
+                    "eabTwMultiExtend" => {
+                        let powers = self.eab_tw_multi_exponent()?;
+                        let inputs = self.paren_pair(nest)?;
+                        let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                        return expr(
+                            span,
+                            ExprForm::EAbTwMultiExtend(base, powers, Box::new(inputs)),
+                            depth,
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbTwMultiOp(Box::new(operation), Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_tw_def_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let op = match name {
+            "eabTwDef" => {
+                self.expect(Token::LBracket)?;
+                let object = self.label()?;
+                self.expect(Token::Comma)?;
+                let (character, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let mut coefficients = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if coefficients.len() == crate::elementary_cochains::twisted_complex::morphisms::deformation::MAX_ORDER {
+                            return Err(Error::new(span, "deformation coefficient count exceeds the order limit"));
+                        }
+                        coefficients.push(self.expr(nest + 1)?);
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                let depth = coefficients
+                    .iter()
+                    .map(|input| input.depth + 1)
+                    .max()
+                    .unwrap_or(0);
+                return expr(
+                    span,
+                    ExprForm::EAbTwDef(object, character, coefficients),
+                    depth,
+                );
+            }
+            "eabTwDefCoeff" | "eabTwDefTruncate" => {
+                self.expect(Token::LBracket)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                if name == "eabTwDefCoeff" {
+                    Coeff(index)
+                } else {
+                    Truncate(index)
+                }
+            }
+            "eabTwDefObstruction" => Obstruction,
+            "eabTwDefClass" => Class,
+            "eabTwDefPrimitive" => Primitive,
+            "eabTwDefLift" => Lift,
+            _ => {
+                let op = match name {
+                    "eabTwDefExtend" => EAbTwDefPair::Extend,
+                    "eabTwDefDifference" => EAbTwDefPair::Difference,
+                    "eabTwDefGauge" => EAbTwDefPair::Gauge,
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                return expr(span, ExprForm::EAbTwDefBinary(op, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwDefUnary(op, Box::new(input)), depth)
+    }
+
+    fn eab_tw_def_transfer(&mut self, command: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow;
+        use EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        let op = match command {
+            "eabTwDefTransfer" => Jet,
+            "eabTwDefTransferCorrection" => Correction,
+            "eabTwDefTransferNext" => Next,
+            _ => {
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                let arrow = match command {
+                    "eabTwDefTransferI" => Arrow::Inclusion,
+                    "eabTwDefTransferP" => Arrow::Projection,
+                    "eabTwDefTransferH" => Arrow::Homotopy,
+                    _ => unreachable!(),
+                };
+                Map(arrow, index)
+            }
+        };
+        self.expect(Token::RBracket)?;
+        let (input, next, depth) = if matches!(op, Next) {
+            let [input, next] = self.paren_pair(nest)?;
+            let depth = 1 + input.depth.max(next.depth);
+            (input, Some(Box::new(next)), depth)
+        } else {
+            let input = self.paren_expr(nest)?;
+            let depth = 1 + input.depth;
+            (input, None, depth)
+        };
+        expr(span, ExprForm::EAbTwDefTransfer(op, name, Box::new(input), next), depth)
+    }
+
+    fn eab_tw_toda_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        if name == "eabTwTodaBase" {
+            let inputs = self.paren_arguments(nest)?;
+            let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+            return expr(span, ExprForm::EAbTwTodaBase(Box::new(inputs)), depth);
+        }
+        let operation = match name {
+            "eabTwTodaContains" => EAbTwTodaOp::Contains,
+            "eabTwTodaU" => EAbTwTodaOp::U,
+            "eabTwTodaV" => EAbTwTodaOp::V,
+            "eabTwTodaNull" => EAbTwTodaOp::Null,
+            _ => unreachable!(),
+        };
+        let inputs = self.paren_arguments(nest)?;
+        let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+        expr(
+            span,
+            ExprForm::EAbTwTodaCandidate(operation, Box::new(inputs)),
+            depth,
+        )
+    }
+
+    fn eab_tw_hom_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabTwHomExternal" | "eabTwHomBraid" | "eabTwHomAssociate" | "eabTwHomAssociateInverse" => {
+                self.expect(Token::LBracket)?;
+                let source = self.label()?;
+                self.expect(Token::Comma)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                let products = Box::new([source, target]);
+                if name == "eabTwHomExternal" {
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                    return expr(span, ExprForm::EAbTwHomExternal(products, Box::new(inputs)), depth);
+                }
+                use EAbTwMonoidalMap::*;
+                let command = match name {
+                    "eabTwHomBraid" => Braid,
+                    "eabTwHomAssociate" => Associate,
+                    _ => AssociateInverse,
+                };
+                return expr(span, ExprForm::EAbTwMonoidalMap(command, products), 0);
+            }
+            "eabTwHomId" => {
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwHomId(name), 0);
+            }
+            "eabTwHomEntry" | "eabTwExtGen" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_hom_spec()?);
+                self.expect(Token::Comma)?;
+                let first = self.number()?.0;
+                if name == "eabTwExtGen" {
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbTwExtGen(spec, first), 0);
+                }
+                self.expect(Token::Comma)?;
+                let column = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                return expr(span, ExprForm::EAbTwHomEntry(spec, [first, column], Box::new(input)), depth);
+            }
+            "eabTwHomGet" => {
+                self.expect(Token::LBracket)?;
+                let row = self.number()?.0;
+                self.expect(Token::Comma)?;
+                let column = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwHomOp::Get(row, column)
+            }
+            "eabTwHomD" => EAbTwHomOp::Differential,
+            "eabTwHomPrimitive" => EAbTwHomOp::Primitive,
+            "eabTwExtClass" => EAbTwHomOp::Class,
+            "eabTwExtRep" => EAbTwHomOp::Representative,
+            binary => {
+                let operation = match binary {
+                    "eabTwHomCompose" => EAbTwHomBinary::Compose(false),
+                    "eabTwExtCompose" => EAbTwHomBinary::Compose(true),
+                    "eabTwHomAct" => EAbTwHomBinary::Act(false),
+                    "eabTwExtAct" => EAbTwHomBinary::Act(true),
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwHomBinary(operation, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwHomUnary(operation, Box::new(input)), depth)
+    }
+
+    fn eab_tw_perturbation(&mut self, supplied_inverse: bool) -> Result<TwistedPerturbationSpec> {
+        let reduced = self.label()?;
+        self.expect(Token::LBracket)?;
+        let source = self.label()?;
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LParen)?;
+        let contraction = self.label()?;
+        self.expect(Token::Comma)?;
+        let delta = self.expr(0)?;
+        self.expect(Token::Comma)?;
+        let certificate = if supplied_inverse {
+            TwistedPerturbationCertificate::Inverse(self.expr(0)?)
+        } else {
+            TwistedPerturbationCertificate::Nilpotent(self.number()?.0)
+        };
+        self.expect(Token::RParen)?;
+        Ok(TwistedPerturbationSpec { reduced, source, contraction, delta, certificate })
+    }
+
+    fn eab_tw_definition(&mut self) -> Result<EAbTwDeclaration> {
+        use crate::elementary_cochains::twisted_complex::{MAX_ENTRIES, MAX_SUMMANDS};
+        let name = self.label()?;
+        let indices = self.exponents()?;
+        self.expect(Token::LBrace)?;
+        let mut summands = Vec::new();
+        while self.token() != Token::RBrace {
+            if summands.len() == MAX_SUMMANDS {
+                return Err(Error::new(self.span(), format!("twisted complex allows at most {MAX_SUMMANDS} summands")));
+            }
+            self.expect(Token::LParen)?;
+            summands.push(self.bidegree()?);
+            self.expect(Token::RParen)?;
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        self.expect(Token::LBrace)?;
+        let mut entries = Vec::new();
+        while self.token() != Token::RBrace {
+            if entries.len() == MAX_ENTRIES {
+                return Err(Error::new(self.span(), format!("twisted complex allows at most {MAX_ENTRIES} entries")));
+            }
+            self.expect(Token::LParen)?;
+            let (row, column) = self.bidegree()?;
+            self.expect(Token::Comma)?;
+            let input = self.expr(0)?;
+            self.expect(Token::RParen)?;
+            entries.push((row, column, input));
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(EAbTwDeclaration { name, indices, summands, entries })
+    }
+
+    fn eab_tw_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let op = match name {
+            "eabTwCross" => {
+                self.expect(Token::LBracket)?;
+                let product = self.label()?;
+                self.expect(Token::RBracket)?;
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwCross(product, Box::new(inputs)), depth);
+            }
+            "eabTwTorCycle" | "eabTwTorClass" | "eabTwTorPrimitive" => {
+                let op = match name {
+                    "eabTwTorCycle" => EAbTwTorOp::Cycle,
+                    "eabTwTorClass" => EAbTwTorOp::Class,
+                    _ => EAbTwTorOp::Primitive,
+                };
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::Comma)?;
+                let degrees = self.bidegree()?.into();
+                self.expect(Token::Comma)?;
+                let twist = self.number()?.0;
+                self.expect(Token::Comma)?;
+                let indices = self.bidegree()?.into();
+                self.expect(Token::RBracket)?;
+                let (inputs, depth) = if self.token() == Token::LParen {
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                    (Some(Box::new(inputs)), depth)
+                } else {
+                    (None, 0)
+                };
+                let spec = EAbTwTorSpec { name, degrees, twist, indices };
+                return expr(span, ExprForm::EAbTwTor(op, Box::new(spec), inputs), depth);
+            }
+            "eabTwGen" | "eabTwWitness" | "eabTwEmbed" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::Comma)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                if name == "eabTwEmbed" {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::EAbTwEmbed(spec, index, Box::new(input)), depth);
+                }
+                return expr(span, ExprForm::EAbTwGenerator(spec, index, name == "eabTwWitness"), 0);
+            }
+            "eabTwComponent" => {
+                self.expect(Token::LBracket)?;
+                let slot = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwOp::Component(slot)
+            }
+            "eabTwD" => EAbTwOp::Differential,
+            "eabTwClass" => EAbTwOp::Class,
+            "eabTwRep" => EAbTwOp::Representative,
+            "eabTwPrimitive" => EAbTwOp::Primitive,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwOperation(op, Box::new(input)), depth)
+    }
+
+    fn eab_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let op = match name {
+            "eabZTerm" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let (twist, _) = self.number()?;
+                self.expect(Token::Comma)?;
+                let coefficient = self.signed_wide("a signed coefficient", "elementary abelian cochain coefficient")?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let powers = self.unsigned_list(Token::RBrace)?;
+                return expr(span, ExprForm::EAbTerm(indices, twist, coefficient, powers), 0);
+            }
+            "eabEulerZ" | "eabEulerDoubleNull" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let masks = self.unsigned_list(Token::RBrace)?;
+                let witness = name == "eabEulerDoubleNull";
+                return expr(span, ExprForm::EAbEuler(indices, masks, witness), 0);
+            }
+            "eabZCoeff" => {
+                self.expect(Token::LBrace)?;
+                EAbUnary::Coefficient(self.unsigned_list(Token::RBrace)?)
+            }
+            "eabZD" => EAbUnary::Differential,
+            "eabZMod2" => EAbUnary::ModTwo,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbOperation(op, Box::new(input)), depth)
+    }
+
+    fn dickson_margolis_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (k, degree) = self.bidegree()?;
+        Ok((indices, k, degree))
+    }
+
+    fn dickson_margolis_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = if name == "dicksonMargolisRep" {
+            DicksonMargOp::Representative
+        } else {
+            self.expect(Token::LBracket)?;
+            if name == "dicksonMargolisGen" {
+                let (indices, k, degree) = self.dickson_margolis_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, at) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::DicksonMargGen(indices, k, degree, index, at), 0);
+            }
+            let k = self.number()?.0;
+            self.expect(Token::RBracket)?;
+            match name {
+                "dicksonMilnor" => DicksonMargOp::Milnor(k),
+                "dicksonMargolisClass" => DicksonMargOp::Class(k),
+                _ => DicksonMargOp::Primitive(k),
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::DicksonMargOp(operation, Box::new(input)), depth)
+    }
+
     fn paren_arguments<const N: usize>(&mut self, nest: usize) -> Result<[ParsedExpr; N]> {
         self.expect(Token::LParen)?;
         let mut items = Vec::with_capacity(N);
@@ -27266,6 +31637,12 @@ impl<'src> Parser<'src> {
 
     fn paren_triple(&mut self, nest: usize) -> Result<[ParsedExpr; 3]> {
         self.paren_arguments(nest)
+    }
+
+    fn singer_cup(&mut self, operation: SingerCupOp, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operands = self.paren_pair(nest)?;
+        let depth = operands[0].depth.max(operands[1].depth) + 1;
+        expr(span, ExprForm::SingerHochCup(operation, Box::new(operands)), depth)
     }
 
     fn paren_pair(&mut self, nest: usize) -> Result<[ParsedExpr; 2]> {
@@ -27713,6 +32090,21 @@ fn check_nesting(depth: usize, span: Span) -> Result<()> {
 fn ty(span: Span, kind: TypeForm, depth: usize) -> Result<ParsedType> {
     check_nesting(depth, span)?;
     Ok(ParsedType { span, kind, depth })
+}
+
+fn eab_tw_perturbation_arrow(
+    name: &str,
+) -> Option<crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow> {
+    use crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow;
+    Some(match name {
+        "eabTwPerturbI" => Arrow::Inclusion,
+        "eabTwPerturbP" => Arrow::Projection,
+        "eabTwPerturbH" => Arrow::Homotopy,
+        "eabTwPerturbU" => Arrow::Inverse,
+        "eabTwPerturbT" => Arrow::Transfer,
+        "eabTwPerturbEpsilon" => Arrow::Correction,
+        _ => return None,
+    })
 }
 
 fn expr(span: Span, kind: ExprForm, depth: usize) -> Result<ParsedExpr> {
