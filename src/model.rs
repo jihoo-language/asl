@@ -474,6 +474,7 @@ pub(crate) enum Kind {
     RVPoly(q_koszul::Indices, usize),
     EAbCochain(eab::Grade),
     EAbH(eab::Grade),
+    EAbMap(eab::maps::Grade),
     BP(bp::Shape),
     BPRel(bp_rel::Shape),
     BPRelExt(bp_rel::Grade),
@@ -753,6 +754,7 @@ pub(crate) enum Value {
     RVPoly(Polynomial),
     EAbCochain(eab::Support),
     EAbH(Rc<eab::cohomology::Class>),
+    EAbMap(eab::maps::Rows),
     BP(Rc<bp_polynomial::Polynomial>),
     BPRel(Rc<bp_polynomial::Polynomial>),
     BPExt(bp_classes::Support),
@@ -2133,6 +2135,7 @@ impl Model {
             Kind::EAbCochain(..) => usize::MAX,
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
             Kind::EAbH(..) => usize::MAX,
+            Kind::EAbMap(ref grade) => grade.cardinality_bound(),
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2470,6 +2473,7 @@ impl Model {
                 | Kind::RVPoly(..)
                 | Kind::EAbCochain(..)
                 | Kind::EAbH(..)
+                | Kind::EAbMap(..)
                 | Kind::BP(..)
                 | Kind::BPRel(..)
                 | Kind::BPExt(..)
@@ -8362,6 +8366,16 @@ impl Model {
         Ok(tor)
     }
 
+    pub(crate) fn eab_map_type(&mut self, grade: eab::maps::Grade) -> Result<TypeId> {
+        let inhabited = !grade.is_empty();
+        let kind = Kind::EAbMap(grade);
+        if let Some(&id) = self.type_ids.get(&kind) {
+            return Ok(id);
+        }
+        self.check_type_limit(0)?;
+        Ok(self.insert(kind, None, None, inhabited, 0))
+    }
+
     pub(crate) fn eab_h_type(&mut self, grade: eab::Grade) -> Result<TypeId> {
         self.inhabited_type(Kind::EAbH(grade), 0)
     }
@@ -9076,6 +9090,7 @@ impl Model {
             | Kind::RVPoly(..)
             | Kind::EAbCochain(..)
             | Kind::EAbH(..)
+            | Kind::EAbMap(..)
             | Kind::BP(..)
             | Kind::BPRel(..)
             | Kind::BPExt(..)
@@ -9468,6 +9483,10 @@ impl Model {
             Kind::RVPoly(selected, degree) => out.push(&format!("RVPoly({selected:?}, {degree})")),
             Kind::EAbH(grade) => out.push(&format!(
                 "EAbH({:?}, {}, {})", grade.indices, grade.degree, grade.twist
+            )),
+            Kind::EAbMap(grade) => out.push(&format!(
+                "EAbMap({:?}, {:?}, {}, {})",
+                grade.source, grade.target, grade.alpha, grade.beta
             )),
             Kind::EAbCochain(grade) => out.push(&format!(
                 "EAbCochain({:?}, {}, {})", grade.indices, grade.degree, grade.twist
@@ -10059,6 +10078,10 @@ impl Model {
             (Value::EAbCochain(left), Value::EAbCochain(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::compare(self, left, right)?.is_eq())
             }
+            (Value::EAbMap(left), Value::EAbMap(right)) => {
+                self.spend(left.len().min(right.len()))?;
+                Ok(left == right)
+            }
             (Value::RVHive(left), Value::RVHive(right)) => {
                 if Rc::ptr_eq(left, right) {
                     return Ok(true);
@@ -10540,6 +10563,10 @@ impl Model {
                     eab::compare(self, left, right)
                 }
             }
+            (Value::EAbMap(left), Value::EAbMap(right)) => {
+                self.spend(left.len().min(right.len()))?;
+                Ok(left.cmp(right))
+            }
             (Value::RVHive(left), Value::RVHive(right)) => {
                 if Rc::ptr_eq(left, right) {
                     return Ok(Ordering::Equal);
@@ -10858,6 +10885,12 @@ impl Model {
     pub(crate) fn index(&mut self, ty: TypeId, value: &Value) -> Result<usize> {
         if let Value::Point(index) = *value {
             return Ok(index);
+        }
+        if let (Kind::EAbMap(grade), Value::EAbMap(rows)) = (self.kind(ty), value) {
+            let ordinal = grade.clone().ordinal(self, rows)?;
+            return usize::try_from(ordinal).map_err(|_| {
+                Error::plain("elementary abelian map ordinal exceeds the platform index range")
+            });
         }
         let values = self.elements(ty)?;
         let mut start = 0;
@@ -11949,6 +11982,12 @@ impl Model {
                     }
                     vec![Value::EAbCochain([].into())]
                 }
+                Kind::EAbMap(ref grade) => grade
+                    .clone()
+                    .elements(self, MAX_ELEMENTS)?
+                    .into_iter()
+                    .map(Value::EAbMap)
+                    .collect(),
                 Kind::RVPoly(ref selected, degree) => {
                     let basis = rv_poly::basis(
                         self,
@@ -13095,6 +13134,11 @@ impl Model {
                     }
                 }
                 out.push("}")
+            }
+            Value::EAbMap(rows) => {
+                self.spend(rows.len())?;
+                self.write_type(out, ty, 0)?;
+                out.push(&format!("{{{rows:?}}}"))
             }
             Value::EAbCochain(support) => {
                 self.spend(eab::cells(support))?;

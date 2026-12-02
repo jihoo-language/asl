@@ -314,6 +314,7 @@ pub(crate) enum TypeForm {
     RVPoly(Vec<usize>, usize),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
+    EAbMap(Box<EAbMapSpec>),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
     RVNegativeCyclic(RvNCSpec, bool),
@@ -1186,6 +1187,42 @@ impl EAbEssentialOp {
     }
 }
 
+pub(crate) struct EAbMapSpec {
+    pub(crate) source: Vec<usize>,
+    pub(crate) target: Vec<usize>,
+    pub(crate) alpha: usize,
+    pub(crate) beta: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbMapOp {
+    Compose,
+    Heap,
+    Inverse,
+    CochainPull,
+    ClassPull,
+}
+
+impl EAbMapOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose => "eabMapCompose",
+            Self::Heap => "eabMapHeap",
+            Self::Inverse => "eabMapInv",
+            Self::CochainPull => "eabZPullAlong",
+            Self::ClassPull => "eabHPullAlong",
+        }
+    }
+
+    fn arity(self) -> usize {
+        match self {
+            Self::Compose | Self::CochainPull | Self::ClassPull => 2,
+            Self::Heap => 3,
+            Self::Inverse => 1,
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1426,6 +1463,10 @@ pub(crate) enum ExprForm {
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
     EAbPullback(EAbPullback, Box<[Vec<usize>; 2]>, Box<ParsedExpr>),
+    EAbMapLiteral(Box<[Vec<usize>; 3]>, usize),
+    EAbMapId(Vec<usize>, usize),
+    EAbMapAt(Box<EAbMapSpec>, u128),
+    EAbMapOperation(EAbMapOp, Box<[ParsedExpr]>),
     EAbCup(EAbCupOp, Box<[ParsedExpr; 2]>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
@@ -1758,6 +1799,7 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbMapData(Box<EAbMapSpec>),
     EAbEssentialDims(Vec<usize>, usize, usize),
     EAbEssentialWitness(Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
@@ -15759,6 +15801,13 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbHDims(indices, degree, twist)
             }
+            Token::Word("eabMapData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_map_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbMapData(Box::new(spec))
+            }
             Token::Word("plumbForm") => {
                 self.advance()?;
                 StatementForm::PlumbForm(self.plumbing_name()?)
@@ -20681,6 +20730,11 @@ impl<'src> Parser<'src> {
             let (indices, degree, twist) = self.eab_h_grade()?;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbH(indices, degree, twist), 0);
+        }
+        if name.text == "EAbMap" && self.eat(Token::LParen)? {
+            let spec = self.eab_map_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbMap(Box::new(spec)), 0);
         }
         if name.text == "EAbCochain" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
@@ -26987,6 +27041,21 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_pullback(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabMap" | "eabMapId" | "eabMapAt", Token::LBracket)
+                ) {
+                    return self.eab_map_literal(&name.text, span);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabMapCompose" | "eabMapHeap" | "eabMapInv" | "eabZPullAlong" | "eabHPullAlong",
+                        Token::LParen
+                    )
+                ) {
+                    return self.eab_map_operation(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -28854,6 +28923,80 @@ impl<'src> Parser<'src> {
         expr(
             span,
             ExprForm::EAbPullback(operation, Box::new([source, rows]), Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_map_spec(&mut self) -> Result<EAbMapSpec> {
+        let source = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let target = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (alpha, beta) = self.bidegree()?;
+        Ok(EAbMapSpec {
+            source,
+            target,
+            alpha,
+            beta,
+        })
+    }
+
+    fn eab_map_literal(&mut self, name: &str, span: Span) -> Result<ParsedExpr> {
+        self.expect(Token::LBracket)?;
+        let kind = match name {
+            "eabMap" => {
+                let source = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let target = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let beta = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let rows = self.unsigned_list(Token::RBrace)?;
+                ExprForm::EAbMapLiteral(Box::new([source, target, rows]), beta)
+            }
+            "eabMapId" => {
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let character = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                ExprForm::EAbMapId(indices, character)
+            }
+            "eabMapAt" => {
+                let spec = self.eab_map_spec()?;
+                self.expect(Token::Comma)?;
+                let ordinal = self.wide_unsigned("elementary abelian map ordinal")?;
+                self.expect(Token::RBracket)?;
+                ExprForm::EAbMapAt(Box::new(spec), ordinal)
+            }
+            _ => unreachable!(),
+        };
+        expr(span, kind, 0)
+    }
+
+    fn eab_map_operation(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabMapCompose" => EAbMapOp::Compose,
+            "eabMapHeap" => EAbMapOp::Heap,
+            "eabMapInv" => EAbMapOp::Inverse,
+            "eabZPullAlong" => EAbMapOp::CochainPull,
+            "eabHPullAlong" => EAbMapOp::ClassPull,
+            _ => unreachable!(),
+        };
+        self.expect(Token::LParen)?;
+        let inputs = self.arguments(nest)?;
+        let arity = operation.arity();
+        if inputs.len() != arity {
+            let unit = if arity == 1 { "argument" } else { "arguments" };
+            return Err(Error::new(
+                span,
+                format!("{} requires {arity} {unit}", operation.name()),
+            ));
+        }
+        let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+        expr(
+            span,
+            ExprForm::EAbMapOperation(operation, inputs.into_boxed_slice()),
             depth,
         )
     }

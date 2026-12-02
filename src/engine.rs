@@ -1075,6 +1075,7 @@ enum TypedForm {
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
+    EAbMapOperation(crate::syntax::EAbMapOp, Box<[TypedExpr]>),
     EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
@@ -2398,6 +2399,13 @@ impl Engine {
                 let grade = eab::Grade::new(indices, degree, twist)?;
                 let group = eab::cohomology::Group::build(&mut self.model, &grade)?;
                 format!("eabHDims[{:?}, {degree}, {twist}] = {}", grade.indices, group.summary()?)
+            }
+            StatementForm::EAbMapData(spec) => {
+                let grade = eab_map_grade(&mut self.model, *spec)?;
+                format!(
+                    "eabMapData[{:?}, {:?}, {}, {}] = {}",
+                    grade.source, grade.target, grade.alpha, grade.beta, grade.report()
+                )
             }
             StatementForm::PlumbForm(name) => {
                 let plumbing = self.model.plumbing(&name)?;
@@ -14433,6 +14441,45 @@ impl Engine {
         }
     }
 
+    fn eval_eab_map(&mut self, input: &TypedExpr) -> Result<(eab::maps::Grade, eab::maps::Rows)> {
+        let Kind::EAbMap(grade) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let grade = grade.clone();
+        let Value::EAbMap(rows) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok((grade, rows))
+    }
+
+    fn eval_eab_map_operation(
+        &mut self,
+        operation: crate::syntax::EAbMapOp,
+        inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use crate::syntax::EAbMapOp::*;
+        use eab::maps;
+
+        let (grade, rows) = self.eval_eab_map(&inputs[0])?;
+        let output = match operation {
+            CochainPull | ClassPull => {
+                let map = grade.pullback(&mut self.model, &rows)?;
+                return self.eval_eab_pullback(&map, &inputs[1]);
+            }
+            Compose => {
+                let (next, next_rows) = self.eval_eab_map(&inputs[1])?;
+                maps::compose(&mut self.model, (&grade, &rows), (&next, &next_rows))?
+            }
+            Heap => {
+                let (_, middle) = self.eval_eab_map(&inputs[1])?;
+                let (_, right) = self.eval_eab_map(&inputs[2])?;
+                maps::heap(&mut self.model, &grade, [&rows, &middle, &right])?
+            }
+            Inverse => maps::inverse(&mut self.model, &grade, &rows)?,
+        };
+        Ok(Value::EAbMap(maps::persist(&mut self.model, output)?))
+    }
+
     fn eval_eab_pullback(&mut self, map: &eab::pullback::Map, input: &TypedExpr) -> Result<Value> {
         let value = self.eval(input)?;
         match (self.model.kind(input.ty), value) {
@@ -20074,6 +20121,9 @@ impl Engine {
                 self.eval_eab_h(*operation, grade, input)
             }
             TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
+            TypedForm::EAbMapOperation(operation, inputs) => {
+                self.eval_eab_map_operation(*operation, inputs)
+            }
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -21996,6 +22046,12 @@ impl Engine {
     }
 }
 
+fn eab_map_grade(model: &mut Model, spec: crate::syntax::EAbMapSpec) -> Result<eab::maps::Grade> {
+    let source = q_koszul::indices(model, spec.source)?;
+    let target = q_koszul::indices(model, spec.target)?;
+    eab::maps::Grade::new(source, target, spec.alpha, spec.beta)
+}
+
 fn check_new_ideal(model: &Model, name: &Label) -> Result<()> {
     if model.rv_ideal_named(&name.text).is_some() {
         return Err(Error::new(
@@ -22159,6 +22215,10 @@ macro_rules! eab_expression {
             | ExprForm::EAbHGenerator(..)
             | ExprForm::EAbHOperation(..)
             | ExprForm::EAbPullback(..)
+            | ExprForm::EAbMapLiteral(..)
+            | ExprForm::EAbMapId(..)
+            | ExprForm::EAbMapAt(..)
+            | ExprForm::EAbMapOperation(..)
             | ExprForm::EAbCup(..)
     };
 }
@@ -22950,6 +23010,10 @@ impl Checker<'_> {
             TypeForm::EAbH(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.eab_h_type(eab::Grade::new(indices, degree, twist)?)
+            }
+            TypeForm::EAbMap(spec) => {
+                let grade = eab_map_grade(self.model, *spec)?;
+                self.model.eab_map_type(grade)
             }
             TypeForm::EAbCochain(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -27606,6 +27670,12 @@ impl Checker<'_> {
             ExprForm::EAbPullback(operation, matrix, input) => {
                 self.expr_eab_pullback(operation, *matrix, *input)
             }
+            form @ (ExprForm::EAbMapLiteral(..)
+            | ExprForm::EAbMapId(..)
+            | ExprForm::EAbMapAt(..)) => self.expr_eab_map_constant(form),
+            ExprForm::EAbMapOperation(operation, inputs) => {
+                self.expr_eab_map_operation(operation, inputs)
+            }
             ExprForm::EAbCup(operation, inputs) => self.expr_eab_cup(operation, *inputs),
             ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -27674,6 +27744,94 @@ impl Checker<'_> {
             SwapNull => self.model.eab_cochain_type(eab::cup::swap_grade(&left.1, &right.1)?)?,
         };
         Ok((ty, TypedForm::EAbCup(operation, Box::new([left, right]))))
+    }
+
+    fn expr_eab_map_constant(&mut self, form: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use eab::maps;
+
+        let (grade, rows) = match form {
+            ExprForm::EAbMapLiteral(matrix, beta) => {
+                let [source, target, rows] = *matrix;
+                let source = q_koszul::indices(self.model, source)?;
+                let target = q_koszul::indices(self.model, target)?;
+                maps::literal(self.model, source, target, beta, rows)?
+            }
+            ExprForm::EAbMapId(indices, character) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                maps::identity(self.model, indices, character)?
+            }
+            ExprForm::EAbMapAt(spec, ordinal) => {
+                let grade = eab_map_grade(self.model, *spec)?;
+                let rows = grade.at(self.model, ordinal)?;
+                (grade, rows)
+            }
+            _ => unreachable!(),
+        };
+        let ty = self.model.eab_map_type(grade)?;
+        let rows = maps::persist(self.model, rows)?;
+        Ok((ty, TypedForm::Constant(Value::EAbMap(rows))))
+    }
+
+    fn expr_eab_map_operation(
+        &mut self,
+        operation: crate::syntax::EAbMapOp,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbMapOp::*;
+
+        let inputs = inputs
+            .into_vec()
+            .into_iter()
+            .map(|input| self.expr(input))
+            .collect::<Result<Box<[_]>>>()?;
+        let grade_of = |input: &TypedExpr| match self.model.kind(input.ty) {
+            Kind::EAbMap(grade) => Ok(grade.clone()),
+            _ => Err(self.invalid_operand(input, operation.name(), "an EAbMap value")),
+        };
+        let grade = grade_of(&inputs[0])?;
+        let ty = match operation {
+            Compose => {
+                let next = grade_of(&inputs[1])?;
+                self.model.eab_map_type(grade.composition(&next)?)?
+            }
+            Heap => {
+                for input in &inputs[1..] {
+                    if grade_of(input)? != grade {
+                        return Err(Error::new(
+                            input.span,
+                            "eabMapHeap requires matching source and target labels and characters",
+                        ));
+                    }
+                }
+                inputs[0].ty
+            }
+            Inverse => self.model.eab_map_type(grade.inverse()?)?,
+            CochainPull | ClassPull => {
+                let input = &inputs[1];
+                match (operation, self.model.kind(input.ty)) {
+                    (CochainPull, Kind::EAbCochain(input_grade)) => {
+                        let result = grade.pullback_grade(input_grade)?;
+                        self.model.eab_cochain_type(result)?
+                    }
+                    (ClassPull, Kind::EAbH(input_grade)) => {
+                        let result = grade.pullback_grade(input_grade)?;
+                        self.model.eab_h_type(result)?
+                    }
+                    (CochainPull, _) => {
+                        return Err(self.invalid_operand(
+                            input,
+                            operation.name(),
+                            "an EAbCochain cochain",
+                        ));
+                    }
+                    (ClassPull, _) => {
+                        return Err(self.invalid_operand(input, operation.name(), "an EAbH class"));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        };
+        Ok((ty, TypedForm::EAbMapOperation(operation, inputs)))
     }
 
     fn expr_eab_pullback(

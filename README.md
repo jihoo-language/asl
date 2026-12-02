@@ -4413,6 +4413,14 @@ Let $D_s$ be the product of all nonzero linear forms in rank $s$ and let $\omega
 
 In rank three the product of all seven integral Euler classes generates the untwisted degree-seven kernel. In degree eight the untwisted kernel vanishes, and twisting by the first character gives a one-dimensional kernel with Dickson quotient $x_0$. The untwisted degree-fifteen calculation in rank four finds one essential generator in an ambient space of dimension 371. [Essential cohomology example](examples/elementary-abelian-essential.asl)
 
+#### First-class elementary abelian maps
+
+`EAbMap(I,J,alpha,beta)` is the finite discrete type of binary matrices for maps $(C_2)^I\to(C_2)^J$ that pull the target character `beta` back to `alpha`. Both label lists are strictly increasing. Each row describes one target coordinate in source positions. In `eabMap[I,J,beta]{rows}` the source character is inferred by XOR of the rows selected by `beta`. `eabMapId[I,chi]` is the identity of the group with character `chi`. `eabMapCompose(f,g)` means $g\circ f$ and requires that the middle labels and characters agree. `eabMapHeap(f,g,h)` takes rowwise XOR of three maps in the same type. `eabMapInv(f)` swaps the endpoints and checks that the matrix is invertible.
+
+`eabMapData[I,J,alpha,beta];` gives the exact cardinality. If `beta=0` and `alpha!=0` the fiber is empty. If both are zero there are $2^{st}$ maps in source and target ranks $s,t$. For nonzero `beta`, the last row selected by `beta` is determined by the other rows and there are $2^{s(t-1)}$ maps. `eabMapAt[I,J,alpha,beta,i]` selects a map by its zero-based unsigned 128-bit ordinal in lexicographic row order. This operation computes just the selected matrix. Finite function domains can enumerate at most 4,096 maps.
+
+`eabZPullAlong(f,x)` and `eabHPullAlong(f,x)` use the signed integral map of resolutions for the evaluated map `f`. The input cochain or class must have the target labels and character. The result has the source labels and character, with the same degree. The example evaluates a single abstraction at two maps that act differently on a class. It also verifies an explicit primitive for the difference between staged and composite pulls on cochains, and equality of the corresponding class pulls. [First-class elementary abelian maps example](examples/elementary-abelian-maps.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

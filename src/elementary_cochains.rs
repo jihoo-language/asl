@@ -16,6 +16,7 @@ pub(crate) mod cup;
 pub(crate) mod essential;
 pub(crate) mod euler;
 pub(crate) mod pullback;
+pub(crate) mod maps;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {
