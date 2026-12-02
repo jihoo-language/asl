@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use super::invariants::Invariants;
+use super::{coordinates, invariants::Invariants};
 use crate::adams;
 use crate::cobar::{self, Monomial as MilnorMonomial, Word};
 use crate::complex::MAX_PIVOT_CELLS;
@@ -19,6 +19,8 @@ use crate::error::{Error, Result};
 use crate::linear::Basis;
 use crate::model::{Model, Value};
 use crate::rv_poly::{self, Monomial as DividedMonomial};
+
+pub(crate) mod frobenius;
 
 pub(crate) fn bidegree(width: usize, degree: usize) -> Result<(usize, usize)> {
     if width > usize::BITS as usize {
@@ -175,6 +177,95 @@ pub(crate) fn cocycle(
 ) -> Result<Vec<Word>> {
     let grade = bidegree(width, degree)?;
     ConnectingMaps::default().compute(model, grade, primitive, 0)
+}
+
+pub(crate) fn odd_lift(
+    model: &mut Model,
+    support: &[DividedMonomial],
+) -> Result<Vec<DividedMonomial>> {
+    model.spend(rv_poly::cells(support))?;
+    support
+        .iter()
+        .map(|term| {
+            term.iter()
+                .map(|&degree| {
+                    degree
+                        .checked_mul(2)
+                        .and_then(|twice| twice.checked_add(1))
+                        .ok_or_else(|| {
+                            Error::plain("Singer Sq0 divided-power degree is out of range")
+                        })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+// The row is a polynomial in ambient monomial coordinates. Evaluating the
+// divided powers on it means taking the parity of the common coordinates.
+fn pair(model: &mut Model, row: &[usize], dual: &[usize]) -> Result<bool> {
+    model.spend(1 + row.len() * (1 + dual.len().max(1).ilog2() as usize))?;
+    Ok(row.iter().fold(false, |value, coordinate| {
+        value ^ dual.binary_search(coordinate).is_ok()
+    }))
+}
+
+pub(crate) fn coinvariant_coordinates(
+    model: &mut Model,
+    invariants: &Invariants,
+    divided_powers: &[DividedMonomial],
+) -> Result<Vec<usize>> {
+    let quotient = invariants.quotient();
+    let support = coordinates(model, quotient.basis(), divided_powers)?;
+    model.spend(support.len())?;
+    if support.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(Error::plain(
+            "Singer primitive requires a sorted divided-power support",
+        ));
+    }
+    let retained = invariants.storage() + rv_poly::cells(divided_powers) + support.len();
+    check_storage(retained)?;
+    for row in quotient.hits.vectors() {
+        if pair(model, row, &support)? {
+            return Err(Error::plain(
+                "Singer coinvariant lift is not Steenrod-annihilated",
+            ));
+        }
+    }
+    let mut result = Vec::new();
+    for (index, row) in invariants.basis().enumerate() {
+        if pair(model, row, &support)? {
+            check_storage(retained + result.len() + 1)?;
+            result.push(index);
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn canonical_cocycle(
+    model: &mut Model,
+    width: usize,
+    degree: usize,
+    invariants: &Invariants,
+    support: &[usize],
+) -> Result<Vec<Word>> {
+    let grade = bidegree(width, degree)?;
+    let retained = invariants.storage() + support.len();
+    check_storage(retained)?;
+    let mut sum = Vec::new();
+    let mut connecting = ConnectingMaps::default();
+    for &index in support {
+        let working = retained + support_cells(&sum);
+        let lift = primitive_lift(model, invariants, index, working + connecting.cells)?;
+        let words = connecting.compute(model, grade, &lift, working)?;
+        check_storage(working + connecting.cells + rv_poly::cells(&lift) + support_cells(&words))?;
+        sum = cobar::add_support(model, &sum, &words)?;
+    }
+    Ok(sum)
+}
+
+fn support_cells(words: &[Word]) -> usize {
+    words.iter().map(cobar::word_cells).sum()
 }
 
 #[derive(Default)]

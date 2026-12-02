@@ -530,6 +530,8 @@ pub(crate) enum HitOperation {
 pub(crate) enum SingerOutput {
     Cobar,
     Ext,
+    Sq0Image,
+    Sq0Null,
 }
 
 pub(crate) struct RvMatrixSpec {
@@ -1734,6 +1736,7 @@ pub(crate) enum StatementForm {
     RvHitInvariantKameko(Vec<usize>, usize),
     RvKamekoRank(Vec<usize>, usize),
     RvSingerData(Vec<usize>, usize),
+    RvSingerSq0Data(Vec<usize>, usize, usize),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -19089,6 +19092,12 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
+            Token::Word("rvSingerSq0Data") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (selected, degree, index) = self.hit_basis_index()?;
+                StatementForm::RvSingerSq0Data(selected, degree, index)
+            }
             Token::Word(
                 command @ ("rvHitDimension" | "rvKamekoRank" | "rvHitInvariants" | "rvHitInvariantKameko" | "rvSingerData"),
             ) => {
@@ -22395,13 +22404,17 @@ impl<'src> Parser<'src> {
                     let depth = input.depth + 1;
                     return expr(span, ExprForm::RvHitInvariantQ(Box::new(input)), depth);
                 }
-                if matches!(name.text.as_str(), "rvSingerCobar" | "rvSingerExt")
-                    && self.eat(Token::LBracket)?
+                if matches!(
+                    name.text.as_str(),
+                    "rvSingerCobar" | "rvSingerExt" | "rvSingerSq0Image" | "rvSingerSq0Null"
+                ) && self.eat(Token::LBracket)?
                 {
-                    let output = if name.text == "rvSingerCobar" {
-                        SingerOutput::Cobar
-                    } else {
-                        SingerOutput::Ext
+                    let output = match name.text.as_str() {
+                        "rvSingerCobar" => SingerOutput::Cobar,
+                        "rvSingerExt" => SingerOutput::Ext,
+                        "rvSingerSq0Image" => SingerOutput::Sq0Image,
+                        "rvSingerSq0Null" => SingerOutput::Sq0Null,
+                        _ => unreachable!(),
                     };
                     let (selected, degree, index) = self.hit_basis_index()?;
                     return expr(span, ExprForm::RvSinger(output, selected, degree, index), 0);

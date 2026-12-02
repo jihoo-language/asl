@@ -6010,6 +6010,19 @@ impl Engine {
                     result.source, result.target, result.rank, result.kernel
                 )
             }
+            StatementForm::RvSingerSq0Data(selected, degree, index) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::transfer::frobenius::certify(
+                    &mut self.model,
+                    selected.len(),
+                    degree,
+                    index,
+                )?;
+                format!(
+                    "rvSingerSq0Data[{selected:?},{degree},{index}] = {}",
+                    result.report()
+                )
+            }
             StatementForm::RvSingerData(selected, degree) => {
                 let selected = q_koszul::indices(&mut self.model, selected)?;
                 let result = rv_poly::hit::transfer::data(&mut self.model, selected.len(), degree)?;
@@ -24717,6 +24730,14 @@ impl Checker<'_> {
                         self.model.ext_type(s, t)?,
                         transfer::ext(self.model, width, degree, index)?,
                     ),
+                    SingerOutput::Sq0Image | SingerOutput::Sq0Null => {
+                        let (s, t) = transfer::frobenius::bidegree(width, degree)?;
+                        let null = matches!(output, SingerOutput::Sq0Null);
+                        (
+                            self.model.cobar_type(s - usize::from(null), t)?,
+                            transfer::frobenius::cochain(self.model, width, degree, index, null)?,
+                        )
+                    }
                 };
                 Ok((ty, TypedForm::Constant(value)))
             }
