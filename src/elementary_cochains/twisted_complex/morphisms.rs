@@ -2,6 +2,7 @@
 
 pub(crate) mod fiber;
 pub(crate) mod morse;
+pub(crate) mod morse_transfer;
 pub(crate) mod toda;
 
 use std::collections::BTreeMap;

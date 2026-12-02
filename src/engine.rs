@@ -1092,6 +1092,7 @@ enum TypedForm {
     EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
     EAbTwHomEntry(morphisms::Grade, [usize; 2], Box<TypedExpr>),
     EAbTwHomUnary(crate::syntax::EAbTwHomOp, morphisms::Grade, Box<TypedExpr>),
+    EAbTwMorseTransfer(bool, Box<[Rc<morphisms::morse::Morse>]>, Box<[TypedExpr]>),
     EAbTwHomBinary(crate::syntax::EAbTwHomBinary, Box<[TypedExpr; 2]>),
     EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
@@ -15404,6 +15405,33 @@ impl Engine {
         })
     }
 
+    fn eval_eab_tw_morse_transfer(
+        &mut self,
+        coherence: bool,
+        reductions: &[Rc<morphisms::morse::Morse>],
+        inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use morphisms::morse_transfer;
+        let mut matrices = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let Kind::EAbTwHom(grade) = self.model.kind(input.ty) else { unreachable!() };
+            let grade = grade.clone();
+            let (source, target) = self.model.eab_tw_hom_objects(&grade);
+            let Value::EAbTwHom(matrix) = self.eval(input)? else { unreachable!() };
+            matrices.push((source, target, grade, matrix));
+        }
+        let reductions = reductions.iter().map(Rc::as_ref).collect::<Vec<_>>();
+        let arrows = matrices.iter().map(|(source, target, grade, matrix)| {
+            Ok((morphisms::Hom::new(source, target, grade)?, matrix.as_ref()))
+        }).collect::<Result<Vec<_>>>()?;
+        let matrix = if coherence {
+            morse_transfer::coherence(&mut self.model, &reductions, &arrows)?
+        } else {
+            morse_transfer::transfer(&mut self.model, &reductions, &arrows)?
+        };
+        Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+    }
+
     fn eval_eab_tw_hom_unary(
         &mut self,
         operation: crate::syntax::EAbTwHomOp,
@@ -21231,6 +21259,9 @@ impl Engine {
             TypedForm::EAbTwHomUnary(operation, grade, input) => {
                 self.eval_eab_tw_hom_unary(*operation, grade, input)
             }
+            TypedForm::EAbTwMorseTransfer(coherence, reductions, inputs) => {
+                self.eval_eab_tw_morse_transfer(*coherence, reductions, inputs)
+            }
             TypedForm::EAbTwHomBinary(operation, inputs) => {
                 self.eval_eab_tw_hom_binary(*operation, inputs)
             }
@@ -23370,6 +23401,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwOctMap(..)
+            | ExprForm::EAbTwMorseTransfer(..)
             | ExprForm::EAbTwMorseMap(..)
             | ExprForm::EAbTwFiberCanonical(..)
             | ExprForm::EAbTwFiberGauge(..)
@@ -29666,6 +29698,31 @@ impl Checker<'_> {
         }
     }
 
+    fn expr_eab_tw_morse_transfer(
+        &mut self,
+        coherence: bool,
+        reductions: Box<[Label]>,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use morphisms::morse_transfer;
+        let reductions = reductions.iter().map(|name| self.model.eab_tw_morse(name))
+            .collect::<Result<Vec<_>>>()?;
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input))
+            .collect::<Result<Vec<_>>>()?;
+        let name = if coherence { "eabTwMorseCoherence" } else { "eabTwMorseTransfer" };
+        let grades = inputs.iter().map(|input| self.mapping_grade(input, false, name))
+            .collect::<Result<Vec<_>>>()?;
+        let grade = morse_transfer::grade(
+            &reductions.iter().map(Rc::as_ref).collect::<Vec<_>>(),
+            grades.iter(),
+        )?;
+        let grade = if coherence { grade.next()? } else { grade };
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMorseTransfer(
+            coherence, reductions.into_boxed_slice(), inputs.into_boxed_slice(),
+        )))
+    }
+
     fn expr_eab_tw_hom_unary(&mut self, op: crate::syntax::EAbTwHomOp, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
         let input = self.expr(input)?;
@@ -29734,6 +29791,9 @@ impl Checker<'_> {
                 let (grade, matrix) = octahedron.map(arrow);
                 let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
                 Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
+            ExprForm::EAbTwMorseTransfer(coherence, reductions, inputs) => {
+                self.expr_eab_tw_morse_transfer(coherence, reductions, inputs)
             }
             ExprForm::EAbTwMorseMap(kind, name) => {
                 let morse = self.model.eab_tw_morse(&name)?;

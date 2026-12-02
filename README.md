@@ -4695,6 +4695,18 @@ Each matrix product uses the actual signed and character-transported cup product
 
 The scalar example transfers two unit pivots to the coefficient $30$ along a length-five path. Its degree-one cohomology is $\mathbb Z/30$, and the signed maps give $I(x)=x+15y-5z$ and $H(C)=z-3y$. The example also checks the ordered product of three Euler lines, a reordering of critical slots, and the zero object. [Signed Morse contraction example](examples/elementary-abelian-morse.asl)
 
+### Signed higher Morse transfer
+
+`eabTwMorseTransfer[R0,...,Rn](f1,...,fn)` takes between 1 and 16 homogeneous `EAbTwHom` matrices between the original objects of the named reductions, in composition order. It returns the actual matrix between the reduced endpoints
+```text
+T_n(f_1,...,f_n) = P_n f_n H_(n-1) f_(n-1) ... H_1 f_1 I_0.
+```
+The output has signed degree `sum |f_j| - n + 1` and twist given by the XOR of the input twists. One matrix gives the ordinary compression `P f I`. When the reduction choices on both sides of an identity arrow agree, `T_1` sends it to the reduced identity and the higher transfers containing it vanish. Adjacent different reduction choices give the indicated comparison matrices.
+
+`eabTwMorseCoherence[R0,...,Rn](f1,...,fn)` computes the signed right-hand side of the higher functor identity and verifies equality with `eabTwHomD(eabTwMorseTransfer[R0,...,Rn](f1,...,fn))`. It supports nonclosed matrices and performs the comparison in the actual signed mapping complex. The input-differential term at position `i` replaces `f_i` by `d f_i` with sign `(-1)^(sum_(s>i) |f_s| - (n-i))`. The cut after position `j` has sign `(-1)^(sum_(s>j) |f_s| - (n-j-1))` multiplying the transfer with `f_(j+1) f_j` composed minus the product of the suffix and prefix transfers. Signed coefficients cancel in wide scratch sums before conversion to i128.
+
+For the rank-zero complex with differential `a ↦ 6b, c ↦ d`, matching `d ← c` gives `T_1(f)=T_1(g)=0` and a common nonzero matrix `b ↦ a` for `T_2(f,g)` through `T_8(f,s,s,s,s,s,s,g)`. Its differential is six times the identity. Raising the intermediate object's shifts gives inputs of degrees `+1` and `-1` with nonzero individual differentials. A rank-one example also gives a degree-one term from the signed coefficient-system differential. [Higher Morse transfer example](examples/elementary-abelian-morse-transfer.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

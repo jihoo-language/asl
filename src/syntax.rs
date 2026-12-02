@@ -1860,6 +1860,7 @@ pub(crate) enum ExprForm {
     EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
     EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
     EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
+    EAbTwMorseTransfer(bool, Box<[Label]>, Box<[ParsedExpr]>),
     EAbTwMorseMap(crate::elementary_cochains::twisted_complex::morphisms::morse::Canonical, Label),
     EAbTwFiberCanonical(crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical, Label),
     EAbTwFiberGauge(Box<[Label; 2]>, Box<ParsedExpr>),
@@ -27762,6 +27763,11 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_tw_fiber_expression(&name.text, span, nest);
                 }
+                if matches!(name.text.as_str(), "eabTwMorseTransfer" | "eabTwMorseCoherence")
+                    && self.eat(Token::LBracket)?
+                {
+                    return self.eab_tw_morse_transfer(&name.text, span, nest);
+                }
                 if matches!(
                     name.text.as_str(),
                     "eabTwMorseI" | "eabTwMorseP" | "eabTwMorseH"
@@ -30134,6 +30140,43 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbTwTop(op, filter, Box::new(input)), depth)
+    }
+
+    fn eab_tw_morse_transfer(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::morse_transfer::MAX_ARITY;
+
+        let mut reductions = Vec::new();
+        while self.token() != Token::RBracket {
+            if reductions.len() == MAX_ARITY + 1 {
+                return Err(Error::new(self.span(), format!("{name} accepts at most {} reduction labels", MAX_ARITY + 1)));
+            }
+            reductions.push(self.label()?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LParen)?;
+        let mut inputs = Vec::new();
+        let mut depth = 0;
+        while self.token() != Token::RParen {
+            if inputs.len() == MAX_ARITY {
+                return Err(Error::new(self.span(), format!("{name} accepts at most {MAX_ARITY} matrix operands")));
+            }
+            let input = self.expr(nest + 1)?;
+            depth = depth.max(input.depth);
+            inputs.push(input);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RParen)?;
+        let form = ExprForm::EAbTwMorseTransfer(
+            name == "eabTwMorseCoherence",
+            reductions.into_boxed_slice(),
+            inputs.into_boxed_slice(),
+        );
+        expr(span, form, depth + 1)
     }
 
     fn eab_morse_matching(&mut self) -> Result<Vec<(usize, usize)>> {
