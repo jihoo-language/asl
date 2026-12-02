@@ -1004,6 +1004,7 @@ pub(crate) enum ExprForm {
     PlumbWeight(Label, Vec<i128>, Vec<i128>),
     PlumbSquare(Label, Vec<i128>),
     PlumbCorrection(Label, Vec<i128>),
+    PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -1332,6 +1333,7 @@ pub(crate) enum StatementForm {
     PlumbForm(Label),
     PlumbClass(Label, Vec<i128>),
     PlumbSublevel(Label, i128, Vec<i128>),
+    PlumbBarcode(Label, i128, Vec<i128>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15274,7 +15276,7 @@ impl<'src> Parser<'src> {
                 let characteristic = self.plumbing_vector("characteristic vector")?;
                 StatementForm::PlumbClass(name, characteristic)
             }
-            Token::Word("plumbSublevel") => {
+            Token::Word(command @ ("plumbSublevel" | "plumbBarcode")) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
                 let name = self.label()?;
@@ -15282,7 +15284,11 @@ impl<'src> Parser<'src> {
                 let level = self.signed_wide("a signed plumbing level", "plumbing level")?;
                 self.expect(Token::RBracket)?;
                 let characteristic = self.plumbing_vector("characteristic vector")?;
-                StatementForm::PlumbSublevel(name, level, characteristic)
+                if command == "plumbBarcode" {
+                    StatementForm::PlumbBarcode(name, level, characteristic)
+                } else {
+                    StatementForm::PlumbSublevel(name, level, characteristic)
+                }
             }
             Token::Word(command @ ("shkuranishi" | "shkuranishiEq" | "shkuranishiDims")) => {
                 self.sheaf_kuranishi_statement(command)?
@@ -25837,6 +25843,25 @@ impl<'src> Parser<'src> {
                     let plumbing = self.plumbing_name()?;
                     let characteristic = self.plumbing_vector("characteristic vector")?;
                     return expr(span, ExprForm::PlumbCorrection(plumbing, characteristic), 0);
+                }
+                if name.text == "plumbPersistentRank" && self.eat(Token::LBracket)? {
+                    let plumbing = self.label()?;
+                    self.expect(Token::Comma)?;
+                    let (degree, _) = self.number()?;
+                    self.expect(Token::Comma)?;
+                    let source = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::Comma)?;
+                    let target = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = ExprForm::PlumbPersistentRank(
+                        plumbing,
+                        degree,
+                        source,
+                        target,
+                        characteristic,
+                    );
+                    return expr(span, form, 0);
                 }
                 if matches!(name.text.as_str(), "plumbWeight" | "plumbSquare")
                     && self.token() == Token::LBracket

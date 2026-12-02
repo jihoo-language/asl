@@ -2320,6 +2320,22 @@ impl Engine {
                     vertices.len()
                 )
             }
+            StatementForm::PlumbBarcode(name, cutoff, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let barcode =
+                    crate::plumbing::persistence::barcode(&mut self.model, &plumbing, &k, cutoff)?;
+                let intervals: Vec<_> = barcode
+                    .bars
+                    .iter()
+                    .map(|bar| format!("H{} {}", bar.degree, bar.interval(barcode.cutoff)))
+                    .collect();
+                format!(
+                    "plumbBarcode[{},{}] = [{}]",
+                    name.text,
+                    barcode.cutoff,
+                    intervals.join(", ")
+                )
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {
@@ -20972,6 +20988,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbWeight(..)
             | ExprForm::PlumbSquare(..)
             | ExprForm::PlumbCorrection(..)
+            | ExprForm::PlumbPersistentRank(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26616,6 +26633,16 @@ impl Checker<'_> {
                 let correction = crate::plumbing::sublevel::correction(self.model, &plumbing, &k)?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value = rv_lens::rational_value(self.model, correction)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbPersistentRank(name, degree, source, target, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let rank = crate::plumbing::persistence::persistent_rank(
+                    self.model, &plumbing, &k, degree, source, target,
+                )?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::TlPath(level, path) => {

@@ -4033,6 +4033,14 @@ $$\max_{x\in\mathbb Z^n}\frac{(k+2Qx)^\mathsf{T}Q^{-1}(k+2Qx)+n}{4}
 
 The lattice correction depends only on the Spin$^c$ class of $k$. Identifying it with a Heegaard Floer correction term requires further hypotheses on the plumbing. [Lattice sublevels example](examples/plumbing-sublevels.asl)
 
+### Cubical lattice persistence
+
+The cubical sublevel $S_h$ contains each unit coordinate cube whose vertices satisfy $w_k\le h$. Its filtration level is the maximum weight of its vertices. ASL computes ordinary cubical homology over $\mathbb F_2$ using the inclusions $S_a\subseteq S_b$ for $a\le b$.
+
+`plumbBarcode[P,h]{k};` prints the homology degree and endpoints of each interval observed through level $h$. A finite bar `[b,d)` dies at level $d$. A bar `[b,h] (through cutoff)` is still present at the inclusive cutoff $h$. An empty barcode prints `[]`. Intervals with the same birth and death level are omitted. ASL reports a diagnostic if the complex exceeds 50,000 cells or the computation exceeds its work or storage limits.
+
+`plumbPersistentRank[P,q,a,b]{k}` returns the rank of $H_q(S_a;\mathbb F_2)\to H_q(S_b;\mathbb F_2)$ as an exact `RVCycloQ(1)` integer. The degree $q$ is nonnegative and the signed levels satisfy $a\le b$. In the example, a single star has two components that merge at level 1. Joining two copies via a new vertex of weight $-22$ produces a degree-one interval $[1,2)$. [Cubical persistence example](examples/plumbing-persistence.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
