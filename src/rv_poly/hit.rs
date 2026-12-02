@@ -1,3 +1,5 @@
+pub(crate) mod invariants;
+
 use super::{basis_workspace, cells, steenrod_action, Monomial, Polynomial};
 use crate::complex::MAX_PIVOT_CELLS;
 use crate::error::{Error, Result};

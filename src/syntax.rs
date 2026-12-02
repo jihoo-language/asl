@@ -1133,6 +1133,8 @@ pub(crate) enum ExprForm {
     RvMinor(RvMatrixSpec, Vec<Generator>, Vec<Generator>),
     RvHasse(Vec<usize>, Box<ParsedExpr>),
     RvHit(HitOperation, Box<ParsedExpr>),
+    RvHitInvariant(Vec<usize>, usize, usize),
+    RvHitInvariantQ(Box<ParsedExpr>),
     RvVanish(usize, Vec<usize>, Box<ParsedExpr>),
     RvInMinors(RvMatrixSpec, usize, Box<ParsedExpr>),
     RvIdeal(RvIdealOp, Label, Box<ParsedExpr>),
@@ -1721,6 +1723,8 @@ pub(crate) enum StatementForm {
     RvBetti(RvGradeSpec),
     RvMinors(RvMatrixSpec, usize),
     RvHitDimension(Vec<usize>, usize),
+    RvHitInvariants(Vec<usize>, usize),
+    RvHitInvariantKameko(Vec<usize>, usize),
     RvKamekoRank(Vec<usize>, usize),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
@@ -19067,17 +19071,21 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
-            Token::Word(command @ ("rvHitDimension" | "rvKamekoRank")) => {
+            Token::Word(
+                command @ ("rvHitDimension" | "rvKamekoRank" | "rvHitInvariants" | "rvHitInvariantKameko"),
+            ) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
                 let indices = self.exponents()?;
                 self.expect(Token::Comma)?;
                 let degree = self.number()?.0;
                 self.expect(Token::RBracket)?;
-                if command == "rvHitDimension" {
-                    StatementForm::RvHitDimension(indices, degree)
-                } else {
-                    StatementForm::RvKamekoRank(indices, degree)
+                match command {
+                    "rvHitDimension" => StatementForm::RvHitDimension(indices, degree),
+                    "rvKamekoRank" => StatementForm::RvKamekoRank(indices, degree),
+                    "rvHitInvariants" => StatementForm::RvHitInvariants(indices, degree),
+                    "rvHitInvariantKameko" => StatementForm::RvHitInvariantKameko(indices, degree),
+                    _ => unreachable!(),
                 }
             }
             Token::Word("rvminors") => {
@@ -22358,6 +22366,20 @@ impl<'src> Parser<'src> {
                         ExprForm::RvHit(HitOperation::Lift(power), Box::new(input)),
                         depth,
                     );
+                }
+                if name.text == "rvHitInvariant" && self.eat(Token::LBracket)? {
+                    let selected = self.exponents()?;
+                    self.expect(Token::Comma)?;
+                    let degree = self.number()?.0;
+                    self.expect(Token::Comma)?;
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::RvHitInvariant(selected, degree, index), 0);
+                }
+                if name.text == "rvHitInvariantQ" && self.token() == Token::LParen {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::RvHitInvariantQ(Box::new(input)), depth);
                 }
                 if name.text == "rvVanish" && self.eat(Token::LBracket)? {
                     let (modulus, _) = self.number()?;

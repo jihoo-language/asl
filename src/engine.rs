@@ -1515,6 +1515,7 @@ enum TypedForm {
     RvKoszulTerm(usize, Rc<RvIdeal>, Box<TypedExpr>),
     RvHasse(Vec<usize>, Box<TypedExpr>),
     RvHit(crate::syntax::HitOperation, usize, usize, Box<TypedExpr>),
+    RvHitInvariantQ(usize, usize, Box<TypedExpr>),
     RvVanish(BinaryField, Vec<usize>, Box<TypedExpr>),
     RvInMinors(TypeId, q_koszul::Indices, usize, Box<TypedExpr>),
     RvIdeal(RvIdealOp, Rc<RvIdeal>, Box<TypedExpr>),
@@ -5988,6 +5989,24 @@ impl Engine {
                 let result = rv_poly::hit::kameko_rank(&mut self.model, selected.len(), degree)?;
                 format!(
                     "rvKamekoRank[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
+                    result.source, result.target, result.rank, result.kernel
+                )
+            }
+            StatementForm::RvHitInvariants(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let space =
+                    rv_poly::hit::invariants::Invariants::build(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvHitInvariants[{selected:?},{degree}] = quotient {}, invariants {}",
+                    space.quotient().dimensions().quotient, space.rank()
+                )
+            }
+            StatementForm::RvHitInvariantKameko(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result =
+                    rv_poly::hit::invariants::kameko_rank(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvHitInvariantKameko[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
                     result.source, result.target, result.rank, result.kernel
                 )
             }
@@ -20005,6 +20024,18 @@ impl Engine {
                 };
                 Ok(Value::RVPoly(rv_poly::persist(&mut self.model, result)?))
             }
+            TypedForm::RvHitInvariantQ(width, degree, input) => {
+                let Value::RVPoly(polynomial) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let invariant = rv_poly::hit::invariants::is_invariant(
+                    &mut self.model,
+                    *width,
+                    *degree,
+                    &polynomial,
+                )?;
+                Ok(Value::Point(usize::from(invariant)))
+            }
             TypedForm::RvVanish(field, point, input) => {
                 let Value::RVPoly(polynomial) = self.eval(input)? else {
                     unreachable!()
@@ -24643,6 +24674,24 @@ impl Checker<'_> {
                 Ok((
                     ty,
                     TypedForm::RvHit(operation, width, degree, Box::new(input)),
+                ))
+            }
+            ExprForm::RvHitInvariant(selected, degree, index) => {
+                let selected = q_koszul::indices(self.model, selected)?;
+                let space =
+                    rv_poly::hit::invariants::Invariants::build(self.model, selected.len(), degree)?;
+                let polynomial = space.representative(self.model, index)?;
+                let ty = self.model.rv_poly_type(selected, degree)?;
+                let polynomial = rv_poly::persist(self.model, polynomial)?;
+                Ok((ty, TypedForm::Constant(Value::RVPoly(polynomial))))
+            }
+            ExprForm::RvHitInvariantQ(input) => {
+                let input = self.expr(*input)?;
+                let (selected, degree) = self.rv_poly_grade(&input, "rvHitInvariantQ")?;
+                let ty = self.model.named("S").unwrap();
+                Ok((
+                    ty,
+                    TypedForm::RvHitInvariantQ(selected.len(), degree, Box::new(input)),
                 ))
             }
             ExprForm::RvVanish(modulus, point, input) => {
