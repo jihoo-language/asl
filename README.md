@@ -4014,6 +4014,14 @@ Vary the attaching word and the ordered inputs with `awk -v word=aaaa -v queries
 
 **How the search is complete.** Each non-adjacent proper interval $[i,j]$ needs a cochain $a_{ij}$ of degree $1+\sum_{i\le k<j}(d_k-1)$ solving $d a_{ij}=\sum_{i<k<j}a_{ik}\smile a_{kj}$. The interpreter finds a primitive by sparse elimination and varies it by all linear combinations of cohomology representatives. A change by a coboundary $d\lambda$ is an upper unitriangular change of basis $I+\lambda E_{ij}$ on the defining system. It fixes shorter intervals and changes the terminal obstruction only by a coboundary after clearing the top entry. For four inputs ASL can solve the two proper triple conditions as a joint linear system. General searches that reach a resource limit report a diagnostic. For example, five zero degree-one inputs on the wedge of three circles and a 2-sphere reach the current per-statement work budget. A completed `bracket` contains the full answer.
 
+## Negative-definite plumbing forms
+
+`plumbing P{-2,-2}{{0,1}};` declares a weighted tree with vertices numbered from zero. The weights are the diagonal of the intersection matrix $Q$. An edge gives both off-diagonal entries the value $+1$. The edge list is empty for a one-vertex tree. ASL checks that the graph is a simple connected tree and verifies negative definiteness with exact arithmetic. The rank limit is 16.
+
+`plumbForm[P];` prints the rank and $|det Q|$. Write $A=-Q$. For a characteristic covector $k$, whose entries satisfy $k_i\equiv Q_{ii}\pmod 2$, `plumbClass[P]{k};` prints the coordinates of $A^{-1}(k-\operatorname{diag}Q)/2$ modulo $\mathbb Z^n$. It uses nonnegative numerators and the common denominator $\det A$. These coordinates label the Spin$^c$ torsor and agree for covectors that differ by $2Qx$ with integral $x$. The report also checks whether $k$ and $-k$ give the same class.
+
+`plumbWeight[P]{k}{x}` evaluates the integer $(x^\mathsf{T}Ax-k^\mathsf{T}x)/2$. `plumbSquare[P]{k}` evaluates $k^\mathsf{T}Q^{-1}k$. Both are exact values of type `RVCycloQ(1)` and can be stored with `let`, printed with `show`, or used in assertions and rational operations. The $(-2,-2)$ chain has determinant 3 and gives square $-8/3$ at $k=(2,0)$. [Plumbing forms example](examples/plumbing-forms.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

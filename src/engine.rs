@@ -2285,6 +2285,29 @@ impl Engine {
 
     fn run_statement(&mut self, statement: StatementForm) -> Result<Option<String>> {
         let line = match statement {
+            StatementForm::DeclarePlumbing(name, weights, edges) => {
+                self.model.define_plumbing(name, &weights, &edges)?;
+                return Ok(None);
+            }
+            StatementForm::PlumbForm(name) => {
+                let plumbing = self.model.plumbing(&name)?;
+                format!(
+                    "plumbForm[{}] = rank {}, det {}",
+                    name.text,
+                    plumbing.rank(),
+                    plumbing.determinant()
+                )
+            }
+            StatementForm::PlumbClass(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let (residues, self_conjugate) = plumbing.class(&mut self.model, &k)?;
+                let conjugate = if self_conjugate { "yes" } else { "no" };
+                format!(
+                    "plumbClass[{}] = {residues:?} / {}, self-conjugate = {conjugate}",
+                    name.text,
+                    plumbing.determinant()
+                )
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {
@@ -20934,6 +20957,8 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::WzwScale(..)
             | ExprForm::LensTv(..)
             | ExprForm::WzwTv(..)
+            | ExprForm::PlumbWeight(..)
+            | ExprForm::PlumbSquare(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26555,6 +26580,21 @@ impl Checker<'_> {
                 let grade = rv_wzw::Grade::checked(rank, level)?;
                 let ty = self.model.cyclotomic_rational_type(grade.order)?;
                 let value = rv_lens::word(self.model, grade, &word)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbWeight(name, k, x) => {
+                let plumbing = self.model.plumbing(&name)?;
+                self.model.spend(13 * plumbing.rank() * plumbing.rank())?;
+                let weight = plumbing.weight(&k, &x)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value = rv_lens::rational_value(self.model, rv_lens::Rational::integer(weight))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbSquare(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let square = plumbing.square(self.model, &k)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value = rv_lens::rational_value(self.model, square)?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::TlPath(level, path) => {

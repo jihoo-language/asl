@@ -1001,6 +1001,8 @@ pub(crate) enum ExprForm {
     WzwCoordinate(Vec<i128>, Box<ParsedExpr>),
     LensTv(usize, usize, usize, i128),
     WzwTv(usize, usize, Vec<crate::rv_lens::Step>),
+    PlumbWeight(Label, Vec<i128>, Vec<i128>),
+    PlumbSquare(Label, Vec<i128>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -1325,6 +1327,9 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
+    PlumbForm(Label),
+    PlumbClass(Label, Vec<i128>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15251,6 +15256,22 @@ impl<'src> Parser<'src> {
     pub(crate) fn statement(&mut self) -> Result<Option<Statement>> {
         let span = self.span();
         let kind = match self.token() {
+            Token::Word("plumbing") => {
+                self.advance()?;
+                let name = self.label()?;
+                let weights = self.plumbing_vector("vertex weight")?;
+                StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
+            }
+            Token::Word("plumbForm") => {
+                self.advance()?;
+                StatementForm::PlumbForm(self.plumbing_name()?)
+            }
+            Token::Word("plumbClass") => {
+                self.advance()?;
+                let name = self.plumbing_name()?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbClass(name, characteristic)
+            }
             Token::Word(command @ ("shkuranishi" | "shkuranishiEq" | "shkuranishiDims")) => {
                 self.sheaf_kuranishi_statement(command)?
             }
@@ -25800,6 +25821,19 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::LensTv(rank, level, p, q), 0);
                 }
+                if matches!(name.text.as_str(), "plumbWeight" | "plumbSquare")
+                    && self.token() == Token::LBracket
+                {
+                    let plumbing = self.plumbing_name()?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    let form = if name.text == "plumbWeight" {
+                        let point = self.plumbing_vector("lattice vector")?;
+                        ExprForm::PlumbWeight(plumbing, characteristic, point)
+                    } else {
+                        ExprForm::PlumbSquare(plumbing, characteristic)
+                    };
+                    return expr(span, form, 0);
+                }
                 if name.text == "rvWzwTV" && self.eat(Token::LBracket)? {
                     let (rank, level) = self.fusion_grade()?;
                     self.expect(Token::RBracket)?;
@@ -27146,6 +27180,59 @@ impl<'src> Parser<'src> {
     fn signed_tuple(&mut self, expected: &str, label: &str) -> Result<Vec<i128>> {
         self.expect(Token::LBracket)?;
         self.signed_list(Token::RBracket, expected, label)
+    }
+
+    fn plumbing_name(&mut self) -> Result<Label> {
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        self.expect(Token::RBracket)?;
+        Ok(name)
+    }
+
+    fn plumbing_vector(&mut self, label: &str) -> Result<Vec<i128>> {
+        use crate::plumbing::MAX_RANK;
+        self.expect(Token::LBrace)?;
+        let label = format!("plumbing {label}");
+        let mut entries = Vec::new();
+        while self.token() != Token::RBrace {
+            if entries.len() == MAX_RANK {
+                return Err(Error::new(
+                    self.span(),
+                    format!("{label} exceeds the limit of {MAX_RANK} entries"),
+                ));
+            }
+            entries.push(self.signed_wide("a signed plumbing integer", &label)?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(entries)
+    }
+
+    fn plumbing_edges(&mut self) -> Result<Vec<[usize; 2]>> {
+        use crate::plumbing::MAX_RANK;
+        self.expect(Token::LBrace)?;
+        let mut edges = Vec::new();
+        while self.token() != Token::RBrace {
+            if edges.len() == MAX_RANK - 1 {
+                return Err(Error::new(
+                    self.span(),
+                    format!("plumbing exceeds the limit of {} edges", MAX_RANK - 1),
+                ));
+            }
+            self.expect(Token::LBrace)?;
+            let first = self.number()?.0;
+            self.expect(Token::Comma)?;
+            let second = self.number()?.0;
+            self.expect(Token::RBrace)?;
+            edges.push([first, second]);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(edges)
     }
 
     fn signed_list(&mut self, end: Token<'src>, expected: &str, label: &str) -> Result<Vec<i128>> {

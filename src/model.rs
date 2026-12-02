@@ -827,6 +827,7 @@ pub(crate) struct Model {
     double_defects: HashMap<Rc<str>, Rc<dd::defects::Category>>,
     double_tubes: HashMap<Rc<str>, Rc<dd::defects::relative::tube::Tube>>,
     postnikov_systems: HashMap<Rc<str>, Rc<postnikov::Postnikov>>,
+    plumbings: HashMap<Rc<str>, Rc<crate::plumbing::Plumbing>>,
     set_families: HashMap<Rc<str>, Rc<set_family::Diagram>>,
     set_origins: HashMap<Rc<str>, dependent_sets::Origin>,
     set_recollements: HashMap<Rc<str>, Rc<crate::set_gluing::Recollement>>,
@@ -1018,6 +1019,7 @@ impl Model {
             finite_groups: HashMap::new(),
             crossed_modules: HashMap::new(),
             postnikov_systems: HashMap::new(),
+            plumbings: HashMap::new(),
             flat_backgrounds: HashMap::new(),
             homotopy_integrals: HashMap::new(),
             dw_integrals: HashMap::new(),
@@ -1575,6 +1577,30 @@ impl Model {
 
     pub(crate) fn reset_work(&mut self) {
         self.work = MAX_WORK;
+    }
+
+    pub(crate) fn define_plumbing(
+        &mut self,
+        name: Label,
+        weights: &[i128],
+        edges: &[[usize; 2]],
+    ) -> Result<()> {
+        if self.plumbings.contains_key(name.text.as_str()) {
+            return Err(Error::new(
+                name.span,
+                format!("plumbing '{}' is already defined", name.text),
+            ));
+        }
+        let plumbing = crate::plumbing::Plumbing::new(self, weights, edges)?;
+        self.plumbings.insert(name.text.into(), Rc::new(plumbing));
+        Ok(())
+    }
+
+    pub(crate) fn plumbing(&self, name: &Label) -> Result<Rc<crate::plumbing::Plumbing>> {
+        self.plumbings
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| Error::new(name.span, format!("unknown plumbing '{}'", name.text)))
     }
 
     pub(crate) fn spend(&mut self, amount: usize) -> Result<()> {
