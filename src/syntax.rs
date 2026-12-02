@@ -866,6 +866,21 @@ impl SingerCoherence {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum SingerRepaired {
+    Cobar,
+    Class,
+}
+
+impl SingerRepaired {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerRepairedCobar",
+            Self::Class => "singerRepairedClass",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum SingerHigher {
     Cobar,
     Class,
@@ -887,6 +902,7 @@ pub(crate) enum ExprForm {
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[ParsedExpr]>),
+    SingerRepaired(SingerRepaired, Box<[ParsedExpr; 4]>),
     SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
@@ -1800,6 +1816,7 @@ pub(crate) enum StatementForm {
     RvSingerData(Vec<usize>, usize),
     RvSingerSq0Data(Vec<usize>, usize, usize),
     SingerIndecomposables(usize, usize),
+    SingerRepairData(Box<[ParsedExpr; 4]>),
     SingerHigherLocus(Option<Box<ParsedExpr>>, Box<[ParsedExpr]>),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
@@ -19178,6 +19195,10 @@ impl<'src> Parser<'src> {
                 locus::check_arity(arguments.len()).map_err(|error| error.at(span))?;
                 StatementForm::SingerHigherLocus(candidate, arguments)
             }
+            Token::Word("singerRepairData") => {
+                self.advance()?;
+                StatementForm::SingerRepairData(Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("singerIndecomposables") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -25739,6 +25760,22 @@ impl<'src> Parser<'src> {
                         .unwrap_or(0)
                         + 1;
                     return expr(span, ExprForm::SingerHigher(operation, arguments), depth);
+                }
+                if matches!(name.text.as_str(), "singerRepairedCobar" | "singerRepairedClass")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerRepairedCobar" {
+                        SingerRepaired::Cobar
+                    } else {
+                        SingerRepaired::Class
+                    };
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands.iter().map(|operand| operand.depth).max().unwrap_or(0) + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerRepaired(operation, Box::new(operands)),
+                        depth,
+                    );
                 }
                 if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
                     && self.token() == Token::LParen

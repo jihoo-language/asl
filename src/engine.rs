@@ -244,7 +244,7 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{SingerCoherence, SingerHigher, SingerUnary, TlOp, WzwOp};
+use crate::syntax::{SingerCoherence, SingerHigher, SingerRepaired, SingerUnary, TlOp, WzwOp};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -1071,6 +1071,7 @@ enum TypedForm {
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
+    SingerRepaired(SingerRepaired, Box<[TypedExpr; 4]>),
     SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
@@ -6049,6 +6050,14 @@ impl Engine {
                     let matrix = self.singer_higher_locus(&operands)?;
                     format!("{name} = {}", matrix.summary(&mut self.model)?)
                 }
+            }
+            StatementForm::SingerRepairData(operands) => {
+                use singer::coherence::repair;
+                let (operands, _) = self.checker().singer_quartet(*operands, "singerRepairData")?;
+                let values = self.singer_quartet(&operands)?;
+                let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+                let repair = repair::prepare(&mut self.model, inputs)?;
+                format!("singerRepairData = {}", repair.report(&mut self.model)?)
             }
             StatementForm::SingerIndecomposables(rank, degree) => {
                 let grade = singer::Grade::new(rank, degree)?;
@@ -14198,6 +14207,20 @@ impl Engine {
                     matrix.contains(&mut self.model, &candidate)?,
                 )))
             }
+            TypedForm::SingerRepaired(operation, operands) => {
+                use singer::coherence::repair;
+                let values = self.singer_quartet(operands)?;
+                let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+                let repair = repair::prepare(&mut self.model, inputs)?;
+                match operation {
+                    SingerRepaired::Cobar => {
+                        let words = repair.canonical(&mut self.model)?;
+                        self.model.allocate(words.iter().map(cobar::word_cells).sum())?;
+                        Ok(Value::Cobar(words.into()))
+                    }
+                    SingerRepaired::Class => repair.class(&mut self.model),
+                }
+            }
             TypedForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
                 let values = self.singer_higher_values(operands)?;
@@ -21203,6 +21226,16 @@ impl Engine {
             .collect()
     }
 
+    fn singer_quartet(
+        &mut self,
+        operands: &[TypedExpr; 4],
+    ) -> Result<[(singer::Grade, Rc<[usize]>); 4]> {
+        Ok(self
+            .singer_higher_values(operands)?
+            .try_into()
+            .unwrap_or_else(|_| unreachable!()))
+    }
+
     fn singer_higher_locus(
         &mut self,
         operands: &[TypedExpr],
@@ -24646,6 +24679,14 @@ impl Checker<'_> {
                     self.model.named("S").unwrap(),
                     TypedForm::SingerHigherContains(Box::new(candidate), operands),
                 ))
+            }
+            ExprForm::SingerRepaired(operation, operands) => {
+                let (operands, (s, t)) = self.singer_quartet(*operands, operation.name())?;
+                let ty = match operation {
+                    SingerRepaired::Cobar => self.model.cobar_type(s, t)?,
+                    SingerRepaired::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((ty, TypedForm::SingerRepaired(operation, Box::new(operands))))
             }
             ExprForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
@@ -30837,6 +30878,18 @@ impl Checker<'_> {
             ));
         }
         Ok(candidate)
+    }
+
+    fn singer_quartet(
+        &mut self,
+        operands: [ParsedExpr; 4],
+        operation: &str,
+    ) -> Result<([TypedExpr; 4], (usize, usize))> {
+        let (operands, grades) = self.singer_higher_operands(Box::new(operands), operation)?;
+        let grades = grades.try_into().unwrap_or_else(|_| unreachable!());
+        let grade = singer::coherence::repair::bidegree(grades)?;
+        let operands: Box<[TypedExpr; 4]> = operands.try_into().unwrap_or_else(|_| unreachable!());
+        Ok((*operands, grade))
     }
 
     fn singer_operand(&self, value: &TypedExpr, operation: &str) -> Result<singer::Grade> {
