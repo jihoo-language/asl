@@ -284,6 +284,17 @@ struct LGDefectMap {
     map: TypedExpr,
 }
 
+fn eab_tw_page_geometry(
+    model: &Model,
+    spec: &crate::syntax::EAbTwPageMapSpec,
+) -> Result<tw_page::maps::Geometry> {
+    Ok(tw_page::maps::Geometry {
+        source: model.eab_tw_page_endpoint(&spec.source)?,
+        target: model.eab_tw_page_endpoint(&spec.target)?,
+        shift: spec.shift,
+    })
+}
+
 fn sphere_grade(model: &mut Model, spec: crate::syntax::ParsedSphereGrade) -> Result<eab::sphere::Grade> {
     let indices = q_koszul::indices(model, spec.indices)?;
     let base = eab::Grade::new(indices, spec.degree, spec.twist)?;
@@ -345,6 +356,14 @@ struct TypedExpr {
     span: Span,
     ty: TypeId,
     kind: TypedForm,
+}
+
+struct CheckedPageMap {
+    geometry: tw_page::maps::Geometry,
+    grade: morphisms::Grade,
+    source: tw_page::Grade,
+    target: tw_page::Grade,
+    inputs: [TypedExpr; 2],
 }
 
 enum CobarOp {
@@ -1088,6 +1107,7 @@ enum TypedForm {
     DicksonMul(Box<[TypedExpr; 2]>),
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
+    EAbTwPageMap(Box<CheckedPageMap>),
     EAbTwFiberGauge(Box<[Rc<fiber::Fiber>; 2]>, Box<TypedExpr>),
     EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
     EAbTwHomEntry(morphisms::Grade, [usize; 2], Box<TypedExpr>),
@@ -2599,6 +2619,25 @@ impl Engine {
                 let target = self.model.eab_tw_page(&grade.differential()?)?;
                 let Value::EAbTwH(value) = self.eval(&input)? else { unreachable!() };
                 format!("eabTwPageWitness = {}", source.witness(&mut self.model, &target, &value)?)
+            }
+            StatementForm::EAbTwPageMapWitness(spec, inputs) => {
+                let checked = self.checker().check_eab_tw_page_map(&spec, *inputs)?;
+                let (map, value, source, target) = self.eval_eab_tw_page_map_inputs(&checked)?;
+                let report = checked.geometry.witness(
+                    &mut self.model, (&checked.grade, &map), &source, &target, &value,
+                )?;
+                format!(
+                    "eabTwPageMapWitness[{}, {}, {}] = {report}",
+                    spec.source.text, spec.target.text, spec.shift,
+                )
+            }
+            StatementForm::EAbTwPageHomotopy(spec, inputs) => {
+                let (geometry, r, p) = *spec;
+                let report = self.eval_eab_tw_page_homotopy(&geometry, r, p, *inputs)?;
+                format!(
+                    "eabTwPageHomotopy[{}, {}, {}, {r}, {p}] = {report}",
+                    geometry.source.text, geometry.target.text, geometry.shift,
+                )
             }
             StatementForm::EAbTwObstruction(name, level, input) => {
                 use eab::twisted_complex::filtration::obstruction;
@@ -15283,6 +15322,72 @@ impl Engine {
         self.model.define_eab_tw_fiber(name, fiber)
     }
 
+    fn eval_eab_tw_page_map_inputs(
+        &mut self,
+        checked: &CheckedPageMap,
+    ) -> Result<(
+        Rc<morphisms::Cochain>,
+        Rc<eab::cohomology::Class>,
+        Rc<tw_page::Page>,
+        Rc<tw_page::Page>,
+    )> {
+        let [map, value] = &checked.inputs;
+        let (Value::EAbTwHom(map), Value::EAbTwH(value)) = (self.eval(map)?, self.eval(value)?) else {
+            unreachable!()
+        };
+        let source = self.model.eab_tw_page(&checked.source)?;
+        let target = self.model.eab_tw_page(&checked.target)?;
+        Ok((map, value, source, target))
+    }
+
+    fn eval_eab_tw_page_map(&mut self, checked: &CheckedPageMap) -> Result<Value> {
+        let (map, value, source, target) = self.eval_eab_tw_page_map_inputs(checked)?;
+        let image = checked.geometry.act(
+            &mut self.model, (&checked.grade, &map), &source, &target, &value,
+        )?;
+        Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, image)?))
+    }
+
+    fn eval_eab_tw_page_homotopy(
+        &mut self,
+        spec: &crate::syntax::EAbTwPageMapSpec,
+        r: i128,
+        p: i128,
+        [f, g, w, z]: [ParsedExpr; 4],
+    ) -> Result<String> {
+        let geometry = eab_tw_page_geometry(&self.model, spec)?;
+        let mut checker = self.checker();
+        let f = checker.expr(f)?;
+        let g = checker.expr(g)?;
+        let w = checker.expr(w)?;
+        let z = checker.expr(z)?;
+        let f_grade = checker.mapping_grade(&f, false, "eabTwPageHomotopy")?;
+        let g_grade = checker.mapping_grade(&g, false, "eabTwPageHomotopy")?;
+        let w_grade = checker.mapping_grade(&w, false, "eabTwPageHomotopy")?;
+        let Kind::EAbTwCochain(raw) = self.model.kind(z.ty) else {
+            return Err(Error::new(z.span, "eabTwPageHomotopy requires a raw twisted cochain numerator"));
+        };
+        if raw.name != geometry.source.object {
+            return Err(Error::new(z.span, "eabTwPageHomotopy numerator requires the named source complex"));
+        }
+        let source = tw_page::Grade::new(geometry.source.name.clone(), r, p, raw.degree, raw.twist)?;
+        let target = geometry.map_grade(&f_grade, &source)?;
+        let (Value::EAbTwHom(f), Value::EAbTwHom(g), Value::EAbTwHom(w), Value::EAbTwCochain(z)) =
+            (self.eval(&f)?, self.eval(&g)?, self.eval(&w)?, self.eval(&z)?)
+        else {
+            unreachable!()
+        };
+        let source = self.model.eab_tw_page(&source)?;
+        let target = self.model.eab_tw_page(&target)?;
+        geometry.homotopy(
+            &mut self.model,
+            [(&f_grade, &f), (&g_grade, &g), (&w_grade, &w)],
+            &source,
+            &target,
+            &z,
+        )
+    }
+
     fn eval_eab_tw_fiber_gauge(
         &mut self,
         [source, target]: &[Rc<fiber::Fiber>; 2],
@@ -21196,6 +21301,7 @@ impl Engine {
                 self.eval_eab_tw_hidden(*operation, grade, input)
             }
             TypedForm::EAbTwPageOperation(operation, grade, input) => self.eval_eab_tw_page(*operation, grade, input),
+            TypedForm::EAbTwPageMap(checked) => self.eval_eab_tw_page_map(checked),
             TypedForm::EAbTwObstructionLift(grade, input) => {
                 self.eval_tw_obstruction_lift(grade, input)
             }
@@ -23408,6 +23514,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwTop(..)
             | ExprForm::EAbTwPageGenerator(..)
             | ExprForm::EAbTwPageOperation(..)
+            | ExprForm::EAbTwPageMap(..)
             | ExprForm::EAbTwHidden(..)
     };
 }
@@ -29624,6 +29731,23 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwHidden(operation, grade, Box::new(input))))
     }
 
+    fn check_eab_tw_page_map(
+        &mut self,
+        spec: &crate::syntax::EAbTwPageMapSpec,
+        [map, input]: [ParsedExpr; 2],
+    ) -> Result<CheckedPageMap> {
+        let geometry = eab_tw_page_geometry(self.model, spec)?;
+        let map = self.expr(map)?;
+        let grade = self.mapping_grade(&map, false, "eabTwPageMap")?;
+        let input = self.expr(input)?;
+        let Kind::EAbTwPage(source) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, "eabTwPageMap", "an EAbTwPage class"));
+        };
+        let source = source.clone();
+        let target = geometry.map_grade(&grade, &source)?;
+        Ok(CheckedPageMap { geometry, grade, source, target, inputs: [map, input] })
+    }
+
     fn expr_eab_tw_page_operation(
         &mut self,
         operation: crate::syntax::EAbTwPageOp,
@@ -29819,6 +29943,11 @@ impl Checker<'_> {
             ExprForm::EAbTwHidden(operation, input) => self.expr_eab_tw_hidden(operation, *input),
             ExprForm::EAbTwPageOperation(operation, address, input) => {
                 self.expr_eab_tw_page_operation(operation, address, *input)
+            }
+            ExprForm::EAbTwPageMap(spec, inputs) => {
+                let checked = self.check_eab_tw_page_map(&spec, *inputs)?;
+                let ty = self.model.eab_tw_page_type(checked.target.clone())?;
+                Ok((ty, TypedForm::EAbTwPageMap(Box::new(checked))))
             }
             ExprForm::EAbTwGenerator(spec, index, witness) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;

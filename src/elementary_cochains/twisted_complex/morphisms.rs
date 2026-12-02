@@ -241,7 +241,7 @@ impl<'a> Hom<'a> {
         self.differential_retained(model, matrix, 0)
     }
 
-    fn differential_retained(
+    pub(super) fn differential_retained(
         self,
         model: &mut Model,
         matrix: &Cochain,
@@ -251,6 +251,32 @@ impl<'a> Hom<'a> {
         let mut sums = Accumulators::new(retained)?;
         self.accumulate_differential(model, matrix, &mut sums)?;
         sums.finish(model)
+    }
+
+    pub(super) fn differential_equals_difference(
+        self,
+        model: &mut Model,
+        matrix: &Cochain,
+        (left, right): (&Cochain, &Cochain),
+        retained: usize,
+    ) -> Result<bool> {
+        let next = self.grade.next()?;
+        let output = Hom::new(self.source, self.target, &next)?;
+        let retained = retained
+            + self.pair_cells()
+            + matrix.cells()
+            + left.cells()
+            + right.cells()
+            + 8 * (left.slots.len() + right.slots.len());
+        let mut sums = Accumulators::new(retained)?;
+        self.accumulate_differential(model, matrix, &mut sums)?;
+        for (cochain, negative) in [(left, true), (right, false)] {
+            for entry in output.active(model, cochain)? {
+                let slot = output.slot(entry.row, entry.column)?;
+                sums.add_support(model, slot, entry.terms, negative)?;
+            }
+        }
+        Ok(sums.sums.is_empty())
     }
 
     fn accumulate_differential(
@@ -319,7 +345,7 @@ impl<'a> Hom<'a> {
         self.act_retained(model, matrix, input, value, 0)
     }
 
-    fn act_retained(
+    pub(super) fn act_retained(
         self,
         model: &mut Model,
         matrix: &Cochain,
@@ -501,6 +527,27 @@ impl Accumulators {
         Ok(())
     }
 
+    fn add_support(
+        &mut self,
+        model: &mut Model,
+        slot: usize,
+        terms: &Support,
+        negative: bool,
+    ) -> Result<()> {
+        self.update(slot, |sum| {
+            for (powers, coefficient) in terms.iter() {
+                let coefficient = crate::rv_qp_quad::Wide::from_i128(*coefficient);
+                let signed = if negative {
+                    coefficient.negate()
+                } else {
+                    coefficient
+                };
+                sum.insert(model, powers.clone(), signed)?;
+            }
+            Ok(())
+        })
+    }
+
     fn cup(
         &mut self,
         model: &mut Model,
@@ -530,6 +577,21 @@ impl Accumulators {
         }
         Ok(result)
     }
+}
+
+pub(super) fn signed_sum_is_zero(
+    model: &mut Model,
+    terms: &[(&Cochain, bool)],
+    retained: usize,
+) -> Result<bool> {
+    let retained = retained + terms.iter().map(|(chain, _)| chain.cells()).sum::<usize>();
+    let mut sums = Accumulators::new(retained)?;
+    for &(chain, negative) in terms {
+        for (slot, support) in &chain.slots {
+            sums.add_support(model, *slot, support, negative)?;
+        }
+    }
+    Ok(sums.sums.is_empty())
 }
 
 fn basis(model: &mut Model, hom: Hom<'_>, retained: &mut usize, frame: usize) -> Result<Basis> {

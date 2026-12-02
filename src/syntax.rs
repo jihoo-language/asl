@@ -1121,6 +1121,12 @@ pub(crate) struct EAbTwPageSpec {
     pub(crate) twist: usize,
 }
 
+pub(crate) struct EAbTwPageMapSpec {
+    pub(crate) source: Label,
+    pub(crate) target: Label,
+    pub(crate) shift: i128,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum EAbTwPageOp {
     Class,
@@ -1833,6 +1839,7 @@ pub(crate) enum ExprForm {
     EAbTwPageGenerator(Box<EAbTwPageSpec>, usize),
     EAbTwHidden(EAbTwHiddenOp, Box<ParsedExpr>),
     EAbTwPageOperation(EAbTwPageOp, Option<Box<(Label, i128, i128)>>, Box<ParsedExpr>),
+    EAbTwPageMap(Box<EAbTwPageMapSpec>, Box<[ParsedExpr; 2]>),
     EAbTwObstructionLift(Label, usize, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
@@ -2222,6 +2229,8 @@ pub(crate) enum StatementForm {
     EAbBiWitness(Box<EAbBiSpec>, usize),
     EAbBiTransgression(Label, Box<ParsedExpr>),
     EAbTwPageDims(Box<EAbTwPageSpec>),
+    EAbTwPageMapWitness(Box<EAbTwPageMapSpec>, Box<[ParsedExpr; 2]>),
+    EAbTwPageHomotopy(Box<(EAbTwPageMapSpec, i128, i128)>, Box<[ParsedExpr; 4]>),
     EAbTwAbutment(Box<EAbTwSpec>),
     EAbTwHiddenReport(Box<ParsedExpr>),
     EAbTwPageWitness(Box<ParsedExpr>),
@@ -16302,6 +16311,24 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwPageWitness(Box::new(self.paren_expr(0)?))
             }
+            Token::Word("eabTwPageMapWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_page_map_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageMapWitness(spec, Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwPageHomotopy") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_map_spec()?;
+                self.expect(Token::Comma)?;
+                let r = self.signed_wide("a positive page number", "page number")?;
+                self.expect(Token::Comma)?;
+                let p = self.signed_wide("a signed filtration column", "filtration column")?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageHomotopy(Box::new((spec, r, p)), Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("eabTwObstruction") => {
                 self.advance()?;
                 let (name, level) = self.eab_tw_obstruction_address()?;
@@ -27807,6 +27834,13 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_tw_page_expression(&name.text, span, nest);
                 }
+                if name.text == "eabTwPageMap" && self.eat(Token::LBracket)? {
+                    let spec = Box::new(self.eab_tw_page_map_spec()?);
+                    self.expect(Token::RBracket)?;
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                    return expr(span, ExprForm::EAbTwPageMap(spec, Box::new(inputs)), depth);
+                }
                 if name.text == "eabTwObstructionLift" && self.token() == Token::LBracket {
                     let (name, level) = self.eab_tw_obstruction_address()?;
                     let input = self.paren_expr(nest)?;
@@ -30069,6 +30103,15 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let p = self.signed_wide("a signed filtration column", "filtration column")?;
         Ok((name, r, p))
+    }
+
+    fn eab_tw_page_map_spec(&mut self) -> Result<EAbTwPageMapSpec> {
+        let source = self.label()?;
+        self.expect(Token::Comma)?;
+        let target = self.label()?;
+        self.expect(Token::Comma)?;
+        let shift = self.signed_wide("a signed map filtration shift", "map filtration shift")?;
+        Ok(EAbTwPageMapSpec { source, target, shift })
     }
 
     fn eab_tw_page_spec(&mut self) -> Result<EAbTwPageSpec> {

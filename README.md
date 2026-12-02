@@ -4707,6 +4707,16 @@ The output has signed degree `sum |f_j| - n + 1` and twist given by the XOR of t
 
 For the rank-zero complex with differential `a ↦ 6b, c ↦ d`, matching `d ← c` gives `T_1(f)=T_1(g)=0` and a common nonzero matrix `b ↦ a` for `T_2(f,g)` through `T_8(f,s,s,s,s,s,s,g)`. Its differential is six times the identity. Raising the intermediate object's shifts gives inputs of degrees `+1` and `-1` with nonzero individual differentials. A rank-one example also gives a degree-one term from the signed coefficient-system differential. [Higher Morse transfer example](examples/elementary-abelian-morse-transfer.asl)
 
+#### Maps of integral filtration pages
+
+`eabTwPageMap[F,G,l](f,x)` applies a closed raw map `f` of signed total degree $k$ and character $\zeta$ to a representative of `x` in `EAbTwPage(F,r,p,n,alpha)`. The map must have the underlying named complexes of the two filtrations as endpoints. Every nonzero matrix entry from slot $j$ to slot $i$ must satisfy $\operatorname{level}_G(i)-\operatorname{level}_F(j)\le\ell$. The target class has grade `EAbTwPage(G,r,p+l,n+k,alpha+zeta)`. The zero map meets every filtration shift. Public grade arithmetic is checked, and auxiliary cuts are saturated only when they select exactly the same finite unsigned levels.
+
+`eabTwPageMapWitness[F,G,l](f,x);` shows the chosen source and its differential, the two raw composites, and the induced target classes. It checks the identity $d_r f=(-1)^k f d_r$ on both the actual cochains and the integral page quotients.
+
+`eabTwPageHomotopy[F,G,l,r,p](f,g,W,z);` takes a raw source cochain $z$ in the numerator of the specified page. It checks that $f,g$ are closed of the same grade and shift, that $W$ has mapping degree $k-1$, and that $\partial W=f-g$. The allowed filtration shift of $W$ is $\ell+r-1$. With $p'=p+\ell$, the report displays $Wz$ in $Z_{r-1}(p'+r-1,n+k-1)$ and $W Dz$ in $Z_{r-1}(p'-1,n+k)$. It checks their actual differentials, the equality $(f-g)z=D(Wz)+(-1)^kW Dz$, and the equality of the induced page classes. Negative formal antecedent degrees are zero. Supplying the raw $z$ retains a certificate even when its class is already zero on that page.
+
+The example has a contractible pair with filtration lag four. The projection and identity differ on $E_4$, and the raw antecedent in the $E_5$ certificate reaches its upper bound. A second map has odd total degree and yields raw values $6b'$ and $-6b'$ in the two differential orders. It also illustrates signed filtration shifts, character transport, and finite native lookup on $\mathbb Z/6$. [Filtered morphism example](examples/elementary-abelian-filtered-maps.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

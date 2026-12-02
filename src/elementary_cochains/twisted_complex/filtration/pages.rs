@@ -1,5 +1,7 @@
 //! Integral pages and differentials of a finite filtered twisted complex.
 
+pub(crate) mod maps;
+
 use std::rc::Rc;
 
 use super::Filtration;
@@ -396,6 +398,15 @@ impl Page {
         filtration: Rc<Filtration>,
         grade: Grade,
     ) -> Result<Self> {
+        Self::build_with_retained(model, filtration, grade, 0)
+    }
+
+    fn build_with_retained(
+        model: &mut Model,
+        filtration: Rc<Filtration>,
+        grade: Grade,
+        retained: usize,
+    ) -> Result<Self> {
         filtration.check_twist(grade.twist)?;
         if grade.r <= 0 {
             return Err(Error::plain("twisted filtration pages start at E1"));
@@ -413,6 +424,7 @@ impl Page {
                     && (shift == grade.degree || (width != 0 && shift < grade.degree))
             });
         if !active_column {
+            check_storage(retained + filtration.cells())?;
             return Ok(Self {
                 filtration,
                 grade,
@@ -421,7 +433,7 @@ impl Page {
             });
         }
         let following = next_degree(grade.degree)?;
-        let base = filtration.cells() + filtration.twist.cells();
+        let base = retained + filtration.cells() + filtration.twist.cells();
         let mut reservation = base;
         let current = basis(
             model,
@@ -444,11 +456,11 @@ impl Page {
         let forbidden_cells = forbidden.cells(width);
         let relations = Relations::build(model, &filtration, &grade, live + forbidden_cells)?;
         let temporary = forbidden_cells + relations.cells(width);
-        let retained = live + temporary;
+        let workspace = live + temporary;
         let mut smith = TrackedHomology::build(
             model,
             [forbidden.len(), current.len(), relations.rank()],
-            retained,
+            workspace,
             NAME,
             |model, side, index| match side {
                 Adjacent::Outgoing => outgoing_column(
@@ -458,17 +470,17 @@ impl Page {
                     &current,
                     &forbidden,
                     index,
-                    retained,
+                    workspace,
                 ),
                 Adjacent::Incoming => {
                     // Smith reduction checks that every denominator generator
                     // has integral coordinates in the numerator kernel.
-                    let chain = relations.column(model, &filtration, &grade, index, retained)?;
-                    current.coordinates(model, &chain, retained)
+                    let chain = relations.column(model, &filtration, &grade, index, workspace)?;
+                    current.coordinates(model, &chain, workspace)
                 }
             },
         )?;
-        smith.cells -= temporary;
+        smith.cells -= temporary + retained;
         Ok(Self {
             filtration,
             grade,

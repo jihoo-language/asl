@@ -2006,6 +2006,18 @@ impl Model {
         self.eab_tw_filtrations[grade.name.as_ref()].1.clone()
     }
 
+    pub(crate) fn eab_tw_page_endpoint(&self, name: &Label) -> Result<tw_page::maps::Endpoint> {
+        let (object, filtration) = self
+            .eab_tw_filtrations
+            .get(name.text.as_str())
+            .ok_or_else(|| Error::new(name.span, format!("unknown twisted filtration '{}'", name.text)))?;
+        Ok(tw_page::maps::Endpoint {
+            name: name.text.as_str().into(),
+            object: object.clone(),
+            filtration: filtration.clone(),
+        })
+    }
+
     pub(crate) fn eab_tw_page_total_grade(&self, grade: &tw_page::Grade) -> twisted::Grade {
         let name = self.eab_tw_filtrations[grade.name.as_ref()].0.clone();
         twisted::Grade { name, degree: grade.degree, twist: grade.twist }
