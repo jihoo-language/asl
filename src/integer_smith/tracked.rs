@@ -1,5 +1,7 @@
 //! Tracked Smith coordinates for the quotient of cycles by boundaries.
 
+use std::collections::BTreeMap;
+
 use super::{arithmetic, storage, Matrix, Smith, Track, Vector};
 use crate::error::{Error, Result};
 use crate::model::Model;
@@ -294,6 +296,153 @@ impl TrackedHomology {
         Ok(primitive)
     }
 
+    pub(crate) fn equal_mod_boundaries(
+        &self,
+        model: &mut Model,
+        left: &Vector,
+        right: &Vector,
+    ) -> Result<bool> {
+        self.visit_quotient_difference(model, left, right, |_, _, value| Ok(value.is_zero()))
+    }
+
+    pub(crate) fn quotient_difference(
+        &self,
+        model: &mut Model,
+        left: &Vector,
+        right: &Vector,
+    ) -> Result<Class> {
+        let rank = self.incoming.factors.len();
+        let mut result = Class::default();
+        self.visit_quotient_difference(model, left, right, |index, torsion, value| {
+            if !value.is_zero() {
+                let cells = 6 * (result.free.len() + result.torsion.len() + 1);
+                storage(self.cells + 6 * (left.len() + right.len() + 2 * self.kernel) + cells)?;
+                let coefficient = value.signed().ok_or_else(arithmetic)?;
+                if torsion {
+                    result
+                        .torsion
+                        .insert(index - self.first_torsion, coefficient);
+                } else {
+                    result.free.insert(index - rank, coefficient);
+                }
+            }
+            Ok(true)
+        })?;
+        Ok(result)
+    }
+
+    fn visit_quotient_difference(
+        &self,
+        model: &mut Model,
+        left: &Vector,
+        right: &Vector,
+        mut visit: impl FnMut(usize, bool, Wide<9>) -> Result<bool>,
+    ) -> Result<bool> {
+        let message = format!("{} class requires a cycle", self.name);
+        let (left, right, _) = self.affine_coordinates(model, left, right, &message)?;
+        for i in self.first_torsion..self.kernel {
+            let mut value = self.pair_difference(model, i, &left, &right)?;
+            let order = self.incoming.factors.get(i);
+            if let Some(&order) = order {
+                let residue = if let Some(coefficient) = value.signed() {
+                    coefficient.rem_euclid(order)
+                } else {
+                    let (_, magnitude) = value
+                        .magnitude
+                        .div_rem(model, Wide::from_i128(order).magnitude)?;
+                    let coefficient = magnitude.small().ok_or_else(arithmetic)? as i128;
+                    if value.negative && coefficient != 0 {
+                        order - coefficient
+                    } else {
+                        coefficient
+                    }
+                };
+                value = Wide::from_i128(residue);
+            }
+            if !visit(i, order.is_some(), value)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn affine_coordinates(
+        &self,
+        model: &mut Model,
+        left: &Vector,
+        right: &Vector,
+        message: &str,
+    ) -> Result<(Vector, Vector, usize)> {
+        let live = self.cells + 6 * (left.len() + right.len() + 2 * self.kernel);
+        storage(live)?;
+        let left = kernel_coordinates(model, &self.outgoing, self.width, left, self.name, message)?;
+        let right =
+            kernel_coordinates(model, &self.outgoing, self.width, right, self.name, message)?;
+        Ok((left, right, live))
+    }
+
+    fn pair_difference(
+        &self,
+        model: &mut Model,
+        index: usize,
+        left: &Vector,
+        right: &Vector,
+    ) -> Result<Wide<9>> {
+        let row = self.incoming.rows.coordinate(index);
+        dot_wide(model, row, left)?.add(dot_wide(model, row, right)?.negate())
+    }
+
+    pub(crate) fn primitive_difference(
+        &self,
+        model: &mut Model,
+        candidate: &Vector,
+        basepoint: &Vector,
+    ) -> Result<Vector> {
+        let message = format!("{} primitive requires a boundary", self.name);
+        let (candidate, basepoint, live) =
+            self.affine_coordinates(model, candidate, basepoint, &message)?;
+        // Pair both cycles in the same Smith frame. The difference may
+        // exceed i128 even when its exact quotient and chosen lift fit.
+        let mut weights = BTreeMap::<usize, Wide<13>>::new();
+        for i in 0..self.kernel {
+            let value = self.pair_difference(model, i, &candidate, &basepoint)?;
+            if value.is_zero() {
+                continue;
+            }
+            let divisor = self
+                .incoming
+                .factors
+                .get(i)
+                .ok_or_else(|| Error::plain(&message))?;
+            let multiple = value
+                .divide_exact(model, Wide::from_i128(*divisor))?
+                .ok_or_else(|| Error::plain(&message))?
+                .resize::<13>()?;
+            let column = self.incoming.columns.basis(i);
+            model.spend(1 + 13 * column.len() * (1 + weights.len().max(1).ilog2() as usize))?;
+            for (&index, &coefficient) in column {
+                let term = multiple.multiply(coefficient)?;
+                let value = if let Some(previous) = weights.get(&index) {
+                    previous.add(term)?
+                } else {
+                    storage(live + 14 * (weights.len() + 1))?;
+                    term
+                };
+                if value.is_zero() {
+                    weights.remove(&index);
+                } else {
+                    weights.insert(index, value);
+                }
+            }
+        }
+        storage(live + 20 * weights.len())?;
+        model.spend(weights.len())?;
+        weights
+            .into_iter()
+            .map(|(index, value)| Ok((index, value.signed().ok_or_else(arithmetic)?)))
+            .collect()
+    }
+
     pub(crate) fn add(
         &self,
         model: &mut Model,
@@ -336,6 +485,10 @@ fn kernel_coordinates(
 }
 
 fn dot(model: &mut Model, a: &Vector, b: &Vector) -> Result<i128> {
+    dot_wide(model, a, b)?.signed().ok_or_else(arithmetic)
+}
+
+fn dot_wide(model: &mut Model, a: &Vector, b: &Vector) -> Result<Wide<9>> {
     let (shorter, longer) = if a.len() < b.len() { (a, b) } else { (b, a) };
     model.spend(1 + shorter.len() * (1 + longer.len().max(1).ilog2() as usize))?;
     // Nine 32-bit limbs hold the exact sum of the bounded frame's
@@ -346,7 +499,7 @@ fn dot(model: &mut Model, a: &Vector, b: &Vector) -> Result<i128> {
             sum = sum.add(Wide::product(coefficient, other))?;
         }
     }
-    sum.signed().ok_or_else(arithmetic)
+    Ok(sum)
 }
 
 fn check_indices(vector: &Vector, width: usize, name: &str) -> Result<()> {

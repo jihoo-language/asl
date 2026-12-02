@@ -1097,6 +1097,8 @@ enum TypedForm {
     EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
+    EAbTwTodaBase(Box<[TypedExpr; 3]>),
+    EAbTwTodaCandidate(crate::syntax::EAbTwTodaOp, Box<[TypedExpr; 4]>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
     EAbMapOperation(crate::syntax::EAbMapOp, Box<[TypedExpr]>),
@@ -2492,6 +2494,22 @@ impl Engine {
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
                 return Ok(None);
+            }
+            StatementForm::EAbTwTodaData(inputs) => {
+                let (inputs, _) = self.checker().toda_inputs(*inputs, "eabTwTodaData")?;
+                let report = self.with_toda(inputs.each_ref(), |model, bracket| bracket.report(model))?;
+                format!("eabTwTodaData = {report}")
+            }
+            StatementForm::EAbTwTodaWitness(inputs) => {
+                let (inputs, _) = self.checker().toda_candidate(*inputs, "eabTwTodaWitness")?;
+                let [f, g, h, candidate] = inputs.each_ref();
+                let Value::EAbTwExt(candidate) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let report = self.with_toda([f, g, h], |model, bracket| {
+                    bracket.certify(model, &candidate)?.report()
+                })?;
+                format!("eabTwTodaWitness = {report}")
             }
             StatementForm::EAbTwExtDims(spec) => {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
@@ -15243,6 +15261,61 @@ impl Engine {
         }
     }
 
+    fn eval_toda_operand(
+        &mut self,
+        input: &TypedExpr,
+    ) -> Result<(Rc<morphisms::Group>, Rc<eab::cohomology::Class>)> {
+        let Kind::EAbTwExt(grade) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let grade = grade.clone();
+        let Value::EAbTwExt(class) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok((self.model.eab_tw_ext_group(&grade)?, class))
+    }
+
+    fn with_toda<T>(
+        &mut self,
+        [f, g, h]: [&TypedExpr; 3],
+        output: impl FnOnce(&mut Model, morphisms::toda::Bracket<'_>) -> Result<T>,
+    ) -> Result<T> {
+        let f = self.eval_toda_operand(f)?;
+        let g = self.eval_toda_operand(g)?;
+        let h = self.eval_toda_operand(h)?;
+        let bracket = morphisms::toda::Bracket::build(
+            &mut self.model,
+            [(&f.0, &f.1), (&g.0, &g.1), (&h.0, &h.1)],
+        )?;
+        output(&mut self.model, bracket)
+    }
+
+    fn eval_toda_candidate(
+        &mut self,
+        operation: crate::syntax::EAbTwTodaOp,
+        [f, g, h, candidate]: [&TypedExpr; 4],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTodaOp::{Contains, Null, U, V};
+        let Value::EAbTwExt(candidate) = self.eval(candidate)? else {
+            unreachable!()
+        };
+        self.with_toda([f, g, h], |model, bracket| {
+            if matches!(operation, Contains) {
+                return Ok(Value::Point(usize::from(
+                    bracket.contains(model, &candidate)?,
+                )));
+            }
+            let [u, v, w] = bracket.certify(model, &candidate)?.fillers()?;
+            let cochain = match operation {
+                U => u,
+                V => v,
+                Null => w,
+                Contains => unreachable!(),
+            };
+            Ok(Value::EAbTwHom(cochain.persist(model)?))
+        })
+    }
+
     fn eval_eab_tw_hom_unary(
         &mut self,
         operation: crate::syntax::EAbTwHomOp,
@@ -21055,8 +21128,23 @@ impl Engine {
                 let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
                 Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
             }
-            TypedForm::EAbTwHomUnary(operation, grade, input) => self.eval_eab_tw_hom_unary(*operation, grade, input),
-            TypedForm::EAbTwHomBinary(operation, inputs) => self.eval_eab_tw_hom_binary(*operation, inputs),
+            TypedForm::EAbTwTodaBase(inputs) => {
+                self.with_toda(inputs.each_ref(), |model, bracket| {
+                    Ok(Value::EAbTwExt(eab::cohomology::persist(
+                        model,
+                        bracket.base,
+                    )?))
+                })
+            }
+            TypedForm::EAbTwTodaCandidate(operation, inputs) => {
+                self.eval_toda_candidate(*operation, inputs.each_ref())
+            }
+            TypedForm::EAbTwHomUnary(operation, grade, input) => {
+                self.eval_eab_tw_hom_unary(*operation, grade, input)
+            }
+            TypedForm::EAbTwHomBinary(operation, inputs) => {
+                self.eval_eab_tw_hom_binary(*operation, inputs)
+            }
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -23182,9 +23270,16 @@ macro_rules! dickson_expression {
 
 macro_rules! eab_tw_expression {
     () => {
-        ExprForm::EAbTwGenerator(..) | ExprForm::EAbTwEmbed(..) | ExprForm::EAbTwOperation(..)
-            | ExprForm::EAbTwHomId(..) | ExprForm::EAbTwHomEntry(..) | ExprForm::EAbTwExtGen(..)
-            | ExprForm::EAbTwHomUnary(..) | ExprForm::EAbTwHomBinary(..)
+        ExprForm::EAbTwGenerator(..)
+            | ExprForm::EAbTwEmbed(..)
+            | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwTodaBase(..)
+            | ExprForm::EAbTwTodaCandidate(..)
+            | ExprForm::EAbTwHomId(..)
+            | ExprForm::EAbTwHomEntry(..)
+            | ExprForm::EAbTwExtGen(..)
+            | ExprForm::EAbTwHomUnary(..)
+            | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwTop(..)
             | ExprForm::EAbTwPageGenerator(..)
             | ExprForm::EAbTwPageOperation(..)
@@ -29445,6 +29540,32 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwPageOperation(operation, grade, Box::new(input))))
     }
 
+    fn toda_inputs(
+        &mut self,
+        [f, g, h]: [ParsedExpr; 3],
+        name: &str,
+    ) -> Result<([TypedExpr; 3], morphisms::toda::Grades)> {
+        let inputs = [self.expr(f)?, self.expr(g)?, self.expr(h)?];
+        let [f, g, h] = inputs.each_ref();
+        let f = self.mapping_grade(f, true, name)?;
+        let g = self.mapping_grade(g, true, name)?;
+        let h = self.mapping_grade(h, true, name)?;
+        let grades = morphisms::toda::grades([&f, &g, &h])?;
+        Ok((inputs, grades))
+    }
+
+    fn toda_candidate(
+        &mut self,
+        [f, g, h, candidate]: [ParsedExpr; 4],
+        name: &str,
+    ) -> Result<([TypedExpr; 4], morphisms::toda::Grades)> {
+        let ([f, g, h], grades) = self.toda_inputs([f, g, h], name)?;
+        let candidate = self.expr(candidate)?;
+        let ty = self.model.eab_tw_hom_type(grades.target.clone(), true)?;
+        self.require_type(ty, &candidate, name)?;
+        Ok(([f, g, h, candidate], grades))
+    }
+
     fn mapping_grade(&self, operand: &TypedExpr, cohomology: bool, name: &str) -> Result<morphisms::Grade> {
         match (self.model.kind(operand.ty), cohomology) {
             (Kind::EAbTwHom(grade), false) | (Kind::EAbTwExt(grade), true) => Ok(grade.clone()),
@@ -29536,6 +29657,27 @@ impl Checker<'_> {
             }
             ExprForm::EAbTwTop(operation, filter, input) => {
                 self.expr_eab_tw_top(operation, filter, *input)
+            }
+            ExprForm::EAbTwTodaBase(inputs) => {
+                let (inputs, grades) = self.toda_inputs(*inputs, "eabTwTodaBase")?;
+                let ty = self.model.eab_tw_hom_type(grades.target, true)?;
+                Ok((ty, TypedForm::EAbTwTodaBase(Box::new(inputs))))
+            }
+            ExprForm::EAbTwTodaCandidate(operation, inputs) => {
+                use crate::syntax::EAbTwTodaOp::{Contains, Null, U, V};
+                let (inputs, grades) = self.toda_candidate(*inputs, operation.name())?;
+                let ty = match operation {
+                    Contains => self.model.named("S").unwrap(),
+                    U => self.model.eab_tw_hom_type(grades.u, false)?,
+                    V => self.model.eab_tw_hom_type(grades.v, false)?,
+                    Null => self
+                        .model
+                        .eab_tw_hom_type(grades.target.previous()?, false)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::EAbTwTodaCandidate(operation, Box::new(inputs)),
+                ))
             }
             ExprForm::EAbTwHomId(name) => {
                 let grade = self.model.eab_tw_hom_grade(&name, &name, 0, 0)?;

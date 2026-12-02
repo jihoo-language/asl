@@ -4633,6 +4633,16 @@ If $A$ and $B$ are the source and target twisted differentials' matrices, `eabTw
 
 For the rank-zero complexes with matrix entry $a$ or $b$ and shifts $[1,0]$, the example gives $\mathbb Z/\gcd(a,b)$ in mapping degrees zero and one. It exhibits a nonzero degree-minus-one homotopy of six times the identity and a genuine degree-one class acting trivially on ordinary cohomology. A character-twisted example produces an actual nonzero cup in one matrix entry. [Differential graded morphisms example](examples/elementary-abelian-dg-morphisms.asl)
 
+#### Integral Toda brackets of mapping classes
+
+For composable classes $f$, $g$ and $h$ of degrees $a,b,c$, ASL takes their signed Smith representatives and checks the two adjacent composites in cohomology. Their primitives satisfy $D u=g\circ f$ and $D v=h\circ g$. The cochain $z=h\circ u-(-1)^c v\circ f$ is closed in degree $a+b+c-1$ with the XOR of all three twists.
+
+`eabTwTodaBase(f,g,h)` gives the class of this cochain. `eabTwTodaData(f,g,h);` reports the full affine bracket through the basepoint and the image of the two indeterminacy summands. ASL composes the actual free and torsion Smith generators with $h$ or $f$, then presents the quotient by those columns and all the target torsion relations over $\mathbb Z$.
+
+`eabTwTodaContains(f,g,h,y)` tests whether the candidate `y` belongs to the bracket. `eabTwTodaWitness(f,g,h,y);` reports either checked cochains for an admitted class or a functional into $\mathbb Z$ or $\mathbb Z/n$ that kills the indeterminacy and detects its difference from the basepoint. For a member, `eabTwTodaU`, `eabTwTodaV` and `eabTwTodaNull` take the same four inputs and return the actual cochains $u'$, $v'$ and $w$. Their differentials verify the two null-homotopies and $D w=h\circ u'-(-1)^c v'\circ f-\operatorname{rep}(y)$.
+
+The rank-zero triangle for multiplication by six has bracket $1+6\mathbb Z$. The example certifies membership of seven and excludes zero by reduction modulo six. A second example with a torsion target has a nonzero final primitive whose differential is twelve times the target generator. A rank-one example gives a nonzero singleton bracket in the sign twist. [Integral Toda bracket example](examples/elementary-abelian-toda.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

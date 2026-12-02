@@ -1555,6 +1555,25 @@ impl EAbTwHiddenOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTodaOp {
+    Contains,
+    U,
+    V,
+    Null,
+}
+
+impl EAbTwTodaOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Contains => "eabTwTodaContains",
+            Self::U => "eabTwTodaU",
+            Self::V => "eabTwTodaV",
+            Self::Null => "eabTwTodaNull",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
@@ -1828,6 +1847,8 @@ pub(crate) enum ExprForm {
     EAbTwHomId(Label),
     EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwTodaBase(Box<[ParsedExpr; 3]>),
+    EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
     EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
     EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
     EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
@@ -2167,6 +2188,8 @@ pub(crate) enum StatementForm {
     EAbTwTopProfile(Box<EAbTwSpec>),
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
+    EAbTwTodaData(Box<[ParsedExpr; 3]>),
+    EAbTwTodaWitness(Box<[ParsedExpr; 4]>),
     EAbTwExtDims(Box<EAbTwHomSpec>),
     DicksonMargDims(Vec<usize>, usize, usize),
     DicksonMargWitness(usize, Box<ParsedExpr>),
@@ -16307,6 +16330,14 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
             }
+            Token::Word("eabTwTodaData") => {
+                self.advance()?;
+                StatementForm::EAbTwTodaData(Box::new(self.paren_arguments(0)?))
+            }
+            Token::Word("eabTwTodaWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwTodaWitness(Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("eabTwExtDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27768,6 +27799,17 @@ impl<'src> Parser<'src> {
                     return self.eab_tw_expression(&name.text, span, nest);
                 }
                 if matches!(
+                    name.text.as_str(),
+                    "eabTwTodaBase"
+                        | "eabTwTodaContains"
+                        | "eabTwTodaU"
+                        | "eabTwTodaV"
+                        | "eabTwTodaNull"
+                ) && self.token() == Token::LParen
+                {
+                    return self.eab_tw_toda_expression(&name.text, span, nest);
+                }
+                if matches!(
                     (name.text.as_str(), self.token()),
                     ("eabTwHomId" | "eabTwHomEntry" | "eabTwHomGet" | "eabTwExtGen", Token::LBracket)
                         | ("eabTwHomD" | "eabTwHomPrimitive" | "eabTwExtClass" | "eabTwExtRep"
@@ -29996,6 +30038,33 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let twist = self.number()?.0;
         Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_toda_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        if name == "eabTwTodaBase" {
+            let inputs = self.paren_arguments(nest)?;
+            let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+            return expr(span, ExprForm::EAbTwTodaBase(Box::new(inputs)), depth);
+        }
+        let operation = match name {
+            "eabTwTodaContains" => EAbTwTodaOp::Contains,
+            "eabTwTodaU" => EAbTwTodaOp::U,
+            "eabTwTodaV" => EAbTwTodaOp::V,
+            "eabTwTodaNull" => EAbTwTodaOp::Null,
+            _ => unreachable!(),
+        };
+        let inputs = self.paren_arguments(nest)?;
+        let depth = inputs.iter().map(|input| input.depth).max().unwrap_or(0) + 1;
+        expr(
+            span,
+            ExprForm::EAbTwTodaCandidate(operation, Box::new(inputs)),
+            depth,
+        )
     }
 
     fn eab_tw_hom_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

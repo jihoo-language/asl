@@ -1,5 +1,7 @@
 //! The signed mapping complex of two named twisted complexes.
 
+pub(crate) mod toda;
+
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
