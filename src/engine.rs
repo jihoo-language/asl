@@ -1072,6 +1072,7 @@ enum PostnikovAction {
 
 enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
+    EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
@@ -2368,6 +2369,22 @@ impl Engine {
             StatementForm::DeclarePlumbing(name, weights, edges) => {
                 self.model.define_plumbing(name, &weights, &edges)?;
                 return Ok(None);
+            }
+            StatementForm::EAbParabolic(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::parabolic::Parabolic::build(&mut self.model, &grade)?;
+                format!("eabParabolic[{:?}, {degree}, {twist}] = {}", grade.indices, space.report())
+            }
+            StatementForm::EAbParabolicWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabParabolicWitness requires an EAbH class"));
+                };
+                let grade = grade.clone();
+                let Value::EAbH(class) = self.eval(&input)? else { unreachable!() };
+                let witness = eab::parabolic::witness(&mut self.model, &grade, &class)?;
+                format!("eabParabolicWitness = {}", witness.report())
             }
             StatementForm::EAbEssentialDims(indices, degree, twist) => {
                 let indices = q_koszul::indices(&mut self.model, indices)?;
@@ -20114,6 +20131,11 @@ impl Engine {
                 rv_lens::rational_value(&mut self.model, scalar)
             }
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
+            TypedForm::EAbIsParabolic(grade, input) => {
+                let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
+                let witness = eab::parabolic::witness(&mut self.model, grade, &class)?;
+                Ok(Value::Point(usize::from(witness.is_fixed())))
+            }
             TypedForm::EAbEssential(operation, grade, input) => {
                 self.eval_eab_essential(*operation, grade, input)
             }
@@ -22210,6 +22232,8 @@ macro_rules! eab_expression {
         ExprForm::EAbTerm(..)
             | ExprForm::EAbEuler(..)
             | ExprForm::EAbOperation(..)
+            | ExprForm::EAbParabolicGenerator(..)
+            | ExprForm::EAbIsParabolic(..)
             | ExprForm::EAbEssentialGenerator(..)
             | ExprForm::EAbEssential(..)
             | ExprForm::EAbHGenerator(..)
@@ -27648,6 +27672,24 @@ impl Checker<'_> {
 
     fn expr_eab(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
+            ExprForm::EAbParabolicGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::parabolic::Parabolic::build(self.model, &grade)?;
+                let class = space.generator(self.model, index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbIsParabolic(input) => {
+                let input = self.expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, "eabIsParabolic", "an EAbH class"));
+                };
+                eab::essential::hyperplane_count(grade)?;
+                let ty = self.model.named("S").unwrap();
+                Ok((ty, TypedForm::EAbIsParabolic(grade.clone(), Box::new(input))))
+            }
             ExprForm::EAbEssentialGenerator(indices, degree, twist, index) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 let grade = eab::Grade::new(indices, degree, twist)?;

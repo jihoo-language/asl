@@ -243,7 +243,7 @@ pub(crate) fn witness(model: &mut Model, grade: &Grade, class: &Class) -> Result
     detect(model, grade, &representative, count)
 }
 
-fn detect(
+pub(super) fn detect(
     model: &mut Model,
     grade: &Grade,
     representative: &Support,
@@ -301,6 +301,15 @@ pub(crate) fn dickson_quotient(
     }
     let reduction = mod_two(model, &representative)?;
     drop(representative);
+    quotient_from_reduction(model, grade, &reduction)
+}
+
+pub(super) fn quotient_from_reduction(
+    model: &mut Model,
+    grade: &Grade,
+    reduction: &Polynomial,
+) -> Result<Polynomial> {
+    let count = grade.degree - quotient_degree(grade)?;
     let width = grade.width();
     let mut dickson = rv_poly::monomial(vec![0; width]);
     let mut omega = 0;
@@ -308,7 +317,7 @@ pub(crate) fn dickson_quotient(
         omega ^= character;
         let factor = line(width, character);
         check_storage(
-            rv_poly::cells(&reduction) + rv_poly::cells(&dickson) + rv_poly::cells(&factor),
+            rv_poly::cells(reduction) + rv_poly::cells(&dickson) + rv_poly::cells(&factor),
         )?;
         dickson = rv_poly::multiply(model, &dickson, &factor)?;
     }
@@ -317,11 +326,11 @@ pub(crate) fn dickson_quotient(
             "Dickson polynomial failed the Sq1 character identity",
         ));
     }
-    let quotient = rv_poly::exact_divide(model, &reduction, &dickson)?;
+    let quotient = rv_poly::exact_divide(model, reduction, &dickson)?;
     check_storage(
-        rv_poly::cells(&reduction) + rv_poly::cells(&dickson) + rv_poly::cells(&quotient),
+        rv_poly::cells(reduction) + rv_poly::cells(&dickson) + rv_poly::cells(&quotient),
     )?;
-    if rv_poly::multiply(model, &dickson, &quotient)? != reduction
+    if rv_poly::multiply(model, &dickson, &quotient)? != *reduction
         || !twisted_square(model, width, grade.twist ^ omega, &quotient)?.is_empty()
     {
         return Err(Error::plain(

@@ -79,6 +79,10 @@ impl Group {
         })
     }
 
+    pub(super) fn storage(&self) -> usize {
+        self.homology.cells
+    }
+
     pub(crate) fn free_rank(&self) -> usize {
         self.homology.free_rank()
     }

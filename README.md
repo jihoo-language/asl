@@ -4421,6 +4421,32 @@ In rank three the product of all seven integral Euler classes generates the untw
 
 `eabZPullAlong(f,x)` and `eabHPullAlong(f,x)` use the signed integral map of resolutions for the evaluated map `f`. The input cochain or class must have the target labels and character. The result has the source labels and character, with the same degree. The example evaluates a single abstraction at two maps that act differently on a class. It also verifies an explicit primitive for the difference between staged and composite pulls on cochains, and equality of the corresponding class pulls. [First-class elementary abelian maps example](examples/elementary-abelian-maps.asl)
 
+### Stabilizer-fixed integral essential classes
+
+For positive rank and degree, `eabParabolic[I,d,chi];` reports the dimension of the integral
+essential space, the number of stabilizer generators used, the rank of the simultaneous
+constraints, and the fixed dimension. The stabilizer consists of all invertible matrices whose
+pullback preserves the coefficient character `chi`. For the trivial character it is the full
+general linear group. For a nontrivial character the calculation uses a basis with that character
+first, then conjugates a generating set for the lower general linear group and its shears back to
+the original coordinates. The stabilizer in rank one is trivial.
+
+`eabParabolicGen[I,d,chi,k]` selects the zero-based `k`-th generator of the fixed subspace as an
+`EAbH(I,d,chi)` class. ASL pulls the integral Smith representatives of the essential basis back
+along the generating matrices, checks that the images are essential, and solves the simultaneous
+fixed-class equations over $\mathbb F_2$ in the order-two Smith coordinates.
+`eabDicksonQuotient(eabParabolicGen[I,d,chi,k])` gives the corresponding fixed polynomial.
+For each generating matrix ASL checks the actual integral class and substitutes into its
+quotient polynomial.
+
+`eabIsParabolic(x)` tests both essentiality and the stabilizer fixed-class condition.
+`eabParabolicWitness(x);` reports a detecting hyperplane for a nonessential class. For an
+essential class moved by a stabilizer element it reports that matrix's row masks and a nonzero
+Smith coordinate in its pullback minus `x`. For example, rows `[2,1]` on axes `[3,8]` with trivial character give
+`eabMap[[3,8],[3,8],0]{2,1}`, which can be applied with `eabHPullAlong`.
+The example checks both failures, a fixed class for a nontrivial character, and the rank-three
+Dickson class. [Stabilizer-fixed essential classes example](examples/elementary-abelian-parabolic.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

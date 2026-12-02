@@ -1458,6 +1458,8 @@ pub(crate) enum ExprForm {
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
     PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
+    EAbParabolicGenerator(Vec<usize>, usize, usize, usize),
+    EAbIsParabolic(Box<ParsedExpr>),
     EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
     EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
@@ -1800,6 +1802,8 @@ pub(crate) struct Statement {
 
 pub(crate) enum StatementForm {
     EAbMapData(Box<EAbMapSpec>),
+    EAbParabolic(Vec<usize>, usize, usize),
+    EAbParabolicWitness(Box<ParsedExpr>),
     EAbEssentialDims(Vec<usize>, usize, usize),
     EAbEssentialWitness(Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
@@ -15783,6 +15787,17 @@ impl<'src> Parser<'src> {
                 let weights = self.plumbing_vector("vertex weight")?;
                 StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
             }
+            Token::Word("eabParabolic") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbParabolic(indices, degree, twist)
+            }
+            Token::Word("eabParabolicWitness") => {
+                self.advance()?;
+                StatementForm::EAbParabolicWitness(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabEssential") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27007,6 +27022,18 @@ impl<'src> Parser<'src> {
                         | ("eabZD" | "eabZMod2", Token::LParen)
                 ) {
                     return self.eab_expression(&name.text, span, nest);
+                }
+                if name.text == "eabParabolicGen" && self.eat(Token::LBracket)? {
+                    let (indices, degree, twist) = self.eab_h_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, _) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbParabolicGenerator(indices, degree, twist, index), 0);
+                }
+                if name.text == "eabIsParabolic" && self.token() == Token::LParen {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::EAbIsParabolic(Box::new(input)), depth);
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
