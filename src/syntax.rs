@@ -1709,6 +1709,7 @@ pub(crate) enum ExprForm {
     EAbIsParabolic(Box<ParsedExpr>),
     EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
     EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
+    EAbTwObstructionLift(Label, usize, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
     EAbPullback(EAbPullback, Box<[Vec<usize>; 2]>, Box<ParsedExpr>),
@@ -2076,6 +2077,7 @@ pub(crate) enum StatementForm {
     EAbBiDims(Box<EAbBiSpec>),
     EAbBiWitness(Box<EAbBiSpec>, usize),
     EAbBiTransgression(Label, Box<ParsedExpr>),
+    EAbTwObstruction(Label, usize, Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
     EAbSphereReport(ParsedSphereGrade, bool),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
@@ -16130,6 +16132,11 @@ impl<'src> Parser<'src> {
                 let (pair, input) = self.eab_bi_transgression_input(0)?;
                 StatementForm::EAbBiTransgression(pair, Box::new(input))
             }
+            Token::Word("eabTwObstruction") => {
+                self.advance()?;
+                let (name, level) = self.eab_tw_obstruction_address()?;
+                StatementForm::EAbTwObstruction(name, level, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabHDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27498,6 +27505,16 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_essential_expression(&name.text, span, nest);
                 }
+                if name.text == "eabTwObstructionLift" && self.token() == Token::LBracket {
+                    let (name, level) = self.eab_tw_obstruction_address()?;
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::EAbTwObstructionLift(name, level, Box::new(input)),
+                        depth,
+                    );
+                }
                 if matches!(
                     (name.text.as_str(), self.token()),
                     ("eabHGen" | "eabHScale" | "eabBockstein" | "eabBocksteinCochain", Token::LBracket)
@@ -29529,6 +29546,15 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbBiOperation(operation, Box::new(input)), depth)
+    }
+
+    fn eab_tw_obstruction_address(&mut self) -> Result<(Label, usize)> {
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (level, _) = self.number()?;
+        self.expect(Token::RBracket)?;
+        Ok((name, level))
     }
 
     fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {

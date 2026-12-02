@@ -1,5 +1,7 @@
 //! Integral top-edge images of quotients by a decreasing filtration.
 
+pub(crate) mod obstruction;
+
 use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::rc::Rc;

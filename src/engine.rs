@@ -1090,6 +1090,7 @@ enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
+    EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
     EAbMapOperation(crate::syntax::EAbMapOp, Box<[TypedExpr]>),
@@ -2496,6 +2497,28 @@ impl Engine {
                 } else {
                     format!("eabTwDims[{name}, {q}, {alpha}] = {}", group.summary()?)
                 }
+            }
+            StatementForm::EAbTwObstruction(name, level, input) => {
+                use eab::twisted_complex::filtration::obstruction;
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(top) = self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "eabTwObstruction requires an EAbH top class",
+                    ));
+                };
+                let top = top.clone();
+                let Value::EAbH(value) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let analysis =
+                    obstruction::compute(&mut self.model, &filtration, level, &top, &value)?;
+                format!(
+                    "eabTwObstruction[{}, {level}] = {}",
+                    name.text,
+                    analysis.report()?
+                )
             }
             StatementForm::EAbHDims(indices, degree, twist) => {
                 let indices = q_koszul::indices(&mut self.model, indices)?;
@@ -14962,6 +14985,26 @@ impl Engine {
         Ok(Value::EAbBiH(eab::cohomology::persist(&mut self.model, result)?))
     }
 
+    fn eval_tw_obstruction_lift(
+        &mut self,
+        grade: &eab::twisted_complex::filtration::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use eab::twisted_complex::filtration::obstruction;
+        let Kind::EAbH(top) = self.model.kind(input.ty) else {
+            unreachable!()
+        };
+        let top = top.clone();
+        let filtration = self.model.eab_tw_filtration_for(grade);
+        let Value::EAbH(value) = self.eval(input)? else {
+            unreachable!()
+        };
+        let cochain =
+            obstruction::compute(&mut self.model, &filtration, grade.level, &top, &value)?
+                .lift()?;
+        Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+    }
+
     fn eval_eab_h(
         &mut self,
         op: crate::syntax::EAbHUnary,
@@ -20741,6 +20784,9 @@ impl Engine {
             TypedForm::EAbEssential(operation, grade, input) => {
                 self.eval_eab_essential(*operation, grade, input)
             }
+            TypedForm::EAbTwObstructionLift(grade, input) => {
+                self.eval_tw_obstruction_lift(grade, input)
+            }
             TypedForm::EAbHOperation(operation, grade, input) => {
                 self.eval_eab_h(*operation, grade, input)
             }
@@ -22868,6 +22914,7 @@ macro_rules! eab_expression {
             | ExprForm::EAbIsParabolic(..)
             | ExprForm::EAbEssentialGenerator(..)
             | ExprForm::EAbEssential(..)
+            | ExprForm::EAbTwObstructionLift(..)
             | ExprForm::EAbHGenerator(..)
             | ExprForm::EAbHOperation(..)
             | ExprForm::EAbPullback(..)
@@ -28405,6 +28452,24 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Constant(Value::EAbH(value))))
             }
             ExprForm::EAbEssential(operation, input) => self.expr_eab_essential(operation, *input),
+            ExprForm::EAbTwObstructionLift(name, level, input) => {
+                use eab::twisted_complex::filtration::obstruction;
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let input = self.expr(*input)?;
+                let Kind::EAbH(top) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        "eabTwObstructionLift",
+                        "an EAbH top class",
+                    ));
+                };
+                let steps = obstruction::transition(&filtration, level, top)?;
+                let grade =
+                    self.model
+                        .eab_tw_slice_grade(&name, steps.lower, steps.degree, steps.twist)?;
+                let ty = self.model.eab_tw_slice_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwObstructionLift(grade, Box::new(input))))
+            }
             ExprForm::EAbHGenerator(indices, degree, twist, index) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 let grade = eab::Grade::new(indices, degree, twist)?;

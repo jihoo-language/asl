@@ -4585,6 +4585,18 @@ order three in a complex with different shifts. [Twisted complexes example](exam
 
 The cube of three independent Euler lines with the popcount filtration gives successive images $\mathbb Z$, $2\mathbb Z$, $4\mathbb Z$, and $8\mathbb Z$ in degree zero and twist 7. The example checks the two failed lifts and the mixed native representative with coefficients $(1,2,2,4,2,4,4,8)$. It also computes an order-two top class that dies and a shifted unit edge that kills the free image. [Filtered Euler cube and top lifts](examples/elementary-abelian-twisted-filtration.asl)
 
+#### Relative connecting obstructions between filtration levels
+
+For consecutive thresholds of a twisted filtration, let $U$ be the higher slice, $V$ the lower slice, and $B$ the new layer. Given a native top class $h$ surviving in $H^q(U)$, ASL takes an actual old lift $x$ and differentiates the zero extension of its representative to $V$. This gives the signed connecting class $\partial x\in H^{q+1}(B)$.
+
+Changing the lift without changing $h$ changes this class by $\partial\ker\pi$, for the projection $\pi$ to top cohomology. The calculation takes the integral Smith kernel of the projection matrix augmented by the negative top relations. It projects this kernel onto the old cohomology generators and applies the genuine connecting map to every resulting direction. A second Smith presentation quotients by their images and the layer's own torsion relations.
+
+`eabTwObstruction[F,l](h);` reports the old lift, connecting chain, quotient, residue, and residue order at the step ending at `l`. A nonzero residue has a verified integral functional into $\mathbb Z$ or $\mathbb Z/n$ that kills all the indeterminacy and detects the residue. If $h$ already fails at the preceding threshold the report identifies that case. Cochain slots in the report are numbered in the original complex.
+
+For vanishing residue, `eabTwObstructionLift[F,l](h)` returns a cochain in the lower slice. ASL adjusts the antecedent by a kernel element, subtracts an actual layer primitive, and verifies that the new cochain is closed and still projects to $h$. It checks the result against the independently computed top image at the lower threshold.
+
+In the rank-zero example the unadjusted connections for top coefficients $1$ and $3$ are $2$ and $6$. The old lifts change the connection by $6\mathbb Z$, so coefficient one is detected by $2\bmod 6$ and coefficient three closes with midpoint coefficient $-1$. The Euler cube separately detects coefficient four at the last step and closes coefficient eight. [Relative filtration obstruction example](examples/elementary-abelian-filtration-obstruction.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
