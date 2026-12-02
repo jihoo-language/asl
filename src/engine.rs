@@ -1514,6 +1514,7 @@ enum TypedForm {
     RvMComponent(Box<TypedExpr>),
     RvKoszulTerm(usize, Rc<RvIdeal>, Box<TypedExpr>),
     RvHasse(Vec<usize>, Box<TypedExpr>),
+    RvHit(crate::syntax::HitOperation, usize, usize, Box<TypedExpr>),
     RvVanish(BinaryField, Vec<usize>, Box<TypedExpr>),
     RvInMinors(TypeId, q_koszul::Indices, usize, Box<TypedExpr>),
     RvIdeal(RvIdealOp, Rc<RvIdeal>, Box<TypedExpr>),
@@ -5971,6 +5972,24 @@ impl Engine {
                 let base = self.checker().q_endpoint(*spec.base)?;
                 let selected = q_koszul::indices(&mut self.model, spec.selected)?;
                 self.model.show_rv_minors(base, selected, size)?
+            }
+            StatementForm::RvHitDimension(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let dimensions =
+                    rv_poly::hit::Quotient::build(&mut self.model, selected.len(), degree)?
+                        .dimensions();
+                format!(
+                    "rvHitDimension[{selected:?},{degree}] = ordinary {}, hit {}, quotient {}",
+                    dimensions.ordinary, dimensions.hit, dimensions.quotient
+                )
+            }
+            StatementForm::RvKamekoRank(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::kameko_rank(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvKamekoRank[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
+                    result.source, result.target, result.rank, result.kernel
+                )
             }
             StatementForm::JetDimension(spec) => {
                 let name = spec.chain.path.text.clone();
@@ -19966,6 +19985,26 @@ impl Engine {
                 let result = rv_poly::hasse(&mut self.model, &polynomial, orders)?;
                 Ok(Value::RVPoly(rv_poly::persist(&mut self.model, result)?))
             }
+            TypedForm::RvHit(operation, width, degree, input) => {
+                use crate::syntax::HitOperation;
+                use rv_poly::hit;
+
+                let Value::RVPoly(polynomial) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match *operation {
+                    HitOperation::Normal => {
+                        hit::normal(&mut self.model, *width, *degree, &polynomial)?
+                    }
+                    HitOperation::Lift(power) => {
+                        hit::lift(&mut self.model, *width, *degree, power, &polynomial)?
+                    }
+                    HitOperation::Kameko => {
+                        hit::kameko(&mut self.model, *width, *degree, &polynomial)?
+                    }
+                };
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, result)?))
+            }
             TypedForm::RvVanish(field, point, input) => {
                 let Value::RVPoly(polynomial) = self.eval(input)? else {
                     unreachable!()
@@ -24583,6 +24622,28 @@ impl Checker<'_> {
                     })?;
                 let ty = self.model.rv_poly_type(selected, degree)?;
                 Ok((ty, TypedForm::RvHasse(orders, Box::new(input))))
+            }
+            ExprForm::RvHit(operation, input) => {
+                use crate::syntax::HitOperation;
+
+                let name = match operation {
+                    HitOperation::Normal => "rvHitNormal",
+                    HitOperation::Lift(_) => "rvHitLift",
+                    HitOperation::Kameko => "rvKameko",
+                };
+                let input = self.expr(*input)?;
+                let (selected, degree) = self.rv_poly_grade(&input, name)?;
+                let width = selected.len();
+                let target_degree = match operation {
+                    HitOperation::Normal => degree,
+                    HitOperation::Lift(power) => rv_poly::hit::lift_degree(degree, power)?,
+                    HitOperation::Kameko => rv_poly::hit::kameko_degree(width, degree)?,
+                };
+                let ty = self.model.rv_poly_type(selected, target_degree)?;
+                Ok((
+                    ty,
+                    TypedForm::RvHit(operation, width, degree, Box::new(input)),
+                ))
             }
             ExprForm::RvVanish(modulus, point, input) => {
                 let input = self.expr(*input)?;

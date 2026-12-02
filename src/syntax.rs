@@ -519,6 +519,13 @@ pub(crate) enum RvSchemeOp {
     Saturate,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HitOperation {
+    Normal,
+    Lift(usize),
+    Kameko,
+}
+
 pub(crate) struct RvMatrixSpec {
     pub(crate) base: Box<ParsedType>,
     pub(crate) selected: Vec<usize>,
@@ -1125,6 +1132,7 @@ pub(crate) enum ExprForm {
     BpVPageOperation(Label, BpVPageOp, Box<ParsedExpr>),
     RvMinor(RvMatrixSpec, Vec<Generator>, Vec<Generator>),
     RvHasse(Vec<usize>, Box<ParsedExpr>),
+    RvHit(HitOperation, Box<ParsedExpr>),
     RvVanish(usize, Vec<usize>, Box<ParsedExpr>),
     RvInMinors(RvMatrixSpec, usize, Box<ParsedExpr>),
     RvIdeal(RvIdealOp, Label, Box<ParsedExpr>),
@@ -1712,6 +1720,8 @@ pub(crate) enum StatementForm {
     RvHochster(Label, Vec<usize>, i64),
     RvBetti(RvGradeSpec),
     RvMinors(RvMatrixSpec, usize),
+    RvHitDimension(Vec<usize>, usize),
+    RvKamekoRank(Vec<usize>, usize),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -19057,6 +19067,19 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
+            Token::Word(command @ ("rvHitDimension" | "rvKamekoRank")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let degree = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                if command == "rvHitDimension" {
+                    StatementForm::RvHitDimension(indices, degree)
+                } else {
+                    StatementForm::RvKamekoRank(indices, degree)
+                }
+            }
             Token::Word("rvminors") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -22312,6 +22335,29 @@ impl<'src> Parser<'src> {
                     let input = self.paren_expr(nest)?;
                     let depth = input.depth + 1;
                     return expr(span, ExprForm::RvHasse(orders, Box::new(input)), depth);
+                }
+                if matches!(name.text.as_str(), "rvHitNormal" | "rvKameko")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "rvHitNormal" {
+                        HitOperation::Normal
+                    } else {
+                        HitOperation::Kameko
+                    };
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::RvHit(operation, Box::new(input)), depth);
+                }
+                if name.text == "rvHitLift" && self.eat(Token::LBracket)? {
+                    let power = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::RvHit(HitOperation::Lift(power), Box::new(input)),
+                        depth,
+                    );
                 }
                 if name.text == "rvVanish" && self.eat(Token::LBracket)? {
                     let (modulus, _) = self.number()?;

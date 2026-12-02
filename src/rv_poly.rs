@@ -9,6 +9,7 @@ use crate::error::{Error, Result};
 use crate::model::{Model, TypeId};
 use crate::rank_variety::Endpoint;
 
+pub(crate) mod hit;
 pub(crate) mod steenrod_action;
 
 const MAX_CELLS: usize = 300_000;
@@ -78,6 +79,17 @@ pub(crate) fn basis(
     degree: usize,
     limit: usize,
 ) -> Result<Vec<Monomial>> {
+    let basis = basis_workspace(model, width, degree, limit)?;
+    model.allocate(cells(&basis))?;
+    Ok(basis)
+}
+
+pub(crate) fn basis_workspace(
+    model: &mut Model,
+    width: usize,
+    degree: usize,
+    limit: usize,
+) -> Result<Vec<Monomial>> {
     fn enumerate(
         model: &mut Model,
         powers: &mut [usize],
@@ -112,7 +124,6 @@ pub(crate) fn basis(
 
     let mut basis = Vec::new();
     enumerate(model, &mut vec![0; width], 0, degree, &mut basis, limit)?;
-    model.allocate(cells(&basis))?;
     Ok(basis)
 }
 
