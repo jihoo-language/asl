@@ -4476,6 +4476,16 @@ Fix a nonzero binary character $u=\chi$. Choose the least axis in the support of
 
 In positive degree `parDicksonIntegral[tau](a)` gives a class in `EAbH(I,d,tau*chi)` for `tau` equal to zero or one. The twisted $Sq^1$ differential on a monomial multiplies it by $u$ if the sum of the $u$ exponent, the $C_0$ exponent and `tau` is odd. The $C_0$ exponent is zero in rank one. ASL checks closure in the actual polynomial ring, computes an integral Bockstein lift and verifies its reduction. `parDicksonOfClass[chi](x)` converts eligible classes back to their invariant coordinates. The example reconstructs both fixed essential classes in rank three, degree twelve, and twist one. In degree ten the mixed character $x_0+x_2$ gives a one-dimensional fixed subspace with Dickson quotient $u^3$. [Character stabilizer example](examples/dickson-character-stabilizer.asl)
 
+#### The relative Dickson basis and orbit polynomial
+
+For a nonzero character $u$ in rank $s$, let $m=2^s-1$ and write the full Dickson polynomial as $F_s(T)=T^{2^s}+\sum_{i=0}^{s-1} c_iT^{2^i}$. The character-stabilizer ring is free over the full Dickson ring $D_s$, with basis $1,u,\ldots,u^{m-1}$. Its defining monic relation is $F_s(u)/u=0$, interpreted as evaluating the polynomial $F_s(T)/T$ at $u$. Starting from $C_{s-1}=1$, the recursion $C_{i-1}=c_i+u^{2^i}C_i$ expresses the parabolic generators in the relative basis. ASL reduces powers by the monic relation and checks the coefficients by recomposing in the parabolic ring.
+
+For `f : ParDickson(I,chi,d)`, `parDicksonBaseCoeff[j](f)` returns the coefficient of $u^j$ as `Dickson(I,d-j)`. The index must satisfy $0\le j<m$ and $j\le d$. A missing coefficient in that range is zero. `parDicksonTrace(f)` returns the coefficient of $1$. The trace of $1$ is $m=1$ over $\mathbb F_2$. The nonzero interior coefficients of $F_s(T)/T$ have even descending indices, so the Newton identities give zero trace for $u^j$ when $0<j<m$. In rank one the extension is the identity.
+
+`parDicksonOrbitCoeff[j](f)` returns the coefficient of $T^{m-j}$ in $\prod_{\ell\ne0}(T+f^\ell)$ as `Dickson(I,j*d)`. Each $f^\ell$ is the same parabolic expression interpreted at the nonzero character $\ell$. Index zero gives the leading unit, index one gives the trace, and `parDicksonNorm(f)` gives the constant coefficient. For higher coefficients ASL constructs the conjugate polynomial in the ordinary variables, verifies its coefficients in Dickson coordinates, and checks Cayley–Hamilton in the relative basis. The orbit computation uses checked degree, work and storage bounds.
+
+The example reconstructs the relative relation in rank three, checks that $\operatorname{Nm}(C_0)=c_0^{m-1}$, and gives the norm $c_1^4c_2+c_0^4$ for $C_1$. It shows five nonzero interior orbit coefficients for $uC_1$. [Relative Dickson example](examples/dickson-parabolic-resolvent.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

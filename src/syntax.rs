@@ -3,6 +3,7 @@ use crate::bp_page::{Mode as BpPageMode, Operation as BpPageOp};
 use crate::bp_vpage::Operation as BpVPageOp;
 use crate::comodule::Generator;
 use crate::dependent_sets::Operation as SetOperation;
+use crate::elementary_cochains::dickson::parabolic::resolvent::Operation as ParDicksonResolvent;
 use crate::eo::Report as EoReport;
 use crate::error::{Error, Result, Span};
 use crate::hyperelliptic_kummer_surface::hilbert::elliptic_genus::eigenpacket;
@@ -1281,6 +1282,7 @@ pub(crate) enum ParDicksonOp {
     Restrict(usize),
     Integral(usize),
     OfClass(usize),
+    Resolvent(ParDicksonResolvent),
 }
 
 impl ParDicksonOp {
@@ -1291,6 +1293,7 @@ impl ParDicksonOp {
             Self::Restrict(_) => "parDicksonRestrict",
             Self::Integral(_) => "parDicksonIntegral",
             Self::OfClass(_) => "parDicksonOfClass",
+            Self::Resolvent(operation) => operation.name(),
         }
     }
 }
@@ -22824,13 +22827,18 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
-                    ("parDicksonExpand" | "parDicksonMul", Token::LParen)
+                    (
+                        "parDicksonExpand" | "parDicksonMul" | "parDicksonTrace" | "parDicksonNorm",
+                        Token::LParen
+                    )
                         | (
                             "parDicksonMon"
                                 | "parDicksonRestrict"
                                 | "parDicksonDecompose"
                                 | "parDicksonIntegral"
-                                | "parDicksonOfClass",
+                                | "parDicksonOfClass"
+                                | "parDicksonBaseCoeff"
+                                | "parDicksonOrbitCoeff",
                             Token::LBracket
                         )
                 ) {
@@ -29043,6 +29051,8 @@ impl<'src> Parser<'src> {
                 return expr(span, ExprForm::ParDicksonMul(Box::new(operands)), depth);
             }
             "parDicksonExpand" => ParDicksonOp::Expand,
+            "parDicksonTrace" => ParDicksonOp::Resolvent(ParDicksonResolvent::Trace),
+            "parDicksonNorm" => ParDicksonOp::Resolvent(ParDicksonResolvent::Norm),
             _ => {
                 self.expect(Token::LBracket)?;
                 let (value, _) = self.number()?;
@@ -29052,6 +29062,12 @@ impl<'src> Parser<'src> {
                     "parDicksonRestrict" => ParDicksonOp::Restrict(value),
                     "parDicksonIntegral" => ParDicksonOp::Integral(value),
                     "parDicksonOfClass" => ParDicksonOp::OfClass(value),
+                    "parDicksonBaseCoeff" => {
+                        ParDicksonOp::Resolvent(ParDicksonResolvent::BaseCoefficient(value))
+                    }
+                    "parDicksonOrbitCoeff" => {
+                        ParDicksonOp::Resolvent(ParDicksonResolvent::OrbitCoefficient(value))
+                    }
                     _ => unreachable!(),
                 }
             }

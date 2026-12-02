@@ -1,5 +1,7 @@
 //! Invariants of the stabilizer of a nonzero binary character.
 
+pub(crate) mod resolvent;
+
 use std::collections::BTreeSet;
 
 use super::{contract_sq_one, leading_coordinates, list_cells, sum, weight, Generators};

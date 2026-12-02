@@ -14556,7 +14556,7 @@ impl Engine {
         operation: crate::syntax::ParDicksonOp,
         input: &TypedExpr,
     ) -> Result<Value> {
-        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Restrict};
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Resolvent, Restrict};
         use dickson::parabolic as par;
         let value = self.eval(input)?;
         let support = match (operation, self.model.kind(input.ty), value) {
@@ -14584,6 +14584,11 @@ impl Engine {
             (OfClass(chi), Kind::EAbH(grade), Value::EAbH(class)) => {
                 let grade = grade.clone();
                 par::of_class(&mut self.model, &grade, &class, chi)?
+            }
+            (Resolvent(operation), Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let result = operation.apply(&mut self.model, &grade, &support)?;
+                return Ok(Value::Dickson(rv_poly::persist(&mut self.model, result)?));
             }
             _ => unreachable!(),
         };
@@ -28291,7 +28296,7 @@ impl Checker<'_> {
         operation: crate::syntax::ParDicksonOp,
         input: ParsedExpr,
     ) -> Result<(TypeId, TypedForm)> {
-        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Restrict};
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Resolvent, Restrict};
         use dickson::parabolic as par;
         let input = self.expr(input)?;
         let name = operation.name();
@@ -28320,6 +28325,10 @@ impl Checker<'_> {
                     return Err(self.invalid_operand(&input, name, "an EAbH class"));
                 };
                 self.model.par_dickson_type(par::class_grade(grade, chi)?)?
+            }
+            Resolvent(operation) => {
+                let target = operation.target(self.par_dickson_grade(&input, name)?)?;
+                self.model.dickson_type(target)?
             }
         };
         Ok((ty, TypedForm::ParDicksonUnary(operation, Box::new(input))))
