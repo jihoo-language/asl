@@ -4082,6 +4082,14 @@ Over $\mathbb F_2$, each lift $X_i$ is a sorted list of cells in degree $q+i$. A
 
 For one copy, cubical cell IDs start at zero in order of geometric weight, dimension, lexicographic anchor, and direction mask. The mask uses bit $i$ for direction $i$. For multiple copies, let $s$ be the number of cubical cells. Decode join cell $a$ by writing $a+1$ in base $s+1$, with factor zero in the least significant digit. Digit zero is the empty face and digit $c+1$ is cubical cell $c$. In the fourfold join example, cell 3 has code 4 with digits $(1,1,0,0)$, so it joins the first minimum in factor zero with the first minimum in factor one. [Chain witness example](examples/plumbing-witness.asl)
 
+### Euler transgressions of equivariant plumbing joins
+
+`plumbEuler[P,I,h]{k}{chi0,...,chiM}` returns a polynomial over $\mathbb F_2$ in the one to three strictly increasing variable labels in `I`. The characteristic class must be self-conjugate. Supply one character mask per factor of the join of the cubical sublevel. Bit $a$ of a mask specifies whether the generator at position $a$ of `I` reflects that factor. For example, `I=[2,5]` and mask `3` give the character $x_2+x_5$. Mask `0` makes the action on that factor trivial.
+
+ASL checks that the nonempty join has one-dimensional reduced homology in exactly one degree $d\ge 0$ over $\mathbb F_2$. The result has type `RVPoly(I,d+1)` and works with `rvMul`, `add`, and `rvHasse`. For each multi-index $\alpha$, the obstruction is $Y_\alpha=\sum_{a:\alpha_a>0}(1+J_a)X_{\alpha-e_a}$. Here $X_0$ is a vertex, and ASL uses the augmented cellular boundary to solve $\partial X_\alpha=Y_\alpha$ for $1\le |\alpha|\le d$. For $|\alpha|=d+1$, the coefficient of $x^\alpha$ is the class of $Y_\alpha$ in the one-dimensional reduced homology. ASL reports a diagnostic if it reaches a work or storage limit.
+
+The three masks `1,2,3` on the two exchanged minima of `Ell` give $x_0x_1^2+x_0^2x_1$. The seven nonzero masks in three variables give the degree-seven Dickson invariant, with exponents $(1,2,4)$ in all six orders. The connected degree-one homology sphere of `Joined` gives $x_0^2+x_1^2$ with one factor and mask `3`. [Euler transgression example](examples/plumbing-euler.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

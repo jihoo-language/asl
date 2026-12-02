@@ -1008,6 +1008,7 @@ pub(crate) enum ExprForm {
     PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
     PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
+    PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -25897,6 +25898,29 @@ impl<'src> Parser<'src> {
                     let characteristic = self.plumbing_vector("characteristic vector")?;
                     return expr(span, ExprForm::PlumbCorrection(plumbing, characteristic), 0);
                 }
+                if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
+                    use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
+                    let plumbing = self.label()?;
+                    self.expect(Token::Comma)?;
+                    self.expect(Token::LBracket)?;
+                    let selected = self.plumbing_euler_list(
+                        Token::RBracket,
+                        MAX_VARIABLES,
+                        "selected variables",
+                    )?;
+                    self.expect(Token::Comma)?;
+                    let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
+                    self.expect(Token::RBracket)?;
+                    let characteristic = self.plumbing_vector("characteristic vector")?;
+                    self.expect(Token::LBrace)?;
+                    let masks =
+                        self.plumbing_euler_list(Token::RBrace, MAX_MASKS, "character masks")?;
+                    return expr(
+                        span,
+                        ExprForm::PlumbEuler(plumbing, selected, height, characteristic, masks),
+                        0,
+                    );
+                }
                 if name.text == "plumbPersistentRank" && self.eat(Token::LBracket)? {
                     let plumbing = self.label()?;
                     self.expect(Token::Comma)?;
@@ -27376,6 +27400,29 @@ impl<'src> Parser<'src> {
             layer,
             degree,
         })
+    }
+
+    fn plumbing_euler_list(
+        &mut self,
+        closing: Token<'src>,
+        limit: usize,
+        label: &str,
+    ) -> Result<Vec<usize>> {
+        let mut entries = Vec::new();
+        while self.token() != closing {
+            if entries.len() == limit {
+                return Err(Error::new(
+                    self.span(),
+                    format!("plumbing Euler {label} exceed the limit of {limit} entries"),
+                ));
+            }
+            entries.push(self.number()?.0);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(closing)?;
+        Ok(entries)
     }
 
     fn plumbing_vector(&mut self, label: &str) -> Result<Vec<i128>> {

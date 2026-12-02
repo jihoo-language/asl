@@ -21060,6 +21060,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbPersistentRank(..)
             | ExprForm::PlumbInvolutiveRank(..)
             | ExprForm::PlumbPage(..)
+            | ExprForm::PlumbEuler(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26705,6 +26706,21 @@ impl Checker<'_> {
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value = rv_lens::rational_value(self.model, correction)?;
                 Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbEuler(name, selected, height, k, masks) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let selected = q_koszul::indices(self.model, selected)?;
+                let (degree, polynomial) = crate::plumbing::euler::transgression(
+                    self.model,
+                    &plumbing,
+                    &k,
+                    height,
+                    selected.len(),
+                    &masks,
+                )?;
+                let ty = self.model.rv_poly_type(selected, degree)?;
+                let polynomial = rv_poly::persist(self.model, polynomial)?;
+                Ok((ty, TypedForm::Constant(Value::RVPoly(polynomial))))
             }
             ExprForm::PlumbPersistentRank(name, degree, source, target, k) => {
                 let plumbing = self.model.plumbing(&name)?;
