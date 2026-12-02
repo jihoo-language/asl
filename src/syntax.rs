@@ -1146,6 +1146,31 @@ impl EAbCupOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbPullback {
+    Cochain,
+    Class,
+    Polynomial,
+}
+
+impl EAbPullback {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "eabZPull",
+            Self::Class => "eabHPull",
+            Self::Polynomial => "eabPolyPull",
+        }
+    }
+
+    pub(crate) fn operand(self) -> &'static str {
+        match self {
+            Self::Cochain => "an EAbCochain cochain",
+            Self::Class => "an EAbH class",
+            Self::Polynomial => "an RVPoly polynomial",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1383,6 +1408,7 @@ pub(crate) enum ExprForm {
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
+    EAbPullback(EAbPullback, Box<[Vec<usize>; 2]>, Box<ParsedExpr>),
     EAbCup(EAbCupOp, Box<[ParsedExpr; 2]>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
@@ -26918,6 +26944,12 @@ impl<'src> Parser<'src> {
                     let depth = operands[0].depth.max(operands[1].depth) + 1;
                     return expr(span, ExprForm::EAbCup(operation, Box::new(operands)), depth);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZPull" | "eabHPull" | "eabPolyPull", Token::LBracket)
+                ) {
+                    return self.eab_pullback(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -28734,6 +28766,27 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbHOperation(operation, Box::new(input)), depth)
+    }
+
+    fn eab_pullback(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabZPull" => EAbPullback::Cochain,
+            "eabHPull" => EAbPullback::Class,
+            "eabPolyPull" => EAbPullback::Polynomial,
+            _ => unreachable!(),
+        };
+        self.expect(Token::LBracket)?;
+        let source = self.exponents()?;
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LBrace)?;
+        let rows = self.unsigned_list(Token::RBrace)?;
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbPullback(operation, Box::new([source, rows]), Box::new(input)),
+            depth,
+        )
     }
 
     fn eab_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

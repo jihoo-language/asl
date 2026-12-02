@@ -4393,6 +4393,16 @@ The sign comes from the tensor Alexander–Whitney diagonal in the signed period
 
 The [signed cup example](examples/elementary-abelian-cup.asl) checks the order-sensitive product, a nonzero swap boundary with its primitive, the order-two cup square in `EAbH`, and the coefficient −2 in the rank-three integral Dickson Euler cochain.
 
+#### Pullback along binary group homomorphisms
+
+`eabZPull[[i1,...,ir]]{m1,...,ms}(f)` pulls an `EAbCochain(J,n,beta)` back along a homomorphism $(C_2)^I\to(C_2)^J$. There is one row mask per target label in the order of `J`. The bits of each row refer to positions in the new source labels `I`. The degree is unchanged and the new twist is the XOR of the rows selected by `beta`. The ranks and variable labels can differ. Zero rows and empty label lists give the corresponding maps involving the trivial group.
+
+The signed cochain map uses the Eilenberg–Zilber shuffle followed by Alexander–Whitney in the periodic tensor resolutions. When appending source axis $i$ to target block $j$, the sign includes the parity of the earlier slots on source axes greater than $i$ and the transport by the twisted target blocks after $j$. A later block of length zero still contributes its character to that transport. The rephasing multiplies the term for an exponent vector $v$ by $(-1)^{\sum_i\lceil v_i/2\rceil}$ at either end. This gives a map that commutes with `eabZD` and is the identity for the identity matrix. The implementation combines signed contributions using checked wide coefficients before narrowing the final entries to signed `i128`.
+
+`eabHPull[[i1,...,ir]]{m1,...,ms}(x)` applies the same map to an integral `EAbH` class. `eabPolyPull[[i1,...,ir]]{m1,...,ms}(p)` substitutes the binary row forms in an `RVPoly`. Reduction modulo two commutes with pullback on cochains. Class pullback respects composition, cup products, the Euler classes of pulled-back character lines, and the Bockstein with the pulled-back twist.
+
+The example computes two nonzero cochain differences. Pulling back a cup product gives coefficient $-1$ at $(2,0)$ while multiplying the pulled-back cochains gives $+1$. Pulling back in two stages gives coefficient $+2$ at $(2,0)$, while pullback by the composite binary matrix gives zero. In both cases the example uses `eabZPrimitive` and checks its actual signed differential. [Elementary abelian pullback example](examples/elementary-abelian-pullback.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

@@ -1073,6 +1073,7 @@ enum PostnikovAction {
 enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
+    EAbPullback(eab::pullback::Map, Box<TypedExpr>),
     EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
@@ -14406,6 +14407,28 @@ impl Engine {
         }
     }
 
+    fn eval_eab_pullback(&mut self, map: &eab::pullback::Map, input: &TypedExpr) -> Result<Value> {
+        let value = self.eval(input)?;
+        match (self.model.kind(input.ty), value) {
+            (Kind::EAbCochain(grade), Value::EAbCochain(support)) => {
+                let grade = grade.clone();
+                let output = map.cochain(&mut self.model, &grade, &support)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, output)?))
+            }
+            (Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                let output = map.class(&mut self.model, &grade, &class)?;
+                Ok(Value::EAbH(eab::cohomology::persist(&mut self.model, output)?))
+            }
+            (Kind::RVPoly(_, degree), Value::RVPoly(polynomial)) => {
+                let degree = *degree;
+                let output = map.polynomial(&mut self.model, &polynomial, degree)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, output)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_h(
         &mut self,
         op: crate::syntax::EAbHUnary,
@@ -19998,6 +20021,7 @@ impl Engine {
             }
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
             TypedForm::EAbHOperation(operation, grade, input) => self.eval_eab_h(*operation, grade, input),
+            TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -22080,6 +22104,7 @@ macro_rules! eab_expression {
             | ExprForm::EAbOperation(..)
             | ExprForm::EAbHGenerator(..)
             | ExprForm::EAbHOperation(..)
+            | ExprForm::EAbPullback(..)
             | ExprForm::EAbCup(..)
     };
 }
@@ -27514,6 +27539,9 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Constant(Value::EAbH(value))))
             }
             ExprForm::EAbHOperation(operation, input) => self.expr_eab_h(operation, *input),
+            ExprForm::EAbPullback(operation, matrix, input) => {
+                self.expr_eab_pullback(operation, *matrix, *input)
+            }
             ExprForm::EAbCup(operation, inputs) => self.expr_eab_cup(operation, *inputs),
             ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -27582,6 +27610,40 @@ impl Checker<'_> {
             SwapNull => self.model.eab_cochain_type(eab::cup::swap_grade(&left.1, &right.1)?)?,
         };
         Ok((ty, TypedForm::EAbCup(operation, Box::new([left, right]))))
+    }
+
+    fn expr_eab_pullback(
+        &mut self,
+        operation: crate::syntax::EAbPullback,
+        [source, rows]: [Vec<usize>; 2],
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbPullback::{Class, Cochain, Polynomial};
+        use eab::pullback::Map;
+
+        let input = self.expr(input)?;
+        let source = q_koszul::indices(self.model, source)?;
+        self.model.spend(1 + rows.len())?;
+        let (ty, map) = match (operation, self.model.kind(input.ty)) {
+            (Cochain, Kind::EAbCochain(grade)) | (Class, Kind::EAbH(grade)) => {
+                let map = Map::new(source, grade.width(), rows)?;
+                let grade = map.grade(grade)?;
+                let ty = match operation {
+                    Cochain => self.model.eab_cochain_type(grade)?,
+                    Class => self.model.eab_h_type(grade)?,
+                    Polynomial => unreachable!(),
+                };
+                (ty, map)
+            }
+            (Polynomial, Kind::RVPoly(indices, degree)) => {
+                let map = Map::new(source, indices.len(), rows)?;
+                let ty = self.model.rv_poly_type(map.source().clone(), *degree)?;
+                (ty, map)
+            }
+            _ => return Err(self.invalid_operand(&input, operation.name(), operation.operand())),
+        };
+        self.model.allocate(1 + map.rows().len())?;
+        Ok((ty, TypedForm::EAbPullback(map, Box::new(input))))
     }
 
     fn expr_eab_h(

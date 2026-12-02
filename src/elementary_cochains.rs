@@ -14,6 +14,7 @@ use crate::rv_qp_quad::Wide;
 pub(crate) mod cohomology;
 pub(crate) mod cup;
 pub(crate) mod euler;
+pub(crate) mod pullback;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {
