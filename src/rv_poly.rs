@@ -9,6 +9,8 @@ use crate::error::{Error, Result};
 use crate::model::{Model, TypeId};
 use crate::rank_variety::Endpoint;
 
+pub(crate) mod steenrod_action;
+
 const MAX_CELLS: usize = 300_000;
 
 pub(crate) type Monomial = Rc<[usize]>;

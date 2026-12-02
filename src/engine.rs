@@ -15159,6 +15159,14 @@ impl Engine {
                         };
                         cohomology::act(&mut self.model, base, degree, &operation, class)
                     }
+                    (BinaryOp::Act, Value::Operation(operation), Value::RVPoly(polynomial)) => {
+                        let image = rv_poly::steenrod_action::act(
+                            &mut self.model,
+                            &operation,
+                            &polynomial,
+                        )?;
+                        Ok(Value::RVPoly(rv_poly::persist(&mut self.model, image)?))
+                    }
                     (BinaryOp::Cup, Value::Class(a), Value::Class(b)) => {
                         cohomology::cup(&mut self.model, left.ty, &a, right.ty, &b, expr.ty)
                     }
@@ -31090,7 +31098,15 @@ impl Checker<'_> {
                         let degree = checked_degree(degree, operation, "act", span)?;
                         self.model.stable_type(base, shift, degree)
                     }
-                    _ => Err(self.invalid_operand(right, "act", "a cohomology class")),
+                    Kind::RVPoly(ref selected, degree) => {
+                        let degree = checked_degree(degree, operation, "act", span)?;
+                        self.model.rv_poly_type(selected.clone(), degree)
+                    }
+                    _ => Err(self.invalid_operand(
+                        right,
+                        "act",
+                        "a cohomology class or rank polynomial",
+                    )),
                 }
             }
             BinaryOp::Cup => {
