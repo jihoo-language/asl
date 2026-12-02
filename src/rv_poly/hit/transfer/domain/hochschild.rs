@@ -8,6 +8,7 @@ use crate::error::{Error, Result};
 use crate::linear::{self, Basis, QuotientBasis};
 use crate::model::{Model, TypeId};
 
+pub(crate) mod cup;
 pub(crate) mod page;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

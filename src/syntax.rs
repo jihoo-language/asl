@@ -947,6 +947,32 @@ impl SingerHochOp {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SingerCupOp {
+    Cochain,
+    Cohomology,
+    Page,
+}
+
+impl SingerCupOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochCup" => Some(Self::Cochain),
+            "singerHHCup" => Some(Self::Cohomology),
+            "singerHochPageCup" => Some(Self::Page),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "singerHochCup",
+            Self::Cohomology => "singerHHCup",
+            Self::Page => "singerHochPageCup",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum SingerHochPageOp {
     Differential,
@@ -975,6 +1001,7 @@ pub(crate) enum ExprForm {
     SingerHochPageOperation(SingerHochPageOp, Box<ParsedExpr>),
     SingerHochTertiary(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerHochOperation(SingerHochOp, Box<ParsedExpr>),
+    SingerHochCup(SingerCupOp, Box<[ParsedExpr; 2]>),
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
@@ -25853,6 +25880,11 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::ExtGenerator(s, t, index, at), 0);
                 }
+                if self.token() == Token::LParen {
+                    if let Some(operation) = SingerCupOp::from_name(&name.text) {
+                        return self.singer_cup(operation, span, nest);
+                    }
+                }
                 if name.text == "singerHochPageGen" && self.eat(Token::LBracket)? {
                     let grade = self.singer_hoch_page_grade()?;
                     self.expect(Token::Comma)?;
@@ -28232,6 +28264,12 @@ impl<'src> Parser<'src> {
 
     fn paren_triple(&mut self, nest: usize) -> Result<[ParsedExpr; 3]> {
         self.paren_arguments(nest)
+    }
+
+    fn singer_cup(&mut self, operation: SingerCupOp, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operands = self.paren_pair(nest)?;
+        let depth = operands[0].depth.max(operands[1].depth) + 1;
+        expr(span, ExprForm::SingerHochCup(operation, Box::new(operands)), depth)
     }
 
     fn paren_pair(&mut self, nest: usize) -> Result<[ParsedExpr; 2]> {

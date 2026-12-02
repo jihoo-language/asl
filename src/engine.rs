@@ -237,7 +237,7 @@ use crate::syntax::BarFamilySpec;
 use crate::syntax::MixedSpec;
 use crate::syntax::RvHHSpec;
 use crate::syntax::RvNCSpec;
-use crate::syntax::SingerHochPageOp;
+use crate::syntax::{SingerCupOp, SingerHochPageOp};
 use crate::syntax::{
     BinaryOp, BpExtOp, BpHeightOp, BpHeightSpec, BpRelOp, ClassForm, CyclicForm, Entries, ExprForm,
     JetHomSpec, JetOp, JetPageSpec, JetPathArg, Label, MapMaySpec, ParsedExpr, ParsedType, QSpec,
@@ -1074,6 +1074,7 @@ enum TypedForm {
     Point(usize),
     Constant(Value),
     SingerHochOperation(SingerHochOp, singer_hoch::Grade, Box<TypedExpr>),
+    SingerHochCup(SingerCupOp, Box<[TypedExpr; 2]>),
     SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochTertiary(singer_hoch::Grade),
     SingerUnary(SingerUnary, Box<TypedExpr>),
@@ -14145,6 +14146,32 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerHochCup(operation, operands) => {
+                use singer_hoch::cup;
+                let [left, right] = operands.as_ref();
+                let [Value::Class(x), Value::Class(y)] =
+                    [self.eval(left)?, self.eval(right)?]
+                else {
+                    unreachable!()
+                };
+                let result = match (operation, self.model.kind(left.ty), self.model.kind(right.ty)) {
+                    (SingerCupOp::Cochain, Kind::SingerHoch(a), Kind::SingerHoch(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::cochain(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    (SingerCupOp::Cohomology, Kind::SingerHH(a), Kind::SingerHH(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::cohomology(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    (SingerCupOp::Page, Kind::SingerHochPage(a), Kind::SingerHochPage(b)) => {
+                        let (a, b) = (*a, *b);
+                        cup::pages(&mut self.model, (a, &x), (b, &y))?
+                    }
+                    _ => unreachable!(),
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
             TypedForm::SingerHochPageOperation(operation, grade, input) => {
                 let Value::Class(support) = self.eval(input)? else {
                     unreachable!()
@@ -21607,6 +21634,7 @@ macro_rules! singer_expression {
             | ExprForm::SingerHochGenerator(..)
             | ExprForm::SingerHochTertiary(..)
             | ExprForm::SingerHochOperation(..)
+            | ExprForm::SingerHochCup(..)
             | ExprForm::SingerGenerator(..)
             | ExprForm::SingerUnary(..)
             | ExprForm::SingerCoherence(..)
@@ -26588,6 +26616,38 @@ impl Checker<'_> {
                 let rank = self.model.singer_hoch_page(grade)?.rank();
                 let value = self.generator(ty, rank, index, at)?;
                 Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerHochCup(operation, operands) => {
+                use singer_hoch::cup;
+                let [left, right] = *operands;
+                let [left, right] = [self.expr(left)?, self.expr(right)?];
+                let ty = match (operation, self.model.kind(left.ty), self.model.kind(right.ty)) {
+                    (SingerCupOp::Cochain, Kind::SingerHoch(a), Kind::SingerHoch(b))
+                    | (SingerCupOp::Cohomology, Kind::SingerHH(a), Kind::SingerHH(b)) => {
+                        let output = cup::grade(*a, *b)?;
+                        self.model.singer_hoch_type(output, operation == SingerCupOp::Cohomology)?
+                    }
+                    (SingerCupOp::Page, Kind::SingerHochPage(a), Kind::SingerHochPage(b)) => {
+                        let output = cup::page_grade(*a, *b)?;
+                        self.model.singer_hoch_page_type(output)?
+                    }
+                    _ => {
+                        let expected = match operation {
+                            SingerCupOp::Cochain => "Singer Hochschild cochains",
+                            SingerCupOp::Cohomology => "Singer Hochschild classes",
+                            SingerCupOp::Page => "Singer Hochschild page classes",
+                        };
+                        let bad_operand = match (operation, self.model.kind(left.ty)) {
+                            (SingerCupOp::Cochain, Kind::SingerHoch(_))
+                            | (SingerCupOp::Cohomology, Kind::SingerHH(_))
+                            | (SingerCupOp::Page, Kind::SingerHochPage(_)) => &right,
+                            _ => &left,
+                        };
+                        return Err(self.invalid_operand(bad_operand, operation.name(),
+                            &format!("two {expected}")));
+                    }
+                };
+                Ok((ty, TypedForm::SingerHochCup(operation, Box::new([left, right]))))
             }
             ExprForm::SingerHochPageOperation(operation, input) => {
                 let input = self.expr(*input)?;
