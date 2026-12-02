@@ -8,6 +8,8 @@ Even four zero inputs can have 344 different answers. ASL computes the entire se
 
 ASL computes a nonzero $d_7$ in internal degree 12 of the algebraic May spectral sequence and the transferred product $m_4(h_0,h_1,h_2,h_0)=h_2^2$ on the Adams $E_2$ page. [May differential](examples/may-seventh.asl) · [Transferred product and cobar lift](examples/ext-transfer.asl)
 
+The plumbing join example verifies a rank-one $d_7$, and the Singer example computes the secondary class $\langle h_0,h_1,h_0\rangle=h_1^2$. [Plumbing $d_7$ computation](examples/plumbing-joins.asl) · [Secondary Singer computation](examples/rv-singer-coherence.asl)
+
 ## Run a program
 
 From the repository root, run the triangle example with Nix.
@@ -3384,6 +3386,14 @@ For `x : Singer(s,n)`, `singerCobar(x)` is the canonical cycle in `Cobar(s,s+n)`
 `singerIndecomposables[s,n];` reports the dimensions of `Singer(s,n)` and `Ext(s,s+n)`, their decomposable and indecomposable dimensions, and the image and kernel dimensions of the induced transfer on indecomposables. The source span uses products of Singer basis vectors in all compatible positive-rank bidegrees. The target span uses the full Ext bases and their Yoneda products in those splits. ASL verifies that transfer carries the source decomposable span into the target span. For an element `x` of positive rank, `singerIndecomposable(x)` returns the canonical remainder in the same `Singer(s,n)` type, supported on the nonpivot basis coordinates. The rank-zero scalars lie outside these positive-rank indecomposables.
 
 For `x : Singer(s,n)` and `y : Singer(t,m)` with $s+t>0$, `singerProductNull(x,y)` returns a cochain in `Cobar(s+t-1,s+n+t+m)`. Its differential is the sum of `singerCobar(singerProduct(x,y))` and `concat(singerCobar(x),singerCobar(y))`. ASL solves and verifies this equation in the normalized Milnor cobar. A unit is allowed as either factor if the total rank is positive. In the example $h_0^2$ is decomposable, $c_0$ survives in both indecomposable spaces, and $h_1h_0$ is zero while the concatenated representative is the coboundary of $[\xi_2]$. [Singer indecomposables example](examples/rv-singer-indecomposables.asl)
+
+### Singer associators and secondary transfer
+
+For three Singer elements of positive rank, let $S$ be the sum of the ranks and $t$ the sum of their internal degrees $s+n$. Write $C(x)$ for `singerCobar(x)`, $H(x,y)$ for `singerProductNull(x,y)`, and $|$ for cobar concatenation. ASL checks associativity of the Singer products and computes the closed cochain
+
+$$T(x,y,z)=H(xy,z)+H(x,yz)+H(x,y)|C(z)+C(x)|H(y,z).$$
+
+`singerAssociator(x,y,z)` returns $T$ in `Cobar(S-1,t)`, and `singerSecondary(x,y,z)` returns its class in `Ext(S-1,t)`. `singerCoherenceNull(x,y,z)` returns a cochain in `Cobar(S-2,t)` whose differential is $T$ when the class vanishes. A nonzero class gives a diagnostic. These operations use the fixed Singer representatives and linear boundary contraction. With $xy=yz=0$, the formula gives the triple Massey representative for those choices. The example obtains $\langle h_0,h_1,h_0\rangle=h_1^2$ and gives an explicit primitive for the nonzero cobar representative of $\langle h_0,h_1,h_2\rangle$. [Singer coherence example](examples/rv-singer-coherence.asl)
 
 ### Homogeneous rank ideals
 

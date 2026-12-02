@@ -848,9 +848,27 @@ impl SingerUnary {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerCoherence {
+    Associator,
+    Secondary,
+    Null,
+}
+
+impl SingerCoherence {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Associator => "singerAssociator",
+            Self::Secondary => "singerSecondary",
+            Self::Null => "singerCoherenceNull",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
+    SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
@@ -25593,6 +25611,29 @@ impl<'src> Parser<'src> {
                     let (index, at) = self.number()?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::SingerGenerator(rank, degree, index, at), 0);
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerAssociator" | "singerSecondary" | "singerCoherenceNull"
+                ) && self.token() == Token::LParen
+                {
+                    let operation = match name.text.as_str() {
+                        "singerAssociator" => SingerCoherence::Associator,
+                        "singerSecondary" => SingerCoherence::Secondary,
+                        _ => SingerCoherence::Null,
+                    };
+                    let arguments = self.paren_triple(nest)?;
+                    let depth = arguments
+                        .iter()
+                        .map(|argument| argument.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerCoherence(operation, Box::new(arguments)),
+                        depth,
+                    );
                 }
                 if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
                     && self.token() == Token::LParen

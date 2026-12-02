@@ -244,7 +244,7 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{SingerUnary, TlOp, WzwOp};
+use crate::syntax::{SingerCoherence, SingerUnary, TlOp, WzwOp};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -1069,6 +1069,7 @@ enum TypedForm {
     Point(usize),
     Constant(Value),
     SingerUnary(SingerUnary, Box<TypedExpr>),
+    SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -14084,6 +14085,33 @@ impl Engine {
                     }
                 }
             }
+            TypedForm::SingerCoherence(operation, operands) => {
+                use singer::coherence;
+                let grades = operands.each_ref().map(|operand| {
+                    let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
+                        unreachable!()
+                    };
+                    grade
+                });
+                let [a, b, c] = operands.as_ref();
+                let [Value::Class(a), Value::Class(b), Value::Class(c)] =
+                    [self.eval(a)?, self.eval(b)?, self.eval(c)?]
+                else {
+                    unreachable!()
+                };
+                let [x, y, z] = grades;
+                let inputs = [(x, a.as_ref()), (y, b.as_ref()), (z, c.as_ref())];
+                let words = match operation {
+                    SingerCoherence::Associator => coherence::associator(&mut self.model, inputs)?,
+                    SingerCoherence::Secondary => {
+                        return coherence::secondary(&mut self.model, inputs)
+                    }
+                    SingerCoherence::Null => coherence::null(&mut self.model, inputs)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
             TypedForm::SingerProduct(operands) => {
                 let [left, right] = operands.as_ref();
                 let [Kind::Singer(left_grade), Kind::Singer(right_grade), Kind::Singer(grade)] = [
@@ -24488,6 +24516,34 @@ impl Checker<'_> {
                     }
                 };
                 Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
+            }
+            ExprForm::SingerCoherence(operation, operands) => {
+                use singer::coherence;
+                let [a, b, c] = *operands;
+                let operands = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
+                let grades = [
+                    self.singer_operand(&operands[0], operation.name())?,
+                    self.singer_operand(&operands[1], operation.name())?,
+                    self.singer_operand(&operands[2], operation.name())?,
+                ];
+                let ty = match operation {
+                    SingerCoherence::Associator => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                    SingerCoherence::Secondary => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.ext_type(s, t)?
+                    }
+                    SingerCoherence::Null => {
+                        let (s, t) = coherence::null_bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerCoherence(operation, Box::new(operands)),
+                ))
             }
             ExprForm::SingerProduct(operands) => {
                 let [left, right] = *operands;

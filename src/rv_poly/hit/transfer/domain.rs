@@ -7,6 +7,7 @@ use crate::rv_poly::{cells, Monomial};
 
 use super::Invariants;
 
+pub(crate) mod coherence;
 pub(crate) mod decomposition;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
