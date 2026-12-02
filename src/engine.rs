@@ -1071,6 +1071,7 @@ enum TypedForm {
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
+    SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -6023,6 +6024,31 @@ impl Engine {
                     "rvHitInvariantKameko[{selected:?},{degree}] = source {}, target {}, rank {}, kernel {}",
                     result.source, result.target, result.rank, result.kernel
                 )
+            }
+            StatementForm::SingerHigherLocus(candidate, operands) => {
+                use singer::coherence::higher::locus;
+                let name = if candidate.is_some() {
+                    "singerHigherChoice"
+                } else {
+                    "singerHigherLocus"
+                };
+                let mut checker = self.checker();
+                let (operands, grades) = checker.singer_higher_operands(operands, name)?;
+                let grade = locus::bidegree(&grades)?;
+                if let Some(candidate) = candidate {
+                    let candidate = checker.singer_locus_candidate(*candidate, grade, name)?;
+                    let Value::Class(candidate) = self.eval(&candidate)? else {
+                        unreachable!()
+                    };
+                    let matrix = self.singer_higher_locus(&operands)?;
+                    format!(
+                        "{name} = {}",
+                        matrix.choice(&mut self.model, &candidate)?.report()
+                    )
+                } else {
+                    let matrix = self.singer_higher_locus(&operands)?;
+                    format!("{name} = {}", matrix.summary(&mut self.model)?)
+                }
             }
             StatementForm::SingerIndecomposables(rank, degree) => {
                 let grade = singer::Grade::new(rank, degree)?;
@@ -14163,18 +14189,18 @@ impl Engine {
                     .allocate(words.iter().map(cobar::word_cells).sum())?;
                 Ok(Value::Cobar(words.into()))
             }
+            TypedForm::SingerHigherContains(candidate, operands) => {
+                let Value::Class(candidate) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let matrix = self.singer_higher_locus(operands)?;
+                Ok(Value::Point(usize::from(
+                    matrix.contains(&mut self.model, &candidate)?,
+                )))
+            }
             TypedForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
-                let mut values = Vec::with_capacity(operands.len());
-                for operand in operands {
-                    let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
-                        unreachable!()
-                    };
-                    let Value::Class(value) = self.eval(operand)? else {
-                        unreachable!()
-                    };
-                    values.push((grade, value));
-                }
+                let values = self.singer_higher_values(operands)?;
                 let inputs: Vec<_> = values
                     .iter()
                     .map(|(grade, value)| (*grade, value.as_ref()))
@@ -21159,6 +21185,36 @@ impl Engine {
         }
     }
 
+    fn singer_higher_values(
+        &mut self,
+        operands: &[TypedExpr],
+    ) -> Result<Vec<(singer::Grade, Rc<[usize]>)>> {
+        operands
+            .iter()
+            .map(|operand| {
+                let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
+                    unreachable!()
+                };
+                let Value::Class(value) = self.eval(operand)? else {
+                    unreachable!()
+                };
+                Ok((grade, value))
+            })
+            .collect()
+    }
+
+    fn singer_higher_locus(
+        &mut self,
+        operands: &[TypedExpr],
+    ) -> Result<singer::coherence::higher::locus::Locus> {
+        let values = self.singer_higher_values(operands)?;
+        let inputs: Vec<_> = values
+            .iter()
+            .map(|(grade, value)| (*grade, value.as_ref()))
+            .collect();
+        singer::coherence::higher::locus::compute(&mut self.model, &inputs)
+    }
+
     fn scalar_arguments(&mut self, terms: &[TypedExpr]) -> Result<Vec<transfer::Input>> {
         terms
             .iter()
@@ -24580,15 +24636,20 @@ impl Checker<'_> {
                     TypedForm::SingerCoherence(operation, Box::new(operands)),
                 ))
             }
+            ExprForm::SingerHigherContains(candidate, operands) => {
+                use singer::coherence::higher::locus;
+                let name = "singerHigherContains";
+                let (operands, grades) = self.singer_higher_operands(operands, name)?;
+                let grade = locus::bidegree(&grades)?;
+                let candidate = self.singer_locus_candidate(*candidate, grade, name)?;
+                Ok((
+                    self.model.named("S").unwrap(),
+                    TypedForm::SingerHigherContains(Box::new(candidate), operands),
+                ))
+            }
             ExprForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
-                let mut typed = Vec::with_capacity(operands.len());
-                let mut grades = Vec::with_capacity(operands.len());
-                for operand in operands.into_vec() {
-                    let operand = self.expr(operand)?;
-                    grades.push(self.singer_operand(&operand, operation.name())?);
-                    typed.push(operand);
-                }
+                let (typed, grades) = self.singer_higher_operands(operands, operation.name())?;
                 let (s, t) = match operation {
                     SingerHigher::Cobar | SingerHigher::Class => higher::bidegree(&grades)?,
                     SingerHigher::Null => higher::null_bidegree(&grades)?,
@@ -24597,10 +24658,7 @@ impl Checker<'_> {
                     SingerHigher::Cobar | SingerHigher::Null => self.model.cobar_type(s, t)?,
                     SingerHigher::Class => self.model.ext_type(s, t)?,
                 };
-                Ok((
-                    ty,
-                    TypedForm::SingerHigher(operation, typed.into_boxed_slice()),
-                ))
+                Ok((ty, TypedForm::SingerHigher(operation, typed)))
             }
             ExprForm::SingerProduct(operands) => {
                 let [left, right] = *operands;
@@ -30747,6 +30805,38 @@ impl Checker<'_> {
                 Err(self.invalid_operand(value, "shExtCompose", "a ShHomC cochain or ShExt class"))
             }
         }
+    }
+
+    fn singer_higher_operands(
+        &mut self,
+        operands: Box<[ParsedExpr]>,
+        operation: &str,
+    ) -> Result<(Box<[TypedExpr]>, Vec<singer::Grade>)> {
+        let mut typed = Vec::with_capacity(operands.len());
+        let mut grades = Vec::with_capacity(operands.len());
+        for operand in operands.into_vec() {
+            let operand = self.expr(operand)?;
+            grades.push(self.singer_operand(&operand, operation)?);
+            typed.push(operand);
+        }
+        Ok((typed.into_boxed_slice(), grades))
+    }
+
+    fn singer_locus_candidate(
+        &mut self,
+        candidate: ParsedExpr,
+        (s, t): (usize, usize),
+        operation: &str,
+    ) -> Result<TypedExpr> {
+        let candidate = self.expr(candidate)?;
+        if self.ext_bidegree(&candidate, operation)? != (s, t) {
+            return Err(self.invalid_operand(
+                &candidate,
+                operation,
+                &format!("a candidate in Ext({s},{t})"),
+            ));
+        }
+        Ok(candidate)
     }
 
     fn singer_operand(&self, value: &TypedExpr, operation: &str) -> Result<singer::Grade> {

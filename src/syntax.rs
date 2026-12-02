@@ -887,6 +887,7 @@ pub(crate) enum ExprForm {
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[ParsedExpr]>),
+    SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
@@ -1799,6 +1800,7 @@ pub(crate) enum StatementForm {
     RvSingerData(Vec<usize>, usize),
     RvSingerSq0Data(Vec<usize>, usize, usize),
     SingerIndecomposables(usize, usize),
+    SingerHigherLocus(Option<Box<ParsedExpr>>, Box<[ParsedExpr]>),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -19161,6 +19163,21 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::RvBetti(grade)
             }
+            Token::Word(command @ ("singerHigherLocus" | "singerHigherChoice")) => {
+                use crate::rv_poly::hit::transfer::domain::coherence::higher::locus;
+                self.advance()?;
+                self.expect(Token::LParen)?;
+                let candidate = if command == "singerHigherChoice" {
+                    let candidate = self.expr(1)?;
+                    self.expect(Token::Comma)?;
+                    Some(Box::new(candidate))
+                } else {
+                    None
+                };
+                let arguments = self.singer_higher_arguments(0, span, command)?;
+                locus::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                StatementForm::SingerHigherLocus(candidate, arguments)
+            }
             Token::Word("singerIndecomposables") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -21234,6 +21251,30 @@ impl<'src> Parser<'src> {
             head = expr(span, ExprForm::Call(Box::new(head), Box::new(arg)), depth)?;
         }
         Ok(head)
+    }
+
+    fn singer_higher_arguments(
+        &mut self,
+        nest: usize,
+        span: Span,
+        name: &str,
+    ) -> Result<Box<[ParsedExpr]>> {
+        use crate::rv_poly::hit::transfer::domain::coherence::higher::MAX_ARITY;
+        let mut arguments = Vec::new();
+        while self.token() != Token::RParen {
+            if arguments.len() == MAX_ARITY {
+                return Err(Error::new(
+                    span,
+                    format!("{} accepts at most {} inputs", name, MAX_ARITY),
+                ));
+            }
+            arguments.push(self.expr(nest + 1)?);
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RParen)?;
+        Ok(arguments.into_boxed_slice())
     }
 
     fn arguments(&mut self, nest: usize) -> Result<Vec<ParsedExpr>> {
@@ -25661,6 +25702,23 @@ impl<'src> Parser<'src> {
                         depth,
                     );
                 }
+                if name.text == "singerHigherContains" && self.eat(Token::LParen)? {
+                    use crate::rv_poly::hit::transfer::domain::coherence::higher::locus;
+                    let candidate = self.expr(nest + 1)?;
+                    self.expect(Token::Comma)?;
+                    let arguments =
+                        self.singer_higher_arguments(nest, span, "singerHigherContains")?;
+                    locus::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                    let depth = arguments
+                        .iter()
+                        .fold(candidate.depth, |depth, argument| depth.max(argument.depth))
+                        + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHigherContains(Box::new(candidate), arguments),
+                        depth,
+                    );
+                }
                 if matches!(
                     name.text.as_str(),
                     "singerHigherCobar" | "singerHigherClass" | "singerHigherNull"
@@ -25672,24 +25730,7 @@ impl<'src> Parser<'src> {
                         "singerHigherClass" => SingerHigher::Class,
                         _ => SingerHigher::Null,
                     };
-                    let mut arguments = Vec::new();
-                    while self.token() != Token::RParen {
-                        if arguments.len() == higher::MAX_ARITY {
-                            return Err(Error::new(
-                                span,
-                                format!(
-                                    "{} accepts at most {} inputs",
-                                    operation.name(),
-                                    higher::MAX_ARITY
-                                ),
-                            ));
-                        }
-                        arguments.push(self.expr(nest + 1)?);
-                        if !self.eat(Token::Comma)? {
-                            break;
-                        }
-                    }
-                    self.expect(Token::RParen)?;
+                    let arguments = self.singer_higher_arguments(nest, span, operation.name())?;
                     higher::check_arity(arguments.len()).map_err(|error| error.at(span))?;
                     let depth = arguments
                         .iter()
@@ -25697,11 +25738,7 @@ impl<'src> Parser<'src> {
                         .max()
                         .unwrap_or(0)
                         + 1;
-                    return expr(
-                        span,
-                        ExprForm::SingerHigher(operation, arguments.into_boxed_slice()),
-                        depth,
-                    );
+                    return expr(span, ExprForm::SingerHigher(operation, arguments), depth);
                 }
                 if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
                     && self.token() == Token::LParen

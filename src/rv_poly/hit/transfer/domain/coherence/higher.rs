@@ -8,6 +8,8 @@ use crate::cobar::{self, Word};
 use crate::error::{Error, Result};
 use crate::model::{Model, Value};
 
+pub(crate) mod locus;
+
 pub(crate) const MAX_ARITY: usize = 8;
 const UNIT_GRADE: Grade = Grade { rank: 0, degree: 0 };
 
