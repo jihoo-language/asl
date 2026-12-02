@@ -1073,6 +1073,7 @@ enum PostnikovAction {
 enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
+    EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -14378,6 +14379,33 @@ impl Engine {
         Ok(format!("singerHHMasseyChoice = {}", choice.report()))
     }
 
+    fn eval_eab_cup(
+        &mut self,
+        operation: crate::syntax::EAbCupOp,
+        [(left, a), (right, b)]: &[(TypedExpr, eab::Grade); 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbCupOp::{Cohomology, Raw, SwapNull};
+        use eab::{cohomology as h, cup};
+
+        let lhs = self.eval(left)?;
+        let rhs = self.eval(right)?;
+        match (operation, lhs, rhs) {
+            (Cohomology, Value::EAbH(lhs), Value::EAbH(rhs)) => {
+                let class = cup::class_product(&mut self.model, (a, &lhs), (b, &rhs))?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            (Raw | SwapNull, Value::EAbCochain(lhs), Value::EAbCochain(rhs)) => {
+                let cochain = match operation {
+                    Raw => cup::product(&mut self.model, (a, &lhs), (b, &rhs))?,
+                    SwapNull => cup::swap_null(&mut self.model, (a, &lhs), (b, &rhs))?,
+                    Cohomology => unreachable!(),
+                };
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_h(
         &mut self,
         op: crate::syntax::EAbHUnary,
@@ -19968,6 +19996,7 @@ impl Engine {
                 )?;
                 rv_lens::rational_value(&mut self.model, scalar)
             }
+            TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
             TypedForm::EAbHOperation(operation, grade, input) => self.eval_eab_h(*operation, grade, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
@@ -22051,6 +22080,7 @@ macro_rules! eab_expression {
             | ExprForm::EAbOperation(..)
             | ExprForm::EAbHGenerator(..)
             | ExprForm::EAbHOperation(..)
+            | ExprForm::EAbCup(..)
     };
 }
 
@@ -27484,6 +27514,7 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Constant(Value::EAbH(value))))
             }
             ExprForm::EAbHOperation(operation, input) => self.expr_eab_h(operation, *input),
+            ExprForm::EAbCup(operation, inputs) => self.expr_eab_cup(operation, *inputs),
             ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.spend(powers.len())?;
@@ -27520,6 +27551,37 @@ impl Checker<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn expr_eab_cup(
+        &mut self,
+        operation: crate::syntax::EAbCupOp,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbCupOp::{Cohomology, Raw, SwapNull};
+        let mut operand = |expr| {
+            let typed = self.expr(expr)?;
+            let kind = self.model.kind(typed.ty);
+            let grade = match (operation, kind) {
+                (Cohomology, Kind::EAbH(grade)) | (Raw | SwapNull, Kind::EAbCochain(grade)) => grade,
+                _ => {
+                    let wanted = match operation {
+                        Cohomology => "an EAbH class",
+                        Raw | SwapNull => "an EAbCochain cochain",
+                    };
+                    return Err(self.invalid_operand(&typed, operation.name(), wanted));
+                }
+            };
+            Ok((typed, grade.clone()))
+        };
+        let left = operand(left)?;
+        let right = operand(right)?;
+        let ty = match operation {
+            Cohomology => self.model.eab_h_type(eab::cup::grade(&left.1, &right.1)?)?,
+            Raw => self.model.eab_cochain_type(eab::cup::grade(&left.1, &right.1)?)?,
+            SwapNull => self.model.eab_cochain_type(eab::cup::swap_grade(&left.1, &right.1)?)?,
+        };
+        Ok((ty, TypedForm::EAbCup(operation, Box::new([left, right]))))
     }
 
     fn expr_eab_h(

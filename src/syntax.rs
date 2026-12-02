@@ -1129,6 +1129,23 @@ impl EAbHUnary {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbCupOp {
+    Raw,
+    Cohomology,
+    SwapNull,
+}
+
+impl EAbCupOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Raw => "eabZCup",
+            Self::Cohomology => "eabHCup",
+            Self::SwapNull => "eabCupSwapNull",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1366,6 +1383,7 @@ pub(crate) enum ExprForm {
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
+    EAbCup(EAbCupOp, Box<[ParsedExpr; 2]>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -26886,6 +26904,19 @@ impl<'src> Parser<'src> {
                         | ("eabZClass" | "eabZRep" | "eabZPrimitive", Token::LParen)
                 ) {
                     return self.eab_h_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZCup" | "eabHCup" | "eabCupSwapNull", Token::LParen)
+                ) {
+                    let operation = match name.text.as_str() {
+                        "eabZCup" => EAbCupOp::Raw,
+                        "eabHCup" => EAbCupOp::Cohomology,
+                        _ => EAbCupOp::SwapNull,
+                    };
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(span, ExprForm::EAbCup(operation, Box::new(operands)), depth);
                 }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};

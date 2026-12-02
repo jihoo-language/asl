@@ -4381,6 +4381,18 @@ The example computes the rank-one sign Bockstein and identifies the Euler class 
 nonzero rank-three characters with the Bockstein of the product of the last six linear forms,
 using the total twist of the seven characters. [Integral cohomology example](examples/elementary-abelian-cohomology.asl)
 
+#### Signed integral cup products
+
+`eabZCup(f,g)` takes integral cochains on the same ordered variable labels. It adds their cochain degrees and XORs their character masks. For monomials with exponent vectors $a,b$ and right character mask $\beta$, the product has exponent $a+b$ and multiplies the input coefficients by
+
+$$(-1)^{\sum_{i\le j} b_i a_j + \sum_{\beta_j=1} a_j}.$$
+
+The sign comes from the tensor Alexander–Whitney diagonal in the signed periodic basis, including transport of the right character along the left factor. The cup is strictly associative, has the untwisted degree-zero unit `eabEulerZ[I]{}`, and obeys the signed Leibniz rule. Reducing a cup modulo two gives the usual `rvMul` product. The order of operands can change the signs of the raw cochain.
+
+`eabHCup(x,y)` multiplies two `EAbH` classes in the same label set via their signed Smith representatives and projects the resulting cocycle. Its degree and twist follow the same rule. The cohomology product is graded commutative. `eabCupSwapNull(f,g)` takes closed cochains of degrees $p,q$ with $p+q>0$ and returns a verified degree-$p+q-1$ cochain $u$ in the total twist with $du=f\smile g-(-1)^{pq}g\smile f$. For two closed degree-zero cochains the difference is zero and the degree −1 primitive lies outside the cochain types. Coefficients are accumulated exactly before checking the signed 128-bit result range.
+
+The [signed cup example](examples/elementary-abelian-cup.asl) checks the order-sensitive product, a nonzero swap boundary with its primitive, the order-two cup square in `EAbH`, and the coefficient −2 in the rank-three integral Dickson Euler cochain.
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
