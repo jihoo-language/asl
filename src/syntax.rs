@@ -1642,6 +1642,28 @@ impl EAbTwDefPair {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefTransferOp {
+    Jet,
+    Map(crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow, usize),
+    Correction,
+    Next,
+}
+
+impl EAbTwDefTransferOp {
+    pub(crate) fn name(self) -> &'static str {
+        use crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow;
+        match self {
+            Self::Jet => "eabTwDefTransfer",
+            Self::Map(Arrow::Inclusion, _) => "eabTwDefTransferI",
+            Self::Map(Arrow::Projection, _) => "eabTwDefTransferP",
+            Self::Map(Arrow::Homotopy, _) => "eabTwDefTransferH",
+            Self::Correction => "eabTwDefTransferCorrection",
+            Self::Next => "eabTwDefTransferNext",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     EAbTwPerturbationMap(
         crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow,
@@ -1923,6 +1945,7 @@ pub(crate) enum ExprForm {
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
     EAbTwDef(Label, usize, Vec<ParsedExpr>),
     EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
+    EAbTwDefTransfer(EAbTwDefTransferOp, Label, Box<ParsedExpr>, Option<Box<ParsedExpr>>),
     EAbTwDefBinary(EAbTwDefPair, Box<[ParsedExpr; 2]>),
     EAbTwTodaBase(Box<[ParsedExpr; 3]>),
     EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
@@ -2277,6 +2300,7 @@ pub(crate) enum StatementForm {
     EAbTwTopProfile(Box<EAbTwSpec>),
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
+    EAbTwDefTransferCompare(Label, Box<ParsedExpr>),
     EAbTwDefNext(Box<ParsedExpr>),
     EAbTwDefModel(Label, Box<ParsedExpr>),
     EAbTwTodaData(Box<[ParsedExpr; 3]>),
@@ -16441,6 +16465,13 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
             }
+            Token::Word("eabTwDefTransferCompare") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwDefTransferCompare(name, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwDefNext") => {
                 self.advance()?;
                 StatementForm::EAbTwDefNext(Box::new(self.paren_expr(0)?))
@@ -27904,6 +27935,13 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::EAbTwMorseMap(kind, name), 0);
                 }
+                if matches!(name.text.as_str(),
+                    "eabTwDefTransfer" | "eabTwDefTransferI" | "eabTwDefTransferP" | "eabTwDefTransferH"
+                    | "eabTwDefTransferCorrection" | "eabTwDefTransferNext")
+                    && self.token() == Token::LBracket
+                {
+                    return self.eab_tw_def_transfer(&name.text, span, nest);
+                }
                 if let Some(kind) = eab_tw_perturbation_arrow(&name.text) {
                     if self.eat(Token::LBracket)? {
                         let name = self.label()?;
@@ -30471,6 +30509,41 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbTwDefUnary(op, Box::new(input)), depth)
+    }
+
+    fn eab_tw_def_transfer(&mut self, command: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use crate::elementary_cochains::twisted_complex::morphisms::deformation::transfer::Arrow;
+        use EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+
+        self.expect(Token::LBracket)?;
+        let name = self.label()?;
+        let op = match command {
+            "eabTwDefTransfer" => Jet,
+            "eabTwDefTransferCorrection" => Correction,
+            "eabTwDefTransferNext" => Next,
+            _ => {
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                let arrow = match command {
+                    "eabTwDefTransferI" => Arrow::Inclusion,
+                    "eabTwDefTransferP" => Arrow::Projection,
+                    "eabTwDefTransferH" => Arrow::Homotopy,
+                    _ => unreachable!(),
+                };
+                Map(arrow, index)
+            }
+        };
+        self.expect(Token::RBracket)?;
+        let (input, next, depth) = if matches!(op, Next) {
+            let [input, next] = self.paren_pair(nest)?;
+            let depth = 1 + input.depth.max(next.depth);
+            (input, Some(Box::new(next)), depth)
+        } else {
+            let input = self.paren_expr(nest)?;
+            let depth = 1 + input.depth;
+            (input, None, depth)
+        };
+        expr(span, ExprForm::EAbTwDefTransfer(op, name, Box::new(input), next), depth)
     }
 
     fn eab_tw_toda_expression(

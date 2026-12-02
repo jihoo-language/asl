@@ -4740,6 +4740,16 @@ For jets `p` and `q` of the same positive order $m$ with identical lower coeffic
 
 The example constructs a jet whose order-three obstruction has order three in $\mathbb Z/6$. Changing one entry makes it a boundary with a nonzero primitive. Their regular realizations have second cohomology $\mathbb Z/72$ and $\mathbb Z/216$. The example checks a nontrivial top gauge, an obstruction in order seven, and the square of a coefficient with nonzero character. [Integral deformation jet example](examples/elementary-abelian-deformation-jets.asl)
 
+### Transferring deformation jets
+
+`eabTwDefTransfer[R](a)` uses the named contraction `R` to send a Maurer–Cartan jet on its source `K` to a jet on its reduced object. `R` may come from `eabTwMorse`, `eabTwPerturb`, or `eabTwPerturbInverse`. The two jets have the same order `N` and formal character `ζ`. Products below are composition, with the rightmost map applied first. For `a(t) = Σ a_m t^m`, ASL computes the finite inverse `U=(1+H a)⁻¹` by convolution. Starting with `U₀=id`, set `T_m=Σ_{i=1}^m a_i U_{m-i}` and `U_m=−H T_m`. The reduced coefficient is `ε_m=P T_m I`. ASL checks the Maurer–Cartan equations and all the chain-map, contraction, and side identities through order `N`.
+
+`eabTwDefTransferI[R,m](a)`, `eabTwDefTransferP[R,m](a)`, and `eabTwDefTransferH[R,m](a)` return the actual map coefficients for `0≤m≤N`. Their degrees are `0,0,−1` respectively, and their twists are `mζ` with addition by XOR. At `m=0` they are the original `I,P,H`. For larger `m` they are `U_m I`, `−P T_m H`, and `U_m H`. These coefficients are homogeneous matrices in the original native Hom types. They collectively satisfy the formal identities and may have nonzero differential individually.
+
+For the first omitted order, `eabTwDefTransferCorrection[R](a)` returns the actual cochain `w=ε̃_{N+1}` obtained by inserting zero as the provisional source coefficient. If `O_K` and `O_R` are the respective raw next curvatures, ASL verifies `∂w+O_R=P O_K I` and compares the Ext² classes in both directions using native Smith coordinates for nonzero cocycles. `eabTwDefTransferCompare[R](a);` reports the omitted order, its twist, and the obstruction findings, including a Smith coordinate witness for a nonzero class. The correction `w` can have nonzero differential. For a chosen source extension coefficient `b`, `eabTwDefTransferNext[R](a,b)` checks `∂b+O_K=0` and gives the checked reduced extension coefficient `w+P b I`.
+
+The [deformation transfer example](examples/elementary-abelian-deformation-transfer.asl) computes source curvature `−4b` and reduced curvature `2b` with a correction whose differential is `−6b`. The shared Ext² obstruction has additive order three. A second example transfers a valid extension, and a two-pivot calculation produces the cubic coefficient `30t³`, matching the arity-three Morse map and the torsion of the materialized complexes.
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

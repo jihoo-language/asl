@@ -1123,6 +1123,7 @@ enum TypedForm {
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
     EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
+    EAbTwDefTransfer(crate::syntax::EAbTwDefTransferOp, Label, Box<TypedExpr>, Option<Box<TypedExpr>>),
     EAbTwDefBinary(crate::syntax::EAbTwDefPair, Box<[TypedExpr; 2]>),
     EAbTwTodaBase(Box<[TypedExpr; 3]>),
     EAbTwTodaCandidate(crate::syntax::EAbTwTodaOp, Box<[TypedExpr; 4]>),
@@ -2521,6 +2522,16 @@ impl Engine {
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
                 return Ok(None);
+            }
+            StatementForm::EAbTwDefTransferCompare(name, input) => {
+                use morphisms::deformation::transfer::target_grade;
+
+                const COMMAND: &str = "eabTwDefTransferCompare";
+                let (input, grade) = self.checker().typed_deformation(*input, COMMAND)?;
+                let contraction = self.model.eab_tw_contraction(&name)?;
+                target_grade(&contraction.contraction(), &grade).map_err(|error| error.at(name.span))?;
+                let value = self.eval_deformation_transfer(&name, &input)?;
+                format!("{COMMAND} = {}", value.report())
             }
             StatementForm::EAbTwDefNext(input) => {
                 let (input, _) = self.checker().typed_deformation(*input, "eabTwDefNext")?;
@@ -15260,6 +15271,31 @@ impl Engine {
         Ok(jet)
     }
 
+    fn eval_deformation_transfer(&mut self, name: &Label, input: &TypedExpr) -> Result<morphisms::deformation::transfer::Transfer> {
+        let contraction = self.model.eab_tw_contraction(name)?;
+        let jet = self.eval_deformation(input)?;
+        morphisms::deformation::transfer::Transfer::build(&mut self.model, &contraction.contraction(), &jet)
+    }
+
+    fn eval_deformation_transfer_op(&mut self, op: crate::syntax::EAbTwDefTransferOp, name: &Label, input: &TypedExpr, next: Option<&TypedExpr>) -> Result<Value> {
+        use crate::syntax::EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+
+        let transfer = self.eval_deformation_transfer(name, input)?;
+        match op {
+            Jet => Ok(Value::EAbTwDef(transfer.into_jet(&mut self.model)?)),
+            Map(arrow, index) => {
+                let (_, matrix) = transfer.map(arrow, index)?;
+                Ok(Value::EAbTwHom(matrix.as_ref().clone().persist(&mut self.model)?))
+            }
+            Correction => Ok(Value::EAbTwHom(transfer.correction().clone().persist(&mut self.model)?)),
+            Next => {
+                let Value::EAbTwHom(next) = self.eval(next.expect("typed next coefficient"))? else { unreachable!() };
+                let matrix = transfer.next(&mut self.model, &next)?;
+                Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+            }
+        }
+    }
+
     fn eval_deformation_unary(
         &mut self,
         op: crate::syntax::EAbTwDefOp,
@@ -21541,6 +21577,9 @@ impl Engine {
                 Ok(Value::EAbTwDef(jet.persist(&mut self.model)?))
             }
             TypedForm::EAbTwDefUnary(op, input) => self.eval_deformation_unary(*op, input),
+            TypedForm::EAbTwDefTransfer(op, name, input, next) => {
+                self.eval_deformation_transfer_op(*op, name, input, next.as_deref())
+            }
             TypedForm::EAbTwDefBinary(op, inputs) => self.eval_deformation_binary(*op, inputs),
             TypedForm::EAbTwTodaBase(inputs) => {
                 self.with_toda(inputs.each_ref(), |model, bracket| {
@@ -23690,6 +23729,7 @@ macro_rules! eab_tw_expression {
         ExprForm::EAbTwGenerator(..)
             | ExprForm::EAbTwEmbed(..)
             | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwDefTransfer(..)
             | ExprForm::EAbTwDef(..)
             | ExprForm::EAbTwDefUnary(..)
             | ExprForm::EAbTwDefBinary(..)
@@ -30026,6 +30066,31 @@ impl Checker<'_> {
         Ok((input, grade.clone()))
     }
 
+    fn expr_deformation_transfer(&mut self, op: crate::syntax::EAbTwDefTransferOp, name: Label, input: ParsedExpr, next: Option<Box<ParsedExpr>>) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefTransferOp::{Correction, Jet, Map, Next};
+        use morphisms::deformation::transfer::{map_grade, target_grade};
+
+        let (input, source) = self.typed_deformation(input, op.name())?;
+        let contraction = self.model.eab_tw_contraction(&name)?;
+        let output = target_grade(&contraction.contraction(), &source).map_err(|error| error.at(name.span))?;
+        let mut next_coefficient = None;
+        let ty = match op {
+            Jet => self.model.eab_tw_def_type(output)?,
+            Map(arrow, index) => self.model.eab_tw_hom_type(map_grade(&source, &output, arrow, index)?, false)?,
+            Correction | Next => {
+                let order = source.order + 1;
+                if let Some(next) = next {
+                    let next = self.expr(*next)?;
+                    let expected = self.model.eab_tw_hom_type(source.hom_grade(order, 1), false)?;
+                    self.require_type(expected, &next, op.name())?;
+                    next_coefficient = Some(Box::new(next));
+                }
+                self.model.eab_tw_hom_type(output.hom_grade(order, 1), false)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwDefTransfer(op, name, Box::new(input), next_coefficient)))
+    }
+
     fn expr_deformation_unary(
         &mut self,
         op: crate::syntax::EAbTwDefOp,
@@ -30267,6 +30332,9 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::EAbTwDef(grade, coefficients)))
             }
             ExprForm::EAbTwDefUnary(op, input) => self.expr_deformation_unary(op, *input),
+            ExprForm::EAbTwDefTransfer(op, name, input, next) => {
+                self.expr_deformation_transfer(op, name, *input, next)
+            }
             ExprForm::EAbTwDefBinary(op, inputs) => self.expr_deformation_binary(op, *inputs),
             ExprForm::EAbTwTodaBase(inputs) => {
                 let (inputs, grades) = self.toda_inputs(*inputs, "eabTwTodaBase")?;
