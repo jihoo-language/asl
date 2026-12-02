@@ -1,3 +1,5 @@
+pub(crate) mod unrank;
+
 use super::super::gauge::group;
 use super::super::higher::locus::{self, Locus};
 use super::super::Input;

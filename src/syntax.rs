@@ -904,6 +904,7 @@ pub(crate) enum ExprForm {
     SingerHigher(SingerHigher, Box<[ParsedExpr]>),
     SingerRepaired(SingerRepaired, Box<[ParsedExpr; 4]>),
     SingerQuarticCount(Box<[ParsedExpr; 5]>),
+    SingerQuarticSelect(bool, i128, Box<[ParsedExpr; 5]>),
     SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
@@ -1819,6 +1820,7 @@ pub(crate) enum StatementForm {
     SingerIndecomposables(usize, usize),
     SingerRepairData(Box<[ParsedExpr; 4]>),
     SingerQuarticDistribution(Box<[ParsedExpr; 4]>),
+    SingerQuarticWitness(i128, Box<[ParsedExpr; 5]>),
     SingerHigherLocus(Option<Box<ParsedExpr>>, Box<[ParsedExpr]>),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
@@ -19205,6 +19207,11 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::SingerQuarticDistribution(Box::new(self.paren_arguments(0)?))
             }
+            Token::Word("singerQuarticWitness") => {
+                self.advance()?;
+                let index = self.singer_quartic_index()?;
+                StatementForm::SingerQuarticWitness(index, Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("singerIndecomposables") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -25788,6 +25795,26 @@ impl<'src> Parser<'src> {
                     let depth = operands.iter().map(|operand| operand.depth).max().unwrap_or(0) + 1;
                     return expr(span, ExprForm::SingerQuarticCount(Box::new(operands)), depth);
                 }
+                if matches!(
+                    name.text.as_str(),
+                    "singerQuarticCobar" | "singerQuarticNull"
+                ) && self.token() == Token::LBracket
+                {
+                    let index = self.singer_quartic_index()?;
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands
+                        .iter()
+                        .map(|operand| operand.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    let null = name.text == "singerQuarticNull";
+                    return expr(
+                        span,
+                        ExprForm::SingerQuarticSelect(null, index, Box::new(operands)),
+                        depth,
+                    );
+                }
                 if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
                     && self.token() == Token::LParen
                 {
@@ -27939,6 +27966,13 @@ impl<'src> Parser<'src> {
         }
         self.expect(Token::RBracket)?;
         Ok(mu)
+    }
+
+    fn singer_quartic_index(&mut self) -> Result<i128> {
+        self.expect(Token::LBracket)?;
+        let index = self.signed_wide("a signed quartic choice index", "quartic choice index")?;
+        self.expect(Token::RBracket)?;
+        Ok(index)
     }
 
     fn paren_arguments<const N: usize>(&mut self, nest: usize) -> Result<[ParsedExpr; N]> {

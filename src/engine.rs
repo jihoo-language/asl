@@ -1073,6 +1073,7 @@ enum TypedForm {
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
     SingerRepaired(SingerRepaired, Box<[TypedExpr; 4]>),
     SingerQuarticCount(Box<TypedExpr>, Box<[TypedExpr; 4]>),
+    SingerQuarticSelect(bool, i128, Box<TypedExpr>, Box<[TypedExpr; 4]>),
     SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
@@ -6066,6 +6067,13 @@ impl Engine {
                     .singer_quartet(*operands, "singerQuarticDistribution")?;
                 let calculator = self.singer_quartic(&operands)?;
                 format!("singerQuarticDistribution = {}", calculator.summary(&mut self.model)?)
+            }
+            StatementForm::SingerQuarticWitness(index, arguments) => {
+                let (candidate, inputs) = self
+                    .checker()
+                    .singer_quartic_candidate(*arguments, "singerQuarticWitness")?;
+                let witness = self.singer_quartic_selection(index, &candidate, &inputs)?;
+                format!("singerQuarticWitness = {}", witness.report())
             }
             StatementForm::SingerIndecomposables(rank, degree) => {
                 let grade = singer::Grade::new(rank, degree)?;
@@ -14237,6 +14245,17 @@ impl Engine {
                 let count = calculator.count(&mut self.model, &coordinates)?;
                 rv_lens::rational_value(&mut self.model, rv_lens::Rational::integer(count))
             }
+            TypedForm::SingerQuarticSelect(null, index, candidate, operands) => {
+                let selection = self.singer_quartic_selection(*index, candidate, operands)?;
+                let words = if *null {
+                    selection.null
+                } else {
+                    selection.cobar
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
             TypedForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
                 let values = self.singer_higher_values(operands)?;
@@ -21273,6 +21292,27 @@ impl Engine {
         singer::coherence::repair::quadratic::compute(&mut self.model, inputs)
     }
 
+    fn singer_quartic_selection(
+        &mut self,
+        index: i128,
+        candidate: &TypedExpr,
+        operands: &[TypedExpr; 4],
+    ) -> Result<singer::coherence::repair::quadratic::unrank::Selection> {
+        let Value::Class(candidate) = self.eval(candidate)? else {
+            unreachable!()
+        };
+        let values = self.singer_quartet(operands)?;
+        let inputs = values
+            .each_ref()
+            .map(|(grade, support)| (*grade, support.as_ref()));
+        singer::coherence::repair::quadratic::unrank::select(
+            &mut self.model,
+            index,
+            &candidate,
+            inputs,
+        )
+    }
+
     fn scalar_arguments(&mut self, terms: &[TypedExpr]) -> Result<Vec<transfer::Input>> {
         terms
             .iter()
@@ -21464,6 +21504,7 @@ macro_rules! singer_expression {
             | ExprForm::SingerHigherContains(..)
             | ExprForm::SingerRepaired(..)
             | ExprForm::SingerQuarticCount(..)
+            | ExprForm::SingerQuarticSelect(..)
             | ExprForm::SingerHigher(..)
             | ExprForm::SingerProduct(..)
             | ExprForm::SingerProductNull(..)
@@ -26501,6 +26542,25 @@ impl Checker<'_> {
                     self.singer_quartic_candidate(*arguments, "singerQuarticCount")?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 Ok((ty, TypedForm::SingerQuarticCount(Box::new(candidate), Box::new(operands))))
+            }
+            ExprForm::SingerQuarticSelect(null, index, arguments) => {
+                let operation = if null {
+                    "singerQuarticNull"
+                } else {
+                    "singerQuarticCobar"
+                };
+                let (candidate, operands) = self.singer_quartic_candidate(*arguments, operation)?;
+                let (s, t) = self.ext_bidegree(&candidate, operation)?;
+                let ty = self.model.cobar_type(s - usize::from(null), t)?;
+                Ok((
+                    ty,
+                    TypedForm::SingerQuarticSelect(
+                        null,
+                        index,
+                        Box::new(candidate),
+                        Box::new(operands),
+                    ),
+                ))
             }
             ExprForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
