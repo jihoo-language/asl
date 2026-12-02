@@ -8,6 +8,7 @@ use crate::integer_smith::{self, Matrix, Smith, Track, Vector};
 use crate::model::{Model, MAX_SHOWN_BYTES};
 
 mod chains;
+pub(crate) mod tate;
 pub(crate) mod transfer;
 use chains::check_storage;
 pub(crate) use chains::{sublevel_chains, OrientedChains, TotalGroup, Twist};
@@ -30,11 +31,7 @@ pub(crate) struct Group {
     lower: TotalGroup,
     middle: TotalGroup,
     upper: TotalGroup,
-    outgoing: Smith,
-    incoming: Smith,
-    first_torsion: usize,
-    kernel: usize,
-    cells: usize,
+    homology: TrackedHomology,
 }
 
 pub(crate) fn compute(
@@ -72,70 +69,44 @@ impl Group {
         twist: Twist,
     ) -> Result<Self> {
         let retained = chains.storage() + lower.storage() + middle.storage() + upper.storage();
-        check_storage(retained)?;
-
-        let width = middle.cells().len();
-        check_storage(retained + 3 * lower.cells().len() + 21 * width)?;
-        let mut outgoing = Matrix::new(model, lower.cells().len(), width)?;
-        for index in 0..width {
-            let column = chains.column(model, &middle, &lower, twist, index)?;
-            check_storage(retained + outgoing.cells() + 18 * width + 18 * column.len())?;
-            for (row, value) in column {
-                outgoing.write(model, row, index, value)?;
-            }
-        }
-        let outgoing = integer_smith::reduce(model, outgoing, Track::None, Track::Both)?;
-        let rank = outgoing.factors.len();
-        let kernel = width - rank;
-        let retained = retained + smith_cells(&outgoing);
-        let upper_width = upper.cells().len();
-
-        // In the outgoing Smith frame, the last columns are an integral
-        // basis of the cycle lattice. Express the next boundary in that
-        // lattice before reducing it to find the torsion and free parts.
-        let frames = 18 * kernel + 9 * upper_width;
-        check_storage(retained + frames + 3 * (kernel + upper_width))?;
-        let mut incoming = Matrix::new(model, kernel, upper_width)?;
-        for index in 0..upper_width {
-            let column = chains.column(model, &upper, &middle, twist, index)?;
-            let coordinates = kernel_coordinates(
-                model,
-                &outgoing,
-                width,
-                &column,
-                "plumbing total Borel boundary does not square to zero",
-            )?;
-            check_storage(
-                retained + frames + incoming.cells() + 6 * column.len() + 12 * coordinates.len(),
-            )?;
-            for (row, value) in coordinates {
-                incoming.write(model, row, index, value)?;
-            }
-        }
-        let incoming = integer_smith::reduce(model, incoming, Track::Both, Track::Basis)?;
-        let first_torsion = incoming.factors.partition_point(|&factor| factor == 1);
-        let cells = retained + smith_cells(&incoming);
-        check_storage(cells)?;
+        let dimensions = [
+            lower.cells().len(),
+            middle.cells().len(),
+            upper.cells().len(),
+        ];
+        let homology = TrackedHomology::build(
+            model,
+            dimensions,
+            retained,
+            "Borel",
+            |model, side, index| {
+                let (source, target) = match side {
+                    Adjacent::Outgoing => (&middle, &lower),
+                    Adjacent::Incoming => (&upper, &middle),
+                };
+                chains.column(model, source, target, twist, index)
+            },
+        )?;
         Ok(Self {
             chains,
             twist,
             lower,
             middle,
             upper,
-            outgoing,
-            incoming,
-            first_torsion,
-            kernel,
-            cells,
+            homology,
         })
     }
 
     pub(crate) fn free_rank(&self) -> usize {
-        self.kernel - self.incoming.factors.len()
+        self.homology.free_rank()
     }
 
     pub(crate) fn torsion(&self) -> &[i128] {
-        &self.incoming.factors[self.first_torsion..]
+        self.homology.torsion()
+    }
+
+    fn storage(&self) -> usize {
+        self.homology.cells
     }
 
     pub(crate) fn basis(&self) -> &TotalGroup {
@@ -147,71 +118,15 @@ impl Group {
     }
 
     pub(crate) fn torsion_order(&self, index: usize) -> Result<i128> {
-        self.torsion().get(index).copied().ok_or_else(|| {
-            Error::plain(format!(
-                "plumbing Borel torsion index {index} is outside 0..{}",
-                self.torsion().len()
-            ))
-        })
+        self.homology.torsion_order(index)
     }
 
     pub(crate) fn project(&self, model: &mut Model, cycle: &Vector) -> Result<Class> {
-        check_storage(self.cells + 6 * (cycle.len() + 2 * self.kernel))?;
-        let coordinates = kernel_coordinates(
-            model,
-            &self.outgoing,
-            self.middle.cells().len(),
-            cycle,
-            NONCYCLE,
-        )?;
-        let mut result = Class::default();
-        let boundary_rank = self.incoming.factors.len();
-        for i in self.first_torsion..self.kernel {
-            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
-            if i < boundary_rank {
-                let residue = value.rem_euclid(self.incoming.factors[i]);
-                if residue != 0 {
-                    result.torsion.insert(i - self.first_torsion, residue);
-                }
-            } else if value != 0 {
-                result.free.insert(i - boundary_rank, value);
-            }
-        }
-        Ok(result)
+        self.homology.project(model, cycle)
     }
 
     pub(crate) fn representative(&self, model: &mut Model, class: &Class) -> Result<Vector> {
-        let boundary_rank = self.incoming.factors.len();
-        let mut coordinates = Vector::new();
-        for (&index, &coefficient) in &class.torsion {
-            let order = self.torsion_order(index)?;
-            let row = self.incoming.rows.basis(self.first_torsion + index);
-            self.add(
-                model,
-                &mut coordinates,
-                row,
-                coefficient.rem_euclid(order),
-                0,
-            )?;
-        }
-        for (&index, &coefficient) in &class.free {
-            if index >= self.free_rank() {
-                return Err(Error::plain(
-                    "plumbing Borel free class index is out of range",
-                ));
-            }
-            let row = self.incoming.rows.basis(boundary_rank + index);
-            self.add(model, &mut coordinates, row, coefficient, 0)?;
-        }
-
-        let mut cycle = Vector::new();
-        let rank = self.outgoing.factors.len();
-        let live = 6 * coordinates.len();
-        for (index, coefficient) in coordinates {
-            let basis = self.outgoing.columns.basis(rank + index);
-            self.add(model, &mut cycle, basis, coefficient, live)?;
-        }
-        Ok(cycle)
+        self.homology.representative(model, class)
     }
 
     pub(crate) fn torsion_witness(&self, model: &mut Model, index: usize) -> Result<Witness> {
@@ -221,8 +136,12 @@ impl Group {
             torsion: [(index, 1)].into(),
         };
         let cycle = self.representative(model, &class)?;
-        let source = self.incoming.columns.basis(self.first_torsion + index);
-        check_storage(self.cells + 24 * (cycle.len() + source.len()))?;
+        let source = self
+            .homology
+            .incoming
+            .columns
+            .basis(self.homology.first_torsion + index);
+        check_storage(self.storage() + 24 * (cycle.len() + source.len()))?;
         model.spend(source.len())?;
         let bounding = source.clone();
 
@@ -242,7 +161,7 @@ impl Group {
         let mut boundary =
             self.chains
                 .differential(model, &self.upper, &self.middle, self.twist, &bounding)?;
-        self.add(
+        self.homology.add(
             model,
             &mut boundary,
             &cycle,
@@ -289,6 +208,160 @@ impl Group {
             witness.order
         ))
     }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Adjacent {
+    Outgoing,
+    Incoming,
+}
+
+// The cellular complexes choose their own consecutive bases. Smith reduction
+// sees only their sizes and signed incidence columns.
+struct TrackedHomology {
+    width: usize,
+    outgoing: Smith,
+    incoming: Smith,
+    first_torsion: usize,
+    kernel: usize,
+    cells: usize,
+    name: &'static str,
+}
+
+impl TrackedHomology {
+    fn build(
+        model: &mut Model,
+        [lower_width, width, upper_width]: [usize; 3],
+        retained: usize,
+        name: &'static str,
+        mut column: impl FnMut(&mut Model, Adjacent, usize) -> Result<Vector>,
+    ) -> Result<Self> {
+        check_storage(retained + 3 * lower_width + 21 * width)?;
+        let mut outgoing = Matrix::new(model, lower_width, width)?;
+        for index in 0..width {
+            let column = column(model, Adjacent::Outgoing, index)?;
+            check_storage(retained + outgoing.cells() + 18 * width + 18 * column.len())?;
+            for (row, value) in column {
+                outgoing.write(model, row, index, value)?;
+            }
+        }
+        let outgoing = integer_smith::reduce(model, outgoing, Track::None, Track::Both)?;
+        let rank = outgoing.factors.len();
+        let kernel = width - rank;
+        let retained = retained + smith_cells(&outgoing);
+
+        // In the outgoing Smith frame, the last columns are an integral
+        // basis of the cycle lattice. Express the next boundary in that
+        // lattice before reducing it to find the torsion and free parts.
+        let frames = 18 * kernel + 9 * upper_width;
+        check_storage(retained + frames + 3 * (kernel + upper_width))?;
+        let mut incoming = Matrix::new(model, kernel, upper_width)?;
+        let noncycle = format!("plumbing total {name} boundary does not square to zero");
+        for index in 0..upper_width {
+            let column = column(model, Adjacent::Incoming, index)?;
+            let coordinates =
+                kernel_coordinates(model, &outgoing, width, &column, name, &noncycle)?;
+            check_storage(
+                retained + frames + incoming.cells() + 6 * column.len() + 12 * coordinates.len(),
+            )?;
+            for (row, value) in coordinates {
+                incoming.write(model, row, index, value)?;
+            }
+        }
+        let incoming = integer_smith::reduce(model, incoming, Track::Both, Track::Basis)?;
+        let first_torsion = incoming.factors.partition_point(|&factor| factor == 1);
+        let cells = retained + smith_cells(&incoming);
+        check_storage(cells)?;
+        Ok(Self {
+            width,
+            outgoing,
+            incoming,
+            first_torsion,
+            kernel,
+            cells,
+            name,
+        })
+    }
+
+    fn free_rank(&self) -> usize {
+        self.kernel - self.incoming.factors.len()
+    }
+
+    fn torsion(&self) -> &[i128] {
+        &self.incoming.factors[self.first_torsion..]
+    }
+
+    fn torsion_order(&self, index: usize) -> Result<i128> {
+        self.torsion().get(index).copied().ok_or_else(|| {
+            Error::plain(format!(
+                "plumbing {} torsion index {index} is outside 0..{}",
+                self.name,
+                self.torsion().len()
+            ))
+        })
+    }
+
+    fn project(&self, model: &mut Model, cycle: &Vector) -> Result<Class> {
+        check_storage(self.cells + 6 * (cycle.len() + 2 * self.kernel))?;
+        let noncycle = format!("plumbing integral {} class requires a cycle", self.name);
+        let coordinates = kernel_coordinates(
+            model,
+            &self.outgoing,
+            self.width,
+            cycle,
+            self.name,
+            &noncycle,
+        )?;
+        let mut result = Class::default();
+        let boundary_rank = self.incoming.factors.len();
+        for i in self.first_torsion..self.kernel {
+            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
+            if i < boundary_rank {
+                let residue = value.rem_euclid(self.incoming.factors[i]);
+                if residue != 0 {
+                    result.torsion.insert(i - self.first_torsion, residue);
+                }
+            } else if value != 0 {
+                result.free.insert(i - boundary_rank, value);
+            }
+        }
+        Ok(result)
+    }
+
+    fn representative(&self, model: &mut Model, class: &Class) -> Result<Vector> {
+        let boundary_rank = self.incoming.factors.len();
+        let mut coordinates = Vector::new();
+        for (&index, &coefficient) in &class.torsion {
+            let order = self.torsion_order(index)?;
+            let row = self.incoming.rows.basis(self.first_torsion + index);
+            self.add(
+                model,
+                &mut coordinates,
+                row,
+                coefficient.rem_euclid(order),
+                0,
+            )?;
+        }
+        for (&index, &coefficient) in &class.free {
+            if index >= self.free_rank() {
+                return Err(Error::plain(format!(
+                    "plumbing {} free class index is out of range",
+                    self.name
+                )));
+            }
+            let row = self.incoming.rows.basis(boundary_rank + index);
+            self.add(model, &mut coordinates, row, coefficient, 0)?;
+        }
+
+        let mut cycle = Vector::new();
+        let rank = self.outgoing.factors.len();
+        let live = 6 * coordinates.len();
+        for (index, coefficient) in coordinates {
+            let basis = self.outgoing.columns.basis(rank + index);
+            self.add(model, &mut cycle, basis, coefficient, live)?;
+        }
+        Ok(cycle)
+    }
 
     fn add(
         &self,
@@ -313,6 +386,7 @@ fn smith_cells(smith: &Smith) -> usize {
     smith.rows.cells() + smith.columns.cells() + 2 * smith.factors.len()
 }
 
+#[cfg(test)]
 const NONCYCLE: &str = "plumbing integral Borel class requires a cycle";
 
 fn kernel_coordinates(
@@ -320,13 +394,16 @@ fn kernel_coordinates(
     smith: &Smith,
     width: usize,
     chain: &Vector,
+    name: &str,
     noncycle: &str,
 ) -> Result<Vector> {
     if chain
         .last_key_value()
         .is_some_and(|(&index, _)| index >= width)
     {
-        return Err(Error::plain("plumbing Borel chain index is out of range"));
+        return Err(Error::plain(format!(
+            "plumbing {name} chain index is out of range"
+        )));
     }
     let rank = smith.factors.len();
     let mut coordinates = Vector::new();
@@ -361,10 +438,14 @@ fn dot(model: &mut Model, a: &Vector, b: &Vector) -> Result<i128> {
 }
 
 fn check_output(bytes: usize) -> Result<()> {
+    check_report_size("Borel", bytes)
+}
+
+fn check_report_size(name: &str, bytes: usize) -> Result<()> {
     if bytes > MAX_SHOWN_BYTES {
-        return Err(Error::plain(
-            "plumbing Borel report exceeds the output limit",
-        ));
+        return Err(Error::plain(format!(
+            "plumbing {name} report exceeds the output limit"
+        )));
     }
     Ok(())
 }

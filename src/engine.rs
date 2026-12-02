@@ -293,6 +293,22 @@ fn plumb_borel_maps(
     )
 }
 
+fn plumb_tate(
+    model: &mut Model,
+    spec: &PlumbBorelSpec<i128>,
+) -> Result<crate::plumbing::borel::tate::Group> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::tate::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
+}
+
 fn plumb_borel(model: &mut Model, spec: &PlumbBorelSpec) -> Result<crate::plumbing::borel::Group> {
     let plumbing = model.plumbing(&spec.name)?;
     crate::plumbing::borel::compute(
@@ -2479,6 +2495,19 @@ impl Engine {
                     format!("plumbBorelWitness[{parameters},{index}] = {report}")
                 } else {
                     format!("plumbBorelZ[{parameters}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::PlumbTate(spec, index) => {
+                let group = plumb_tate(&mut self.model, &spec)?;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let report = group.witness_report(&mut self.model, index)?;
+                    format!("plumbTateWitness[{parameters},{index}] = {report}")
+                } else {
+                    format!("plumbTateZ[{parameters}] = {}", group.summary()?)
                 }
             }
             StatementForm::PlumbJoinWitness {
@@ -21925,6 +21954,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbWeight(..)
             | ExprForm::PlumbSquare(..)
             | ExprForm::PlumbBorel(..)
+            | ExprForm::PlumbTateRank(..)
             | ExprForm::PlumbBorelTransferEntry(..)
             | ExprForm::PlumbCorrection(..)
             | ExprForm::PlumbPersistentRank(..)
@@ -28029,6 +28059,13 @@ impl Checker<'_> {
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value =
                     rv_lens::rational_value(self.model, rv_lens::Rational::integer(coefficient))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbTateRank(spec) => {
+                let rank = plumb_tate(self.model, &spec)?.rank() as i128;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::PlumbCorrection(name, k) => {

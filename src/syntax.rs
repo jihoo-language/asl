@@ -69,11 +69,11 @@ pub(crate) struct Label {
     pub(crate) span: Span,
 }
 
-pub(crate) struct PlumbBorelSpec {
+pub(crate) struct PlumbBorelSpec<D = usize> {
     pub(crate) name: Label,
     pub(crate) copies: usize,
     pub(crate) height: i128,
-    pub(crate) degree: usize,
+    pub(crate) degree: D,
     pub(crate) twist: crate::plumbing::borel::Twist,
     pub(crate) characteristic: Vec<i128>,
 }
@@ -1310,6 +1310,7 @@ pub(crate) enum ExprForm {
     PlumbWeight(Label, Vec<i128>, Vec<i128>),
     PlumbSquare(Label, Vec<i128>),
     PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbTateRank(Box<PlumbBorelSpec<i128>>),
     PlumbBorelTransferEntry(
         Box<PlumbBorelSpec>,
         crate::plumbing::borel::transfer::Direction,
@@ -1667,6 +1668,7 @@ pub(crate) enum StatementForm {
     },
     PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
     PlumbBorelTransfer(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbTate(Box<PlumbBorelSpec<i128>>, Option<usize>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15669,6 +15671,11 @@ impl<'src> Parser<'src> {
                 let (spec, index) = self.plumbing_borel(name == "plumbBorelWitness")?;
                 StatementForm::PlumbBorel(Box::new(spec), index)
             }
+            Token::Word(name @ ("plumbTateZ" | "plumbTateWitness")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_tate(name == "plumbTateWitness")?;
+                StatementForm::PlumbTate(Box::new(spec), index)
+            }
             Token::Word("plumbJoinWitness") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -26916,6 +26923,10 @@ impl<'src> Parser<'src> {
                     let (spec, index) = self.plumbing_borel(name.text == "plumbBorelTorsionOrder")?;
                     return expr(span, ExprForm::PlumbBorel(Box::new(spec), index), 0);
                 }
+                if name.text == "plumbTateRank" && self.token() == Token::LBracket {
+                    let (spec, _) = self.plumbing_tate(false)?;
+                    return expr(span, ExprForm::PlumbTateRank(Box::new(spec)), 0);
+                }
                 if matches!(name.text.as_str(), "plumbWeight" | "plumbSquare")
                     && self.token() == Token::LBracket
                 {
@@ -28299,16 +28310,39 @@ impl<'src> Parser<'src> {
     }
 
     fn plumbing_borel(&mut self, indexed: bool) -> Result<(PlumbBorelSpec, Option<usize>)> {
+        self.plumbing_resolution(indexed, "Borel", |parser| Ok(parser.number()?.0))
+    }
+
+    fn plumbing_tate(&mut self, indexed: bool) -> Result<(PlumbBorelSpec<i128>, Option<usize>)> {
+        self.plumbing_resolution(indexed, "Tate", |parser| {
+            parser.signed_wide("a signed Tate total degree", "plumbing Tate total degree")
+        })
+    }
+
+    fn plumbing_resolution<D>(
+        &mut self,
+        indexed: bool,
+        theory: &str,
+        degree: impl FnOnce(&mut Self) -> Result<D>,
+    ) -> Result<(PlumbBorelSpec<D>, Option<usize>)> {
         if indexed {
-            let (spec, [index]) = self.plumbing_borel_arguments()?;
+            let (spec, [index]) = self.plumbing_resolution_arguments(theory, degree)?;
             Ok((spec, Some(index)))
         } else {
-            let (spec, []) = self.plumbing_borel_arguments()?;
+            let (spec, []) = self.plumbing_resolution_arguments(theory, degree)?;
             Ok((spec, None))
         }
     }
 
     fn plumbing_borel_arguments<const N: usize>(&mut self) -> Result<(PlumbBorelSpec, [usize; N])> {
+        self.plumbing_resolution_arguments("Borel", |parser| Ok(parser.number()?.0))
+    }
+
+    fn plumbing_resolution_arguments<D, const N: usize>(
+        &mut self,
+        theory: &str,
+        degree: impl FnOnce(&mut Self) -> Result<D>,
+    ) -> Result<(PlumbBorelSpec<D>, [usize; N])> {
         self.expect(Token::LBracket)?;
         let name = self.label()?;
         self.expect(Token::Comma)?;
@@ -28316,14 +28350,13 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
         self.expect(Token::Comma)?;
-        let degree = self.number()?.0;
+        let degree = degree(self)?;
         self.expect(Token::Comma)?;
         let span = self.span();
-        let sign = self.signed_wide(
-            "a Borel coefficient sign",
-            "plumbing Borel coefficient sign",
-        )?;
-        let twist = crate::plumbing::borel::Twist::new(sign).map_err(|error| error.at(span))?;
+        let sign_label = format!("plumbing {theory} coefficient sign");
+        let sign = self.signed_wide(&format!("a {theory} coefficient sign"), &sign_label)?;
+        let twist = crate::plumbing::borel::Twist::new(sign)
+            .map_err(|_| Error::new(span, format!("{sign_label} must be 1 or -1")))?;
         let mut indices = [0; N];
         for index in &mut indices {
             self.expect(Token::Comma)?;

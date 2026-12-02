@@ -4317,6 +4317,16 @@ The fourfold join of the two exchanged minima of `Ell` gives the antipodal $S^3$
 
 `plumbBorelNormWitness[P,m,h,d,eps,i]{k};` selects Borel homology generator `i` in the same free-then-torsion order. The report gives its oriented chain representative $z$, the chain $ITz$, and the homotopy $H(z)$ obtained by raising resolution degree $p$ by one. Each term is `(p, cell, coefficient)`. ASL checks $dH+Hd=2-IT$ on the degree-$d$ basis and verifies $dH(z)=2z-ITz$ for the displayed witness. In the antipodal $S^3$ example, inclusion and transfer have top coefficients of magnitude 2 and 1, and their product is 2. For a fixed point, the lift fills twice the degree-one torsion cycle even though its transfer is zero. [Borel transfer example](examples/plumbing-borel-transfer.asl)
 
+### Integral Tate homology of signed plumbing joins
+
+`plumbTateZ[P,m,h,n,eps]{k};` uses the same oriented sublevel join and signed reflection $J$ as integral Borel homology. It extends the complete $C_2$ resolution to every integer group degree $p$. A cell $c$ of dimension $q$ occurs once in total degree $n=p+q$. The differential has vertical term $(-1)^p\partial c$ at $p$ and horizontal term $c+(-1)^p\varepsilon Jc$ at $p-1$. The coefficient sign `eps` is `1` or `-1`.
+
+ASL computes the two adjacent signed incidence matrices using the parity of $n-q$. Shifting $p$ by two identifies the complexes in total degrees $n$ and $n+2$. ASL also checks the chain identification $(p,c)\mapsto(-1)^q(p+1,c)$ into the sign $-\varepsilon$ presentation. The unweighted shift $S(p,c)=(p+1,c)$ satisfies $dS+Sd=2\operatorname{id}$ on every column. The exact Smith calculation gives a sum of copies of $\mathbb Z/2$.
+
+`plumbTateRank[P,m,h,n,eps]{k}` returns the number of copies of $\mathbb Z/2$ as an exact `RVCycloQ(1)` integer. `plumbTateWitness[P,m,h,n,eps,i]{k};` reports a Smith cycle $z$ in basis class `i` and the chain $S(z)$. Entries are `(resolution degree, cell index, coefficient)`. ASL checks the cycle, its nonzero Smith coordinate, and $dS(z)=2z$. The input total degree is a signed `i128` integer. Witness labels for $p$ and $p+1$ are printed as exact integers at the endpoints of that range.
+
+The fixed point and reflected interval give $\mathbb Z/2$ in odd total degrees with the trivial sign and in even total degrees with the sign twist. The finite free antipodal join of three copies of the two minima of `Ell` has integral Borel torsion in degree 1 and zero Tate homology in every degree. [Integral Tate example](examples/plumbing-tate.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

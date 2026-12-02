@@ -47,7 +47,7 @@ pub(crate) fn compute(
         ordinary_basis(model, &chains, Some(next))?,
     ];
     let fiber = Group::from_bases(model, chains.clone(), ordinary, Twist::Trivial)?;
-    let live = fiber.cells + borel.cells - chains.storage();
+    let live = fiber.storage() + borel.storage() - chains.storage();
     check_storage(live)?;
     let operator = Operators {
         chains: &chains,
@@ -188,7 +188,7 @@ pub(crate) fn witness(
     let coordinates = Coordinates::new(&group);
     let class = coordinates.generator(generator, "Borel homology")?;
     let fiber = ordinary_basis(model, &chains, Some(degree))?;
-    let live = group.cells + fiber.storage();
+    let live = group.storage() + fiber.storage();
     check_storage(live)?;
     let operator = Operators {
         chains: &chains,
