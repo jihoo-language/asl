@@ -318,6 +318,7 @@ pub(crate) enum TypeForm {
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
     EAbTwSlice(Box<EAbTwSliceSpec>, bool),
+    EAbTwPage(Box<EAbTwPageSpec>),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
     EAbSphere(ParsedSphereGrade, bool),
@@ -1104,6 +1105,23 @@ pub(crate) struct EAbTwSpec {
     pub(crate) twist: usize,
 }
 
+pub(crate) struct EAbTwPageSpec {
+    pub(crate) name: Label,
+    pub(crate) r: i128,
+    pub(crate) p: i128,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwPageOp {
+    Class,
+    Representative,
+    Differential,
+    Negate,
+}
+
+#[derive(Clone)]
 pub(crate) struct EAbTwSliceSpec {
     pub(crate) name: Label,
     pub(crate) level: usize,
@@ -1709,6 +1727,8 @@ pub(crate) enum ExprForm {
     EAbIsParabolic(Box<ParsedExpr>),
     EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
     EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
+    EAbTwPageGenerator(Box<EAbTwPageSpec>, usize),
+    EAbTwPageOperation(EAbTwPageOp, Option<Box<(Label, i128, i128)>>, Box<ParsedExpr>),
     EAbTwObstructionLift(Label, usize, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
@@ -2077,6 +2097,8 @@ pub(crate) enum StatementForm {
     EAbBiDims(Box<EAbBiSpec>),
     EAbBiWitness(Box<EAbBiSpec>, usize),
     EAbBiTransgression(Label, Box<ParsedExpr>),
+    EAbTwPageDims(Box<EAbTwPageSpec>),
+    EAbTwPageWitness(Box<ParsedExpr>),
     EAbTwObstruction(Label, usize, Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
     EAbSphereReport(ParsedSphereGrade, bool),
@@ -16132,6 +16154,17 @@ impl<'src> Parser<'src> {
                 let (pair, input) = self.eab_bi_transgression_input(0)?;
                 StatementForm::EAbBiTransgression(pair, Box::new(input))
             }
+            Token::Word("eabTwPageDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPageDims(Box::new(spec))
+            }
+            Token::Word("eabTwPageWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwPageWitness(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwObstruction") => {
                 self.advance()?;
                 let (name, level) = self.eab_tw_obstruction_address()?;
@@ -21131,6 +21164,11 @@ impl<'src> Parser<'src> {
             let spec = Box::new(self.eab_bi_spec()?);
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbBi(spec, name.text == "EAbBiH"), 0);
+        }
+        if name.text == "EAbTwPage" && self.eat(Token::LParen)? {
+            let spec = self.eab_tw_page_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwPage(Box::new(spec)), 0);
         }
         if matches!(name.text.as_str(), "EAbTwSliceH" | "EAbTwSliceCochain") && self.eat(Token::LParen)? {
             let filter = self.label()?;
@@ -27505,6 +27543,13 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_essential_expression(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwPageGen" | "eabTwPageClass", Token::LBracket)
+                        | ("eabTwPageRep" | "eabTwPageD", Token::LParen)
+                ) {
+                    return self.eab_tw_page_expression(&name.text, span, nest);
+                }
                 if name.text == "eabTwObstructionLift" && self.token() == Token::LBracket {
                     let (name, level) = self.eab_tw_obstruction_address()?;
                     let input = self.paren_expr(nest)?;
@@ -29721,6 +29766,48 @@ impl<'src> Parser<'src> {
             ExprForm::EAbMapOperation(operation, inputs.into_boxed_slice()),
             depth,
         )
+    }
+
+    fn eab_tw_page_address(&mut self) -> Result<(Label, i128, i128)> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let r = self.signed_wide("a positive page number", "page number")?;
+        self.expect(Token::Comma)?;
+        let p = self.signed_wide("a signed filtration column", "filtration column")?;
+        Ok((name, r, p))
+    }
+
+    fn eab_tw_page_spec(&mut self) -> Result<EAbTwPageSpec> {
+        let (name, r, p) = self.eab_tw_page_address()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbTwPageSpec { name, r, p, degree, twist })
+    }
+
+    fn eab_tw_page_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwPageOp::{Class, Differential, Representative};
+        let (operation, address) = match name {
+            "eabTwPageGen" => {
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_page_spec()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwPageGenerator(Box::new(spec), index), 0);
+            }
+            "eabTwPageClass" => {
+                self.expect(Token::LBracket)?;
+                let address = self.eab_tw_page_address()?;
+                self.expect(Token::RBracket)?;
+                (Class, Some(Box::new(address)))
+            }
+            "eabTwPageD" => (Differential, None),
+            "eabTwPageRep" => (Representative, None),
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwPageOperation(operation, address, Box::new(input)), depth)
     }
 
     fn eab_tw_top_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

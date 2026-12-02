@@ -39,6 +39,7 @@ use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration};
+use filtration::pages as tw_page;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
@@ -482,6 +483,7 @@ pub(crate) enum Kind {
     EAbTwH(twisted::Grade),
     EAbTwSliceCochain(filtration::Grade),
     EAbTwSliceH(filtration::Grade),
+    EAbTwPage(tw_page::Grade),
     EAbCochain(eab::Grade),
     EAbH(eab::Grade),
     EAbSphereH(eab::sphere::Grade),
@@ -859,6 +861,7 @@ pub(crate) struct Model {
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
     eab_tw_filtrations: HashMap<Rc<str>, (Rc<str>, Rc<filtration::Filtration>)>,
     eab_tw_slice_groups: HashMap<filtration::Grade, Rc<twisted::Group>>,
+    eab_tw_pages: HashMap<tw_page::Grade, Rc<tw_page::Page>>,
     crossed_modules: HashMap<Rc<str>, Rc<rv_crossed::Crossed>>,
     flat_backgrounds: HashMap<Rc<str>, Rc<flat::Flat>>,
     homotopy_integrals: HashMap<Rc<str>, Rc<path_integral::Integral>>,
@@ -1072,6 +1075,7 @@ impl Model {
             eab_tw_groups: HashMap::new(),
             eab_tw_filtrations: HashMap::new(),
             eab_tw_slice_groups: HashMap::new(),
+            eab_tw_pages: HashMap::new(),
             crossed_modules: HashMap::new(),
             postnikov_systems: HashMap::new(),
             plumbings: HashMap::new(),
@@ -1838,6 +1842,33 @@ impl Model {
         Ok(group)
     }
 
+    pub(crate) fn eab_tw_page_grade(
+        &self, name: &Label, r: i128, p: i128, degree: usize, twist: usize,
+    ) -> Result<tw_page::Grade> {
+        self.eab_tw_filtration(name)?.check_twist(twist)?;
+        tw_page::Grade::new(name.text.as_str().into(), r, p, degree, twist)
+    }
+
+    pub(crate) fn eab_tw_page_total_grade(&self, grade: &tw_page::Grade) -> twisted::Grade {
+        let name = self.eab_tw_filtrations[grade.name.as_ref()].0.clone();
+        twisted::Grade { name, degree: grade.degree, twist: grade.twist }
+    }
+
+    pub(crate) fn eab_tw_page_type(&mut self, grade: tw_page::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbTwPage(grade), 0)
+    }
+
+    pub(crate) fn eab_tw_page(&mut self, grade: &tw_page::Grade) -> Result<Rc<tw_page::Page>> {
+        if let Some(page) = self.eab_tw_pages.get(grade) {
+            return Ok(page.clone());
+        }
+        let filtration = self.eab_tw_filtrations[grade.name.as_ref()].1.clone();
+        let page = Rc::new(tw_page::Page::build(self, filtration, grade.clone())?);
+        self.allocate(page.cells())?;
+        self.eab_tw_pages.insert(grade.clone(), page.clone());
+        Ok(page)
+    }
+
     pub(crate) fn eab_tw_class_group(&mut self, ty: TypeId) -> Result<Rc<twisted::Group>> {
         match self.kind(ty).clone() {
             Kind::EAbTwH(grade) => self.eab_tw_group(&grade),
@@ -2350,6 +2381,7 @@ impl Model {
             Kind::EAbTwCochain(ref grade) if self.eab_tw_for(grade).is_zero(grade.degree) => 1,
             Kind::EAbTwCochain(..) | Kind::EAbTwH(..) => usize::MAX,
             Kind::EAbTwSliceCochain(..) | Kind::EAbTwSliceH(..) => usize::MAX,
+            Kind::EAbTwPage(..) => usize::MAX,
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
             Kind::EAbH(..) => usize::MAX,
             Kind::EAbSphereCochain(ref grade) if grade.cochain_is_zero() => 1,
@@ -2708,6 +2740,7 @@ impl Model {
                 | Kind::EAbTwH(..)
                 | Kind::EAbTwSliceCochain(..)
                 | Kind::EAbTwSliceH(..)
+                | Kind::EAbTwPage(..)
                 | Kind::EAbCochain(..)
                 | Kind::EAbH(..)
                 | Kind::EAbSphereH(..)
@@ -9364,6 +9397,7 @@ impl Model {
             | Kind::EAbTwH(..)
             | Kind::EAbTwSliceCochain(..)
             | Kind::EAbTwSliceH(..)
+            | Kind::EAbTwPage(..)
             | Kind::EAbCochain(..)
             | Kind::EAbH(..)
             | Kind::EAbSphereH(..)
@@ -9788,6 +9822,10 @@ impl Model {
             Kind::EAbMap(grade) => out.push(&format!(
                 "EAbMap({:?}, {:?}, {}, {})",
                 grade.source, grade.target, grade.alpha, grade.beta
+            )),
+            Kind::EAbTwPage(grade) => out.push(&format!(
+                "EAbTwPage({}, {}, {}, {}, {})",
+                grade.name, grade.r, grade.p, grade.degree, grade.twist,
             )),
             Kind::EAbTwSliceCochain(grade) | Kind::EAbTwSliceH(grade) => {
                 let name = if matches!(self.kind(ty), Kind::EAbTwSliceH(..)) { "EAbTwSliceH" } else { "EAbTwSliceCochain" };
@@ -12368,6 +12406,18 @@ impl Model {
                         return Err(Error::plain("cannot enumerate a twisted cochain group with a nonempty basis"));
                     }
                     vec![Value::EAbTwCochain(Rc::default())]
+                }
+                Kind::EAbTwPage(ref grade) => {
+                    let page = self.eab_tw_page(&grade.clone())?;
+                    if page.free_rank() != 0 {
+                        return Err(Error::plain("cannot enumerate a twisted filtration page with a free part"));
+                    }
+                    let count = page.cardinality().ok_or_else(|| Error::plain("twisted filtration page exceeds the finite type enumeration limit"))?;
+                    self.eab_smith_elements(
+                        count,
+                        |model, index| page.indexed_class(model, index),
+                        Value::EAbTwH,
+                    )?
                 }
                 Kind::EAbTwH(..) | Kind::EAbTwSliceH(..) => {
                     let group = self.eab_tw_class_group(ty)?;

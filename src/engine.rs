@@ -54,6 +54,7 @@ use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration};
 use dickson::margolis;
+use eab::twisted_complex::filtration::pages as tw_page;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1090,6 +1091,7 @@ enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
+    EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
@@ -2497,6 +2499,25 @@ impl Engine {
                 } else {
                     format!("eabTwDims[{name}, {q}, {alpha}] = {}", group.summary()?)
                 }
+            }
+            StatementForm::EAbTwPageDims(spec) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                let page = self.model.eab_tw_page(&grade)?;
+                let (name, r, p, n, alpha) = (&grade.name, grade.r, grade.p, grade.degree, grade.twist);
+                format!("eabTwPageDims[{name}, {r}, {p}, {n}, {alpha}] = {}", page.summary()?)
+            }
+            StatementForm::EAbTwPageWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwPageWitness requires an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let source = self.model.eab_tw_page(&grade)?;
+                let target = self.model.eab_tw_page(&grade.differential()?)?;
+                let Value::EAbTwH(value) = self.eval(&input)? else { unreachable!() };
+                format!("eabTwPageWitness = {}", source.witness(&mut self.model, &target, &value)?)
             }
             StatementForm::EAbTwObstruction(name, level, input) => {
                 use eab::twisted_complex::filtration::obstruction;
@@ -15081,6 +15102,37 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eval_eab_tw_page(
+        &mut self,
+        operation: crate::syntax::EAbTwPageOp,
+        grade: &tw_page::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwPageOp::{Class, Differential, Negate, Representative};
+        use eab::cohomology as h;
+        let page = self.model.eab_tw_page(grade)?;
+        match (operation, self.eval(input)?) {
+            (Class, Value::EAbTwCochain(chain)) => {
+                let class = page.project(&mut self.model, &chain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let chain = page.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(chain.persist(&mut self.model)?))
+            }
+            (Differential, Value::EAbTwH(class)) => {
+                let target = self.model.eab_tw_page(&grade.differential()?)?;
+                let class = page.differential(&mut self.model, &target, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let negated = page.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, negated)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_tw_top(
         &mut self, operation: crate::syntax::EAbTwTopOp, grade: &filtration::Grade, input: &TypedExpr,
     ) -> Result<Value> {
@@ -15729,6 +15781,11 @@ impl Engine {
                         Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::EAbTwH(a), Value::EAbTwH(b)) => {
+                        if let Kind::EAbTwPage(grade) = self.model.kind(expr.ty) {
+                            let page = self.model.eab_tw_page(&grade.clone())?;
+                            let value = page.add_classes(&mut self.model, &a, &b)?;
+                            return Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?));
+                        }
                         let group = self.model.eab_tw_class_group(expr.ty)?;
                         let value = group.add_classes(&mut self.model, &a, &b)?;
                         Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?))
@@ -20784,6 +20841,7 @@ impl Engine {
             TypedForm::EAbEssential(operation, grade, input) => {
                 self.eval_eab_essential(*operation, grade, input)
             }
+            TypedForm::EAbTwPageOperation(operation, grade, input) => self.eval_eab_tw_page(*operation, grade, input),
             TypedForm::EAbTwObstructionLift(grade, input) => {
                 self.eval_tw_obstruction_lift(grade, input)
             }
@@ -22951,6 +23009,8 @@ macro_rules! eab_tw_expression {
     () => {
         ExprForm::EAbTwGenerator(..) | ExprForm::EAbTwEmbed(..) | ExprForm::EAbTwOperation(..)
             | ExprForm::EAbTwTop(..)
+            | ExprForm::EAbTwPageGenerator(..)
+            | ExprForm::EAbTwPageOperation(..)
     };
 }
 
@@ -23753,6 +23813,12 @@ impl Checker<'_> {
             TypeForm::EAbBi(spec, cohomology) => {
                 let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
                 self.model.eab_bi_type(grade, cohomology)
+            }
+            TypeForm::EAbTwPage(spec) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                self.model.eab_tw_page_type(grade)
             }
             TypeForm::EAbTwSlice(spec, cohomology) => {
                 let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
@@ -24671,6 +24737,7 @@ impl Checker<'_> {
                     Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbTwSliceCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwSliceH(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbTwPage(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
                     Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
@@ -29136,9 +29203,61 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwTop(operation, grade, Box::new(input))))
     }
 
+    fn expr_eab_tw_page_operation(
+        &mut self,
+        operation: crate::syntax::EAbTwPageOp,
+        address: Option<Box<(crate::syntax::Label, i128, i128)>>,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwPageOp::{Class, Differential, Negate, Representative};
+        let input = self.expr(input)?;
+        let (ty, grade) = match operation {
+            Class => {
+                let (filter, r, p) = *address.expect("class address");
+                let Kind::EAbTwCochain(ambient) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, "eabTwPageClass", "a total EAbTwCochain"));
+                };
+                let grade = self.model.eab_tw_page_grade(&filter, r, p, ambient.degree, ambient.twist)?;
+                if self.model.eab_tw_page_total_grade(&grade) != *ambient {
+                    return Err(Error::new(input.span, "eabTwPageClass requires the filtration's ambient complex"));
+                }
+                (self.model.eab_tw_page_type(grade.clone())?, grade)
+            }
+            Representative | Differential => {
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    let name = if matches!(operation, Representative) { "eabTwPageRep" } else { "eabTwPageD" };
+                    return Err(self.invalid_operand(&input, name, "an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let ty = match operation {
+                    Representative => {
+                        let ambient = self.model.eab_tw_page_total_grade(&grade);
+                        self.model.eab_tw_type(ambient, false)?
+                    }
+                    Differential => self.model.eab_tw_page_type(grade.differential()?)?,
+                    Class | Negate => unreachable!(),
+                };
+                (ty, grade)
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwPageOperation(operation, grade, Box::new(input))))
+    }
+
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
+            ExprForm::EAbTwPageGenerator(spec, index) => {
+                let grade = self.model.eab_tw_page_grade(
+                    &spec.name, spec.r, spec.p, spec.degree, spec.twist,
+                )?;
+                let page = self.model.eab_tw_page(&grade)?;
+                let class = eab::cohomology::persist(self.model, page.generator(index)?)?;
+                Ok((self.model.eab_tw_page_type(grade)?, TypedForm::Constant(Value::EAbTwH(class))))
+            }
+            ExprForm::EAbTwPageOperation(operation, address, input) => {
+                self.expr_eab_tw_page_operation(operation, address, *input)
+            }
             ExprForm::EAbTwGenerator(spec, index, witness) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
                 let group = self.model.eab_tw_group(&grade)?;
@@ -29219,6 +29338,11 @@ impl Checker<'_> {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbHOperation(
                         crate::syntax::EAbHUnary::Scale(-1), grade, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwPage(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwPageOperation(
+                        crate::syntax::EAbTwPageOp::Negate, grade.clone(), Box::new(input),
                     )));
                 }
                 if let Kind::EAbTwSliceCochain(grade) | Kind::EAbTwSliceH(grade) = self.model.kind(input.ty) {
@@ -33813,6 +33937,7 @@ impl Checker<'_> {
                         | Kind::EAbTwH(..)
                         | Kind::EAbTwSliceCochain(..)
                         | Kind::EAbTwSliceH(..)
+                        | Kind::EAbTwPage(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)
                         | Kind::EAbSphereH(..)

@@ -4597,6 +4597,22 @@ For vanishing residue, `eabTwObstructionLift[F,l](h)` returns a cochain in the l
 
 In the rank-zero example the unadjusted connections for top coefficients $1$ and $3$ are $2$ and $6$. The old lifts change the connection by $6\mathbb Z$, so coefficient one is detected by $2\bmod 6$ and coefficient three closes with midpoint coefficient $-1$. The Euler cube separately detects coefficient four at the last step and closes coefficient eight. [Relative filtration obstruction example](examples/elementary-abelian-filtration-obstruction.asl)
 
+### Integral pages of a twisted filtration
+
+An existing `eabTwFiltration` also defines the full integral cohomological spectral sequence. Its subcomplex `F_p` contains the original summands whose numeric level is at most `p`. The operator `eabTwPageDims[F,r,p,n,alpha];` reports the free rank and invariant factors of `E_r^{p,n}` in total degree `n` and twist `alpha`. Page numbers start at 1. Missing columns, columns below the bottom, and columns above the top give zero groups. A drop across `j` numeric levels can support a `d_j`. Page numbers and signed columns use checked i128 indices. Each query ranges over the finitely many declared summands. The pages stabilize by `E_(top-bottom+1)`, where `top` and `bottom` are the largest and smallest levels.
+
+A cochain `x` in `F_p C^n` lies in `Z_r(p,n)` when `Dx` lies in `F_(p-r) C^(n+1)`. Set `Z_0(p,n) = F_p C^n`. The implementation takes the integral quotient
+```text
+E_r(p,n) = Z_r(p,n) / (Z_(r-1)(p-1,n) + D Z_(r-1)(p+r-1,n-1)).
+```
+The kernels use tracked unimodular Smith coordinates. The denominator is reduced in the saturated integral kernel, so its finite indices are retained.
+
+`EAbTwPage(F,r,p,n,alpha)` is a native class type with zero, addition, negation, and finite enumeration when the group has only torsion and fits the enumeration limit. `eabTwPageGen[F,r,p,n,alpha,b]` chooses a Smith generator, with free generators first. `eabTwPageRep(x)` returns a cochain of the named ambient twisted complex in its original summand order. `eabTwPageClass[F,r,p](c)` projects a total cochain of that complex and checks that it lies in `Z_r(p,n)`. A representative may have nonzero total differential on a finite page.
+
+`eabTwPageD(x)` applies the full signed differential and projects into `EAbTwPage(F,r,p-r,n+1,alpha)`. `eabTwPageWitness(x);` displays the source representative, its actual differential, and the representative of the target class with the denominator comparison verified.
+
+The rank-zero complex with levels `0,1,2` and entries `6,2` has a bottom `Z/6` on `E_2`. The top class maps to `2` modulo `6`, so the next bottom group is `Z/2`. The signed Euler cube exhibits three successive nonzero differentials and a stable top lift whose top coefficient has absolute value 8. [Integral filtration page example](examples/elementary-abelian-filtration-pages.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
