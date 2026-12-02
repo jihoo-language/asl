@@ -52,7 +52,7 @@ use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
-use crate::elementary_cochains::twisted_complex::{self as twisted, filtration};
+use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
 use crate::error::{Error, Result, Span};
@@ -1087,6 +1087,9 @@ enum TypedForm {
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
     EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
+    EAbTwHomEntry(morphisms::Grade, [usize; 2], Box<TypedExpr>),
+    EAbTwHomUnary(crate::syntax::EAbTwHomOp, morphisms::Grade, Box<TypedExpr>),
+    EAbTwHomBinary(crate::syntax::EAbTwHomBinary, Box<[TypedExpr; 2]>),
     EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
@@ -2489,6 +2492,11 @@ impl Engine {
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
                 return Ok(None);
+            }
+            StatementForm::EAbTwExtDims(spec) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let report = self.model.eab_tw_ext_group(&grade)?.summary()?;
+                format!("eabTwExtDims[{}, {}, {}, {}] = {report}", grade.source, grade.target, grade.degree, grade.twist)
             }
             StatementForm::EAbTwDims(spec, witness) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
@@ -15235,6 +15243,103 @@ impl Engine {
         }
     }
 
+    fn eval_eab_tw_hom_unary(
+        &mut self,
+        operation: crate::syntax::EAbTwHomOp,
+        grade: &morphisms::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
+        use eab::cohomology as h;
+        let (source, target) = self.model.eab_tw_hom_objects(grade);
+        let hom = morphisms::Hom::new(&source, &target, grade)?;
+        match (operation, self.eval(input)?) {
+            (Get(row, column), Value::EAbTwHom(matrix)) => {
+                Ok(Value::EAbCochain(hom.entry(&matrix, row, column)?))
+            }
+            (Differential, Value::EAbTwHom(matrix)) => {
+                let result = hom.differential(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Primitive, Value::EAbTwHom(matrix)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.primitive(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwHom(matrix)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.project(&mut self.model, &matrix)?;
+                Ok(Value::EAbTwExt(h::persist(&mut self.model, result)?))
+            }
+            (Representative, Value::EAbTwExt(class)) => {
+                let group = self.model.eab_tw_ext_group(grade)?;
+                let result = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwHom(matrix)) => {
+                let result = matrix.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwExt(class)) => {
+                let result = self.model.eab_tw_ext_group(grade)?.negate(&mut self.model, &class)?;
+                Ok(Value::EAbTwExt(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_hom_binary(
+        &mut self,
+        operation: crate::syntax::EAbTwHomBinary,
+        [first, then]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHomBinary::{Act, Compose};
+        let (left, right) = (self.eval(first)?, self.eval(then)?);
+        let grade = match self.model.kind(first.ty) {
+            Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) => grade.clone(),
+            _ => unreachable!(),
+        };
+        match (operation, left, right) {
+            (Compose(false), Value::EAbTwHom(f), Value::EAbTwHom(g)) => {
+                let Kind::EAbTwHom(next) = self.model.kind(then.ty) else { unreachable!() };
+                let next = next.clone();
+                let (source, middle) = self.model.eab_tw_hom_objects(&grade);
+                let (from_middle, target) = self.model.eab_tw_hom_objects(&next);
+                let f_type = morphisms::Hom::new(&source, &middle, &grade)?;
+                let g_type = morphisms::Hom::new(&from_middle, &target, &next)?;
+                let result = morphisms::compose(&mut self.model, (f_type, &f), (g_type, &g))?;
+                Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+            }
+            (Compose(true), Value::EAbTwExt(f), Value::EAbTwExt(g)) => {
+                let Kind::EAbTwExt(next) = self.model.kind(then.ty) else { unreachable!() };
+                let next = next.clone();
+                let output = self.model.eab_tw_ext_group(&grade.compose(&next)?)?;
+                let first = self.model.eab_tw_ext_group(&grade)?;
+                let second = self.model.eab_tw_ext_group(&next)?;
+                let result = morphisms::compose_classes(&mut self.model, (&first, &f), (&second, &g), &output)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(&mut self.model, result)?))
+            }
+            (Act(false), Value::EAbTwHom(f), Value::EAbTwCochain(value)) => {
+                let Kind::EAbTwCochain(input) = self.model.kind(then.ty) else { unreachable!() };
+                let input = input.clone();
+                let (source, target) = self.model.eab_tw_hom_objects(&grade);
+                let hom = morphisms::Hom::new(&source, &target, &grade)?;
+                let result = hom.act(&mut self.model, &f, &input, &value)?;
+                Ok(Value::EAbTwCochain(result.persist(&mut self.model)?))
+            }
+            (Act(true), Value::EAbTwExt(f), Value::EAbTwH(value)) => {
+                let Kind::EAbTwH(input) = self.model.kind(then.ty) else { unreachable!() };
+                let input = input.clone();
+                let map = self.model.eab_tw_ext_group(&grade)?;
+                let source = self.model.eab_tw_group(&input)?;
+                let target = self.model.eab_tw_group(&grade.action_grade(&input)?)?;
+                let result = morphisms::act_on_classes(&mut self.model, (&map, &f), (&source, &input, &value), &target)?;
+                Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_tw(
         &mut self,
         operation: crate::syntax::EAbTwOp,
@@ -15826,6 +15931,16 @@ impl Engine {
                     (BinaryOp::Add, Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
                         let value = a.add(&mut self.model, &b)?;
                         Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwHom(a), Value::EAbTwHom(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbTwHom(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwExt(a), Value::EAbTwExt(b)) => {
+                        let Kind::EAbTwExt(grade) = self.model.kind(expr.ty) else { unreachable!() };
+                        let group = self.model.eab_tw_ext_group(&grade.clone())?;
+                        let value = group.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbTwExt(eab::cohomology::persist(&mut self.model, value)?))
                     }
                     (BinaryOp::Add, Value::EAbTwH(a), Value::EAbTwH(b)) => {
                         if let Kind::EAbTwPage(grade) = self.model.kind(expr.ty) {
@@ -20932,6 +21047,16 @@ impl Engine {
             }
             TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
             TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
+            TypedForm::EAbTwHomEntry(grade, [row, column], input) => {
+                let Value::EAbCochain(value) = self.eval(input)? else { unreachable!() };
+                let (source, target) = self.model.eab_tw_hom_objects(grade);
+                let hom = morphisms::Hom::new(&source, &target, grade)?;
+                let entry_grade = hom.required_entry(*row, *column)?;
+                let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
+                Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwHomUnary(operation, grade, input) => self.eval_eab_tw_hom_unary(*operation, grade, input),
+            TypedForm::EAbTwHomBinary(operation, inputs) => self.eval_eab_tw_hom_binary(*operation, inputs),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -23058,6 +23183,8 @@ macro_rules! dickson_expression {
 macro_rules! eab_tw_expression {
     () => {
         ExprForm::EAbTwGenerator(..) | ExprForm::EAbTwEmbed(..) | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwHomId(..) | ExprForm::EAbTwHomEntry(..) | ExprForm::EAbTwExtGen(..)
+            | ExprForm::EAbTwHomUnary(..) | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwTop(..)
             | ExprForm::EAbTwPageGenerator(..)
             | ExprForm::EAbTwPageOperation(..)
@@ -23874,6 +24001,10 @@ impl Checker<'_> {
             TypeForm::EAbTwSlice(spec, cohomology) => {
                 let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
                 self.model.eab_tw_slice_type(grade, cohomology)
+            }
+            TypeForm::EAbTwHom(spec, cohomology) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                self.model.eab_tw_hom_type(grade, cohomology)
             }
             TypeForm::EAbTw(spec, cohomology) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
@@ -24786,6 +24917,8 @@ impl Checker<'_> {
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbTwHom(..) => Value::EAbTwHom(Rc::default()),
+                    Kind::EAbTwExt(..) => Value::EAbTwExt(Rc::default()),
                     Kind::EAbTwSliceCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwSliceH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbTwPage(..) => Value::EAbTwH(Rc::default()),
@@ -29312,6 +29445,57 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwPageOperation(operation, grade, Box::new(input))))
     }
 
+    fn mapping_grade(&self, operand: &TypedExpr, cohomology: bool, name: &str) -> Result<morphisms::Grade> {
+        match (self.model.kind(operand.ty), cohomology) {
+            (Kind::EAbTwHom(grade), false) | (Kind::EAbTwExt(grade), true) => Ok(grade.clone()),
+            _ => Err(self.invalid_operand(operand, name, if cohomology { "an EAbTwExt class" } else { "an EAbTwHom cochain" })),
+        }
+    }
+
+    fn expr_eab_tw_hom_unary(&mut self, op: crate::syntax::EAbTwHomOp, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
+        let input = self.expr(input)?;
+        let grade = self.mapping_grade(&input, matches!(op, Representative), op.name())?;
+        let ty = match op {
+            Get(row, column) => {
+                let (a, b) = self.model.eab_tw_hom_objects(&grade);
+                let entry = morphisms::Hom::new(&a, &b, &grade)?.required_entry(row, column)?;
+                self.model.eab_cochain_type(entry)?
+            }
+            Differential => self.model.eab_tw_hom_type(grade.next()?, false)?,
+            Primitive => self.model.eab_tw_hom_type(grade.previous()?, false)?,
+            Representative => self.model.eab_tw_hom_type(grade.clone(), false)?,
+            Class => self.model.eab_tw_hom_type(grade.clone(), true)?,
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwHomUnary(op, grade, Box::new(input))))
+    }
+
+    fn expr_eab_tw_hom_binary(
+        &mut self,
+        op: crate::syntax::EAbTwHomBinary,
+        [f, g]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHomBinary::{Act, Compose};
+        let left = self.expr(f)?;
+        let right = self.expr(g)?;
+        let grade = self.mapping_grade(&left, op.cohomology(), op.name())?;
+        let ty = match op {
+            Compose(classes) => {
+                let then = self.mapping_grade(&right, classes, op.name())?;
+                self.model.eab_tw_hom_type(grade.compose(&then)?, classes)?
+            }
+            Act(classes) => {
+                let source = match (self.model.kind(right.ty), classes) {
+                    (Kind::EAbTwCochain(grade), false) | (Kind::EAbTwH(grade), true) => grade,
+                    _ => return Err(self.invalid_operand(&right, op.name(), if classes { "an EAbTwH class" } else { "an EAbTwCochain cochain" })),
+                };
+                self.model.eab_tw_type(grade.action_grade(source)?, classes)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwHomBinary(op, Box::new([left, right]))))
+    }
+
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
@@ -29353,6 +29537,34 @@ impl Checker<'_> {
             ExprForm::EAbTwTop(operation, filter, input) => {
                 self.expr_eab_tw_top(operation, filter, *input)
             }
+            ExprForm::EAbTwHomId(name) => {
+                let grade = self.model.eab_tw_hom_grade(&name, &name, 0, 0)?;
+                let ty = self.model.eab_tw_hom_type(grade, false)?;
+                let object = self.model.eab_twist(&name)?;
+                let id = morphisms::identity(self.model, &object)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(id.persist(self.model)?))))
+            }
+            ExprForm::EAbTwHomEntry(spec, [row, column], input) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let (source, target) = self.model.eab_tw_hom_objects(&grade);
+                let entry = morphisms::Hom::new(&source, &target, &grade)?.required_entry(row, column)?;
+                let expected = self.model.eab_cochain_type(entry)?;
+                let input = self.expr(*input)?;
+                if expected != input.ty {
+                    return Err(self.invalid_operand(&input, "eabTwHomEntry", "an EAbCochain of the entry's intrinsic degree and twist"));
+                }
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwHomEntry(grade, [row, column], Box::new(input))))
+            }
+            ExprForm::EAbTwExtGen(spec, index) => {
+                let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_ext_group(&grade)?;
+                let class = group.generator(index)?;
+                let ty = self.model.eab_tw_hom_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwExt(eab::cohomology::persist(self.model, class)?))))
+            }
+            ExprForm::EAbTwHomUnary(op, input) => self.expr_eab_tw_hom_unary(op, *input),
+            ExprForm::EAbTwHomBinary(op, inputs) => self.expr_eab_tw_hom_binary(op, *inputs),
             ExprForm::EAbTwOperation(operation, input) => {
                 let input = self.expr(*input)?;
                 let grade = match (operation, self.model.kind(input.ty)) {
@@ -29417,6 +29629,11 @@ impl Checker<'_> {
                 if let Kind::EAbTwSliceCochain(grade) | Kind::EAbTwSliceH(grade) = self.model.kind(input.ty) {
                     return Ok((input.ty, TypedForm::EAbTwTop(
                         crate::syntax::EAbTwTopOp::Negate, grade.clone(), Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwHomUnary(
+                        crate::syntax::EAbTwHomOp::Negate, grade.clone(), Box::new(input),
                     )));
                 }
                 if let Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) = self.model.kind(input.ty) {
@@ -34004,6 +34221,8 @@ impl Checker<'_> {
                         | Kind::RVPoly(..)
                         | Kind::EAbTwCochain(..)
                         | Kind::EAbTwH(..)
+                        | Kind::EAbTwHom(..)
+                        | Kind::EAbTwExt(..)
                         | Kind::EAbTwSliceCochain(..)
                         | Kind::EAbTwSliceH(..)
                         | Kind::EAbTwPage(..)

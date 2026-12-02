@@ -317,6 +317,7 @@ pub(crate) enum TypeForm {
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwHom(Box<EAbTwHomSpec>, bool),
     EAbTwSlice(Box<EAbTwSliceSpec>, bool),
     EAbTwPage(Box<EAbTwPageSpec>),
     EAbCochain(Vec<usize>, usize, usize),
@@ -1099,6 +1100,13 @@ impl SingerHochTowerOp {
     }
 }
 
+pub(crate) struct EAbTwHomSpec {
+    pub(crate) source: Label,
+    pub(crate) target: Label,
+    pub(crate) degree: i128,
+    pub(crate) twist: usize,
+}
+
 pub(crate) struct EAbTwSpec {
     pub(crate) name: Label,
     pub(crate) degree: usize,
@@ -1134,6 +1142,50 @@ pub(crate) struct EAbTwDeclaration {
     pub(crate) indices: Vec<usize>,
     pub(crate) summands: Vec<(usize, usize)>,
     pub(crate) entries: Vec<(usize, usize, ParsedExpr)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHomOp {
+    Get(usize, usize),
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Negate,
+}
+
+impl EAbTwHomOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Get(..) => "eabTwHomGet",
+            Self::Differential => "eabTwHomD",
+            Self::Class => "eabTwExtClass",
+            Self::Representative => "eabTwExtRep",
+            Self::Primitive => "eabTwHomPrimitive",
+            Self::Negate => "neg",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHomBinary {
+    Compose(bool),
+    Act(bool),
+}
+
+impl EAbTwHomBinary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose(false) => "eabTwHomCompose",
+            Self::Compose(true) => "eabTwExtCompose",
+            Self::Act(false) => "eabTwHomAct",
+            Self::Act(true) => "eabTwExtAct",
+        }
+    }
+
+    pub(crate) fn cohomology(self) -> bool {
+        match self { Self::Compose(value) | Self::Act(value) => value }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1773,6 +1825,11 @@ pub(crate) enum ExprForm {
     EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
     EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
     EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
+    EAbTwHomId(Label),
+    EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
+    EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
+    EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
     EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
@@ -2110,6 +2167,7 @@ pub(crate) enum StatementForm {
     EAbTwTopProfile(Box<EAbTwSpec>),
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
+    EAbTwExtDims(Box<EAbTwHomSpec>),
     DicksonMargDims(Vec<usize>, usize, usize),
     DicksonMargWitness(usize, Box<ParsedExpr>),
     EAbMapData(Box<EAbMapSpec>),
@@ -16249,6 +16307,13 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
             }
+            Token::Word("eabTwExtDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_hom_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwExtDims(Box::new(spec))
+            }
             Token::Word(name @ ("eabTwDims" | "eabTwWitness")) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -21216,6 +21281,11 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             let spec = EAbTwSliceSpec { name: filter, level, degree, twist };
             return ty(span, TypeForm::EAbTwSlice(Box::new(spec), name.text == "EAbTwSliceH"), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwHom" | "EAbTwExt") && self.eat(Token::LParen)? {
+            let spec = self.eab_tw_hom_spec()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwHom(Box::new(spec), name.text == "EAbTwExt"), 0);
         }
         if matches!(name.text.as_str(), "EAbTwH" | "EAbTwCochain") && self.eat(Token::LParen)? {
             let spec = Box::new(self.eab_tw_spec()?);
@@ -27699,6 +27769,14 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabTwHomId" | "eabTwHomEntry" | "eabTwHomGet" | "eabTwExtGen", Token::LBracket)
+                        | ("eabTwHomD" | "eabTwHomPrimitive" | "eabTwExtClass" | "eabTwExtRep"
+                            | "eabTwHomCompose" | "eabTwExtCompose" | "eabTwHomAct" | "eabTwExtAct", Token::LParen)
+                ) {
+                    return self.eab_tw_hom_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     ("eabTwTopLift" | "eabTwTotalLift" | "eabTwTopSurvives" | "eabTwSliceComponent", Token::LBracket)
                         | ("eabTwTopProject" | "eabTwSliceRep" | "eabTwSliceD" | "eabTwSliceClass", Token::LParen)
                 ) {
@@ -29907,6 +29985,71 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let (degree, twist) = self.bidegree()?;
         Ok(EAbTwSpec { name, degree, twist })
+    }
+
+    fn eab_tw_hom_spec(&mut self) -> Result<EAbTwHomSpec> {
+        let source = self.label()?;
+        self.expect(Token::Comma)?;
+        let target = self.label()?;
+        self.expect(Token::Comma)?;
+        let degree = self.signed_wide("a signed mapping degree", "twisted mapping degree")?;
+        self.expect(Token::Comma)?;
+        let twist = self.number()?.0;
+        Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_hom_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabTwHomId" => {
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwHomId(name), 0);
+            }
+            "eabTwHomEntry" | "eabTwExtGen" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_hom_spec()?);
+                self.expect(Token::Comma)?;
+                let first = self.number()?.0;
+                if name == "eabTwExtGen" {
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbTwExtGen(spec, first), 0);
+                }
+                self.expect(Token::Comma)?;
+                let column = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                return expr(span, ExprForm::EAbTwHomEntry(spec, [first, column], Box::new(input)), depth);
+            }
+            "eabTwHomGet" => {
+                self.expect(Token::LBracket)?;
+                let row = self.number()?.0;
+                self.expect(Token::Comma)?;
+                let column = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwHomOp::Get(row, column)
+            }
+            "eabTwHomD" => EAbTwHomOp::Differential,
+            "eabTwHomPrimitive" => EAbTwHomOp::Primitive,
+            "eabTwExtClass" => EAbTwHomOp::Class,
+            "eabTwExtRep" => EAbTwHomOp::Representative,
+            binary => {
+                let operation = match binary {
+                    "eabTwHomCompose" => EAbTwHomBinary::Compose(false),
+                    "eabTwExtCompose" => EAbTwHomBinary::Compose(true),
+                    "eabTwHomAct" => EAbTwHomBinary::Act(false),
+                    "eabTwExtAct" => EAbTwHomBinary::Act(true),
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwHomBinary(operation, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwHomUnary(operation, Box::new(input)), depth)
     }
 
     fn eab_tw_definition(&mut self) -> Result<EAbTwDeclaration> {

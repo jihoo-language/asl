@@ -1,6 +1,8 @@
 //! Finite upper-triangular twisted complexes in the signed periodic resolution.
 
 use std::cmp::Ordering;
+
+pub(crate) mod morphisms;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
