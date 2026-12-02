@@ -1121,6 +1121,9 @@ enum TypedForm {
     EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
+    EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
+    EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
+    EAbTwDefBinary(crate::syntax::EAbTwDefPair, Box<[TypedExpr; 2]>),
     EAbTwTodaBase(Box<[TypedExpr; 3]>),
     EAbTwTodaCandidate(crate::syntax::EAbTwTodaOp, Box<[TypedExpr; 4]>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
@@ -2517,6 +2520,22 @@ impl Engine {
             }
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwDefNext(input) => {
+                let (input, _) = self.checker().typed_deformation(*input, "eabTwDefNext")?;
+                let jet = self.eval_deformation(&input)?;
+                let group = self
+                    .model
+                    .eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order + 1, 2))?;
+                format!("eabTwDefNext = {}", jet.report(&mut self.model, &group)?)
+            }
+            StatementForm::EAbTwDefModel(name, input) => {
+                self.model.check_new_eab_twist(&name)?;
+                let (input, _) = self.checker().typed_deformation(*input, "eabTwDefModel")?;
+                let jet = self.eval_deformation(&input)?;
+                let complex = jet.materialize(&mut self.model)?;
+                self.model.define_eab_twist(name, complex)?;
                 return Ok(None);
             }
             StatementForm::EAbTwTodaData(inputs) => {
@@ -15231,6 +15250,96 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eval_deformation(
+        &mut self,
+        input: &TypedExpr,
+    ) -> Result<Rc<morphisms::deformation::Deformation>> {
+        let Value::EAbTwDef(jet) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok(jet)
+    }
+
+    fn eval_deformation_unary(
+        &mut self,
+        op: crate::syntax::EAbTwDefOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let jet = self.eval_deformation(input)?;
+        let group = |model: &mut Model| {
+            model.eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order + 1, 2))
+        };
+        match op {
+            Coeff(index) => Ok(Value::EAbTwHom(jet.coefficient(index)?.clone())),
+            Truncate(order) => Ok(Value::EAbTwDef(
+                jet.truncate(&mut self.model, order)?
+                    .persist(&mut self.model)?,
+            )),
+            Obstruction => Ok(Value::EAbTwHom(
+                jet.obstruction(&mut self.model)?.persist(&mut self.model)?,
+            )),
+            Class => {
+                let group = group(&mut self.model)?;
+                let class = jet.obstruction_class(&mut self.model, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Primitive => {
+                let group = group(&mut self.model)?;
+                Ok(Value::EAbTwHom(
+                    jet.primitive(&mut self.model, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+            Lift => {
+                let group = group(&mut self.model)?;
+                Ok(Value::EAbTwDef(
+                    jet.lift(&mut self.model, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+        }
+    }
+
+    fn eval_deformation_binary(
+        &mut self,
+        op: crate::syntax::EAbTwDefPair,
+        [first, second]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwDefPair::{Difference, Extend, Gauge};
+        let jet = self.eval_deformation(first)?;
+        if matches!(op, Extend) {
+            let Value::EAbTwHom(coefficient) = self.eval(second)? else {
+                unreachable!()
+            };
+            return Ok(Value::EAbTwDef(
+                jet.extend(&mut self.model, coefficient)?
+                    .persist(&mut self.model)?,
+            ));
+        }
+        let second = self.eval_deformation(second)?;
+        let group = self
+            .model
+            .eab_tw_ext_group(&jet.grade().hom_grade(jet.grade().order, 1))?;
+        match op {
+            Difference => {
+                let class = jet.difference_class(&mut self.model, &second, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Gauge => Ok(Value::EAbTwHom(
+                jet.gauge(&mut self.model, &second, &group)?
+                    .persist(&mut self.model)?,
+            )),
+            Extend => unreachable!(),
+        }
+    }
+
     fn eab_tw_hidden_certificate(
         &mut self, grade: &tw_page::Grade, input: &TypedExpr,
     ) -> Result<eab::twisted_complex::filtration::abutment::Certificate> {
@@ -21414,6 +21523,25 @@ impl Engine {
                 let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
                 Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
             }
+            TypedForm::EAbTwDef(grade, inputs) => {
+                let complex = self.model.eab_tw_def_object(grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for input in inputs {
+                    let Value::EAbTwHom(matrix) = self.eval(input)? else {
+                        unreachable!()
+                    };
+                    coefficients.push(matrix);
+                }
+                let jet = morphisms::deformation::Deformation::new(
+                    &mut self.model,
+                    complex,
+                    grade.clone(),
+                    coefficients,
+                )?;
+                Ok(Value::EAbTwDef(jet.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwDefUnary(op, input) => self.eval_deformation_unary(*op, input),
+            TypedForm::EAbTwDefBinary(op, inputs) => self.eval_deformation_binary(*op, inputs),
             TypedForm::EAbTwTodaBase(inputs) => {
                 self.with_toda(inputs.each_ref(), |model, bracket| {
                     Ok(Value::EAbTwExt(eab::cohomology::persist(
@@ -23562,6 +23690,9 @@ macro_rules! eab_tw_expression {
         ExprForm::EAbTwGenerator(..)
             | ExprForm::EAbTwEmbed(..)
             | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwDef(..)
+            | ExprForm::EAbTwDefUnary(..)
+            | ExprForm::EAbTwDefBinary(..)
             | ExprForm::EAbTwTodaBase(..)
             | ExprForm::EAbTwTodaCandidate(..)
             | ExprForm::EAbTwHomId(..)
@@ -24392,6 +24523,10 @@ impl Checker<'_> {
             TypeForm::EAbTwSlice(spec, cohomology) => {
                 let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
                 self.model.eab_tw_slice_type(grade, cohomology)
+            }
+            TypeForm::EAbTwDef(object, character, order) => {
+                let grade = self.model.eab_tw_def_grade(&object, character, order)?;
+                self.model.eab_tw_def_type(grade)
             }
             TypeForm::EAbTwHom(spec, cohomology) => {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
@@ -29879,6 +30014,76 @@ impl Checker<'_> {
         Ok(([f, g, h, candidate], grades))
     }
 
+    fn typed_deformation(
+        &mut self,
+        input: ParsedExpr,
+        name: &str,
+    ) -> Result<(TypedExpr, morphisms::deformation::Grade)> {
+        let input = self.expr(input)?;
+        let Kind::EAbTwDef(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, name, "an EAbTwDef jet"));
+        };
+        Ok((input, grade.clone()))
+    }
+
+    fn expr_deformation_unary(
+        &mut self,
+        op: crate::syntax::EAbTwDefOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let (input, grade) = self.typed_deformation(input, op.name())?;
+        let index = grade.order + 1;
+        let ty = match op {
+            Coeff(j) => self
+                .model
+                .eab_tw_hom_type(grade.coefficient_grade(j)?, false)?,
+            Truncate(n) => self.model.eab_tw_def_type(grade.truncated(n)?)?,
+            Obstruction | Class => self
+                .model
+                .eab_tw_hom_type(grade.hom_grade(index, 2), matches!(op, Class))?,
+            Primitive => self
+                .model
+                .eab_tw_hom_type(grade.hom_grade(index, 1), false)?,
+            Lift => self.model.eab_tw_def_type(grade.extended()?)?,
+        };
+        Ok((ty, TypedForm::EAbTwDefUnary(op, Box::new(input))))
+    }
+
+    fn expr_deformation_binary(
+        &mut self,
+        op: crate::syntax::EAbTwDefPair,
+        [first, second]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwDefPair::{Difference, Extend, Gauge};
+        let (first, grade) = self.typed_deformation(first, op.name())?;
+        let second = self.expr(second)?;
+        let ty = match op {
+            Extend => {
+                let higher = grade.extended()?;
+                let expected = self
+                    .model
+                    .eab_tw_hom_type(grade.hom_grade(higher.order, 1), false)?;
+                self.require_type(expected, &second, op.name())?;
+                self.model.eab_tw_def_type(higher)?
+            }
+            Difference | Gauge => {
+                if grade.order == 0 {
+                    return Err(Error::plain(
+                        "a top-coefficient comparison requires positive deformation order",
+                    ));
+                }
+                self.require_type(first.ty, &second, op.name())?;
+                let degree = if matches!(op, Difference) { 1 } else { 0 };
+                self.model.eab_tw_hom_type(
+                    grade.hom_grade(grade.order, degree),
+                    matches!(op, Difference),
+                )?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwDefBinary(op, Box::new([first, second]))))
+    }
+
     fn mapping_grade(&self, operand: &TypedExpr, cohomology: bool, name: &str) -> Result<morphisms::Grade> {
         match (self.model.kind(operand.ty), cohomology) {
             (Kind::EAbTwHom(grade), false) | (Kind::EAbTwExt(grade), true) => Ok(grade.clone()),
@@ -30045,6 +30250,24 @@ impl Checker<'_> {
             ExprForm::EAbTwTop(operation, filter, input) => {
                 self.expr_eab_tw_top(operation, filter, *input)
             }
+            ExprForm::EAbTwDef(object, character, inputs) => {
+                let grade = self
+                    .model
+                    .eab_tw_def_grade(&object, character, inputs.len())?;
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (i, input) in inputs.into_iter().enumerate() {
+                    let input = self.expr(input)?;
+                    let expected = self
+                        .model
+                        .eab_tw_hom_type(grade.hom_grade(i + 1, 1), false)?;
+                    self.require_type(expected, &input, "eabTwDef coefficient")?;
+                    coefficients.push(input);
+                }
+                let ty = self.model.eab_tw_def_type(grade.clone())?;
+                Ok((ty, TypedForm::EAbTwDef(grade, coefficients)))
+            }
+            ExprForm::EAbTwDefUnary(op, input) => self.expr_deformation_unary(op, *input),
+            ExprForm::EAbTwDefBinary(op, inputs) => self.expr_deformation_binary(op, *inputs),
             ExprForm::EAbTwTodaBase(inputs) => {
                 let (inputs, grades) = self.toda_inputs(*inputs, "eabTwTodaBase")?;
                 let ty = self.model.eab_tw_hom_type(grades.target, true)?;

@@ -4726,6 +4726,20 @@ With $T=\delta U$ and $V=1-TH$, the correction on the old reduced complex is $\e
 `eabTwPerturbI[RNew]`, `eabTwPerturbP[RNew]`, and `eabTwPerturbH[RNew]` return the updated cochains between the new complexes. `eabTwPerturbU[RNew]`, `eabTwPerturbT[RNew]`, and `eabTwPerturbEpsilon[RNew]` return the inverse, transfer, and correction in their original complex grades. `eabTwPerturbData[RNew];` reports which certificate was checked and lists the original slot index of each new slot. The example gives a third-order correction of $30$, a nonnilpotent inverse yielding order $13$, an iterated correction yielding order $7$, and an ordered cup calculation with signed coefficients. [Integral perturbation example](examples/elementary-abelian-perturbation.asl)
 
 
+#### Integral deformation jets of twisted complexes
+
+`EAbTwDef(K,zeta,N)` is the type of order-$N$ deformations of the named twisted complex `K`. The formal variable $t$ has cochain degree zero and binary character `zeta`. Write `eabTwDef[K,zeta]{a1,...,aN}` with coefficients $a_j$ in `EAbTwHom(K,K,1,j*zeta)`, using binary multiplication of the character by the parity of $j$. Empty braces give the order-zero jet. ASL evaluates the coefficient expressions and checks every coefficient of the Maurer–Cartan equation $D(a)+a^2=0$ through order $N$. Each integral matrix coefficient accumulates exactly before the signed range check. A failure names the first order, matrix entry, and exponent where curvature is nonzero.
+
+`eabTwDefCoeff[j](p)` selects the one-based coefficient and `eabTwDefTruncate[m](p)` retains orders through $m$. A jet has structural equality, and the order-zero type and types with structurally zero coefficient spaces can be enumerated. Jets with potentially nonzero integral coefficient spaces do not have an enumeration operation. The ordinary additive operations apply to their individual cochains.
+
+`eabTwDefObstruction(p)` returns the closed order-$(N+1)$ coefficient $O_{N+1}$ of $a^2$. `eabTwDefClass(p)` gives its `EAbTwExt` class, and `eabTwDefNext(p);` reports a checked primitive of $O_{N+1}$ or a nonzero free or torsion Smith coordinate. `eabTwDefPrimitive(p)` returns that primitive as an ordinary mapping cochain for a zero obstruction class. `eabTwDefLift(p)` adjoins a coefficient whose differential is $-O_{N+1}$, and `eabTwDefExtend(p,a)` checks and adjoins a supplied coefficient. Each jet has at most 256 coefficients.
+
+For jets `p` and `q` of the same positive order $m$ with identical lower coefficients, `eabTwDefDifference(p,q)` gives the class of $p_m-q_m$ in degree one. `eabTwDefGauge(p,q)` gives the degree-zero coefficient $w$ of the chain isomorphism $1+w t^m$ from `p` to `q` when this class vanishes. ASL checks $D w=p_m-q_m$ by accumulating the signed matrix equation before checking its coefficients. This allows an integral gauge and an obstruction lift when a separately formed difference or differential exceeds i128 but the requested coefficient is representable.
+
+`eabTwDefModel J(p);` declares an ordinary twisted complex on the copies $Kt^N,\ldots,Kt^0$. A slot of character $\eta$ in $Kt^j$ has character $\eta+j\zeta$. The differential copies the base differential inside each layer and uses $a_i$ from $Kt^j$ to $Kt^{j+i}$. The declaration verifies the actual upper-triangular differential and has the ordinary 64-summand limit.
+
+The example constructs a jet whose order-three obstruction has order three in $\mathbb Z/6$. Changing one entry makes it a boundary with a nonzero primitive. Their regular realizations have second cohomology $\mathbb Z/72$ and $\mathbb Z/216$. The example checks a nontrivial top gauge, an obstruction in order seven, and the square of a coefficient with nonzero character. [Integral deformation jet example](examples/elementary-abelian-deformation-jets.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

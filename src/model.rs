@@ -485,6 +485,7 @@ pub(crate) enum Kind {
     DicksonMarg(margolis::Grade),
     EAbTwCochain(twisted::Grade),
     EAbTwH(twisted::Grade),
+    EAbTwDef(morphisms::deformation::Grade),
     EAbTwHom(morphisms::Grade),
     EAbTwExt(morphisms::Grade),
     EAbTwSliceCochain(filtration::Grade),
@@ -778,6 +779,7 @@ pub(crate) enum Value {
     Dickson(dickson::Support),
     EAbTwCochain(Rc<twisted::Cochain>),
     EAbTwH(Rc<eab::cohomology::Class>),
+    EAbTwDef(Rc<morphisms::deformation::Deformation>),
     EAbTwHom(Rc<morphisms::Cochain>),
     EAbTwExt(Rc<eab::cohomology::Class>),
     EAbCochain(eab::Support),
@@ -1941,6 +1943,30 @@ impl Model {
         Ok(group)
     }
 
+    pub(crate) fn eab_tw_def_grade(
+        &self,
+        object: &Label,
+        character: usize,
+        order: usize,
+    ) -> Result<morphisms::deformation::Grade> {
+        let complex = self.eab_twist(object)?;
+        morphisms::deformation::Grade::new(object.text.as_str().into(), &complex, character, order)
+    }
+
+    pub(crate) fn eab_tw_def_object(
+        &self,
+        grade: &morphisms::deformation::Grade,
+    ) -> Rc<twisted::Twist> {
+        self.eab_twists[grade.object.as_ref()].clone()
+    }
+
+    pub(crate) fn eab_tw_def_type(
+        &mut self,
+        grade: morphisms::deformation::Grade,
+    ) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbTwDef(grade), 0)
+    }
+
     pub(crate) fn eab_tw_hom_grade(
         &self, source: &Label, target: &Label, degree: i128, twist: usize,
     ) -> Result<morphisms::Grade> {
@@ -2595,6 +2621,8 @@ impl Model {
             Kind::EAbCochain(..) => usize::MAX,
             Kind::EAbTwCochain(ref grade) if self.eab_tw_for(grade).is_zero(grade.degree) => 1,
             Kind::EAbTwCochain(..) | Kind::EAbTwH(..) => usize::MAX,
+            Kind::EAbTwDef(ref grade) if grade.is_singleton(&self.eab_tw_def_object(grade)) => 1,
+            Kind::EAbTwDef(..) => usize::MAX,
             Kind::EAbTwHom(ref grade) if self.eab_tw_hom_is_zero(grade) => 1,
             Kind::EAbTwHom(..) | Kind::EAbTwExt(..) => usize::MAX,
             Kind::EAbTwSliceCochain(..) | Kind::EAbTwSliceH(..) => usize::MAX,
@@ -2955,6 +2983,7 @@ impl Model {
                 | Kind::RVPoly(..)
                 | Kind::EAbTwCochain(..)
                 | Kind::EAbTwH(..)
+                | Kind::EAbTwDef(..)
                 | Kind::EAbTwHom(..)
                 | Kind::EAbTwExt(..)
                 | Kind::EAbTwSliceCochain(..)
@@ -9614,6 +9643,7 @@ impl Model {
             | Kind::RVPoly(..)
             | Kind::EAbTwCochain(..)
             | Kind::EAbTwH(..)
+            | Kind::EAbTwDef(..)
             | Kind::EAbTwHom(..)
             | Kind::EAbTwExt(..)
             | Kind::EAbTwSliceCochain(..)
@@ -10052,6 +10082,10 @@ impl Model {
                 let name = if matches!(self.kind(ty), Kind::EAbTwSliceH(..)) { "EAbTwSliceH" } else { "EAbTwSliceCochain" };
                 out.push(&format!("{name}({}, {}, {}, {})", grade.name, grade.level, grade.degree, grade.twist))
             }
+            Kind::EAbTwDef(grade) => out.push(&format!(
+                "EAbTwDef({}, {}, {})",
+                grade.object, grade.character, grade.order
+            )),
             Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) => {
                 let name = if matches!(self.kind(ty), Kind::EAbTwExt(..)) { "EAbTwExt" } else { "EAbTwHom" };
                 out.push(&format!("{name}({}, {}, {}, {})", grade.source, grade.target, grade.degree, grade.twist))
@@ -10666,6 +10700,9 @@ impl Model {
             | (Value::EAbTwExt(left), Value::EAbTwExt(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
+            (Value::EAbTwDef(left), Value::EAbTwDef(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
+            }
             (Value::EAbTwCochain(left), Value::EAbTwCochain(right))
             | (Value::EAbTwHom(left), Value::EAbTwHom(right)) => {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
@@ -11169,6 +11206,7 @@ impl Model {
                     eab::cohomology::compare(self, left, right)
                 }
             }
+            (Value::EAbTwDef(left), Value::EAbTwDef(right)) => left.compare(self, right),
             (Value::EAbTwCochain(left), Value::EAbTwCochain(right))
             | (Value::EAbTwHom(left), Value::EAbTwHom(right)) => {
                 if Rc::ptr_eq(left, right) {
@@ -12630,6 +12668,22 @@ impl Model {
                     }
                     vec![Value::EAbTwCochain(Rc::default())]
                 }
+                Kind::EAbTwDef(ref grade) => {
+                    let grade = grade.clone();
+                    let complex = self.eab_tw_def_object(&grade);
+                    if !grade.is_singleton(&complex) {
+                        return Err(Error::plain("deformation jets with potentially nonzero integral coefficients cannot be enumerated"));
+                    }
+                    let zero = Rc::new(morphisms::Cochain::default());
+                    let coefficients = vec![zero; grade.order];
+                    let jet = morphisms::deformation::Deformation::new(
+                        self,
+                        complex,
+                        grade,
+                        coefficients,
+                    )?;
+                    vec![Value::EAbTwDef(jet.persist(self)?)]
+                }
                 Kind::EAbTwHom(ref grade) => {
                     if !self.eab_tw_hom_is_zero(grade) {
                         return Err(Error::plain("cannot enumerate a twisted mapping group with a nonempty cochain basis"));
@@ -13351,6 +13405,31 @@ impl Model {
         out.push(&element.denominator())
     }
 
+    fn write_eab_tw_matrix(
+        &mut self,
+        out: &mut Text,
+        hom: morphisms::Hom<'_>,
+        matrix: &morphisms::Cochain,
+    ) -> Result<()> {
+        self.spend(matrix.cells())?;
+        out.push("{")?;
+        for (i, (slot, terms)) in matrix.slots.iter().enumerate() {
+            if i != 0 {
+                out.push(", ")?;
+            }
+            let (row, column) = hom.coordinates(*slot)?;
+            out.push(&format!("({row}, {column}): ["))?;
+            for (j, (powers, coefficient)) in terms.iter().enumerate() {
+                if j != 0 {
+                    out.push(", ")?;
+                }
+                out.push(&format!("({coefficient}, {powers:?})"))?;
+            }
+            out.push("]")?;
+        }
+        out.push("}")
+    }
+
     fn write_value(&mut self, out: &mut Text, ty: TypeId, value: &Value) -> Result<()> {
         match value {
             Value::GroupElement(i) => {
@@ -13913,25 +13992,33 @@ impl Model {
                 self.write_type(out, ty, 0)?;
                 out.push(&format!("{{{rows:?}}}"))
             }
+            Value::EAbTwDef(jet) => {
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                let mut first = true;
+                for (i, matrix) in jet.coefficients().iter().enumerate() {
+                    self.spend(1)?;
+                    if matrix.slots.is_empty() {
+                        continue;
+                    }
+                    if !first {
+                        out.push(", ")?;
+                    }
+                    first = false;
+                    out.push(&format!("a{}=", i + 1))?;
+                    let grade = jet.grade().hom_grade(i + 1, 1);
+                    let hom = morphisms::Hom::new(jet.object(), jet.object(), &grade)?;
+                    self.write_eab_tw_matrix(out, hom, matrix)?;
+                }
+                out.push("}")
+            }
             Value::EAbTwHom(matrix) => {
                 let Kind::EAbTwHom(grade) = self.kind(ty) else { unreachable!() };
                 let grade = grade.clone();
                 let (source, target) = self.eab_tw_hom_objects(&grade);
                 let hom = morphisms::Hom::new(&source, &target, &grade)?;
-                self.spend(matrix.cells())?;
                 self.write_type(out, ty, 0)?;
-                out.push("{")?;
-                for (i, (slot, terms)) in matrix.slots.iter().enumerate() {
-                    if i != 0 { out.push(", ")?; }
-                    let (row, column) = hom.coordinates(*slot)?;
-                    out.push(&format!("({row}, {column}): ["))?;
-                    for (j, (powers, coefficient)) in terms.iter().enumerate() {
-                        if j != 0 { out.push(", ")?; }
-                        out.push(&format!("({coefficient}, {powers:?})"))?;
-                    }
-                    out.push("]")?;
-                }
-                out.push("}")
+                self.write_eab_tw_matrix(out, hom, matrix)
             }
             Value::EAbTwCochain(cochain) => {
                 let original_slots = match self.kind(ty) {

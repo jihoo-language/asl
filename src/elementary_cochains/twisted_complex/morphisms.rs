@@ -4,6 +4,7 @@ pub(crate) mod fiber;
 pub(crate) mod morse;
 pub(crate) mod perturbation;
 pub(crate) mod morse_transfer;
+pub(crate) mod deformation;
 pub(crate) mod toda;
 
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ use crate::complex::MAX_PIVOT_CELLS;
 use crate::error::{Error, Result};
 use crate::integer_smith::tracked::{Adjacent, Class, TrackedHomology};
 use crate::model::{Model, MAX_SHOWN_BYTES};
+
 
 const NAME: &str = "elementary abelian twisted mapping complex";
 
@@ -770,8 +772,22 @@ impl Group {
     }
 
     pub(crate) fn project(&self, model: &mut Model, matrix: &Cochain) -> Result<Class> {
-        let vector = self.current.coordinates(model, matrix, self.cells())?;
-        self.smith.project(model, &vector)
+        self.project_difference(model, matrix, &Cochain::default(), 0)
+    }
+
+    pub(crate) fn project_difference(
+        &self,
+        model: &mut Model,
+        left: &Cochain,
+        right: &Cochain,
+        retained: usize,
+    ) -> Result<Class> {
+        let retained = self.cells() + retained + left.cells() + right.cells();
+        let left = self.current.coordinates(model, left, retained)?;
+        let right = self
+            .current
+            .coordinates(model, right, retained + 6 * left.len())?;
+        self.smith.quotient_difference(model, &left, &right)
     }
 
     pub(crate) fn differential(&self, model: &mut Model, matrix: &Cochain) -> Result<Cochain> {
@@ -796,19 +812,31 @@ impl Group {
     }
 
     pub(crate) fn primitive(&self, model: &mut Model, boundary: &Cochain) -> Result<Cochain> {
+        self.primitive_difference(model, boundary, &Cochain::default(), 0)
+    }
+
+    pub(crate) fn primitive_difference(
+        &self,
+        model: &mut Model,
+        left: &Cochain,
+        right: &Cochain,
+        retained: usize,
+    ) -> Result<Cochain> {
         let previous = self.grade.previous()?;
-        let coordinates = self.current.coordinates(model, boundary, self.cells())?;
-        let lift = self.smith.primitive(model, &coordinates)?;
-        let retained = self.cells() + boundary.cells();
+        let retained = self.cells() + retained + left.cells() + right.cells();
+        let left_coordinates = self.current.coordinates(model, left, retained)?;
+        let right_coordinates =
+            self.current
+                .coordinates(model, right, retained + 6 * left_coordinates.len())?;
+        check_storage(retained + 6 * (left_coordinates.len() + right_coordinates.len()))?;
+        let lift = self
+            .smith
+            .primitive_difference(model, &left_coordinates, &right_coordinates)?;
         let value = self
             .previous
             .cochain(model, &lift, retained, self.hom().width())?;
         let hom = Hom::new(&self.source, &self.target, &previous)?;
-        if !hom
-            .differential_retained(model, &value, retained)?
-            .compare(model, boundary)?
-            .is_eq()
-        {
+        if !hom.differential_equals_difference(model, &value, (left, right), retained)? {
             return Err(invalid("mapping primitive did not verify"));
         }
         Ok(value)

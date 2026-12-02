@@ -175,31 +175,6 @@ fn bracket_cycle(
     sums.finish(model)
 }
 
-fn signed_difference(
-    model: &mut Model,
-    first: &Cochain,
-    second: &Cochain,
-    retained: usize,
-) -> Result<Cochain> {
-    let mut sums = Accumulators::new(retained + first.cells() + second.cells())?;
-    for (matrix, negative) in [(first, false), (second, true)] {
-        for (slot, terms) in &matrix.slots {
-            sums.update(*slot, |sum| {
-                for (powers, coefficient) in terms.iter() {
-                    let value = Wide::from_i128(*coefficient);
-                    sum.insert(
-                        model,
-                        powers.clone(),
-                        if negative { value.negate() } else { value },
-                    )?;
-                }
-                Ok(())
-            })?;
-        }
-    }
-    sums.finish(model)
-}
-
 fn relation(torsion: &[i128], free: usize, index: usize) -> Vector {
     Vector::from([(free + index, torsion[index])])
 }
@@ -373,26 +348,16 @@ impl<'a> Bracket<'a> {
             return Err(identity("adjusted closed cochain represents the candidate"));
         }
         let representative = self.target.representative(model, candidate)?;
-        let boundary = signed_difference(
-            model,
-            &z,
-            &representative,
-            self.quotient.cells + u.cells() + v.cells(),
-        )?;
-        let w = if boundary.slots.is_empty() {
+        let w = if z.compare(model, &representative)?.is_eq() {
             Cochain::default()
         } else {
-            self.target.primitive(model, &boundary)?
+            self.target.primitive_difference(
+                model,
+                &z,
+                &representative,
+                self.quotient.cells + u.cells() + v.cells(),
+            )?
         };
-        if !boundary.slots.is_empty() {
-            let grade = self.target.grade().previous()?;
-            let hom = Hom::new(&self.target.source, &self.target.target, &grade)?;
-            if hom.differential(model, &w)? != boundary {
-                return Err(identity(
-                    "D(w) equals the adjusted bracket minus the candidate representative",
-                ));
-            }
-        }
         Ok(Certificate::Member { u, v, z, w })
     }
 
@@ -838,9 +803,11 @@ mod tests {
         let c = Grade { degree: 2, ..c };
         assert!(grades([&a, &b, &c]).is_err());
         let extreme = Cochain::in_slot(0, [(vec![].into(), i128::MIN)].into());
-        assert!(ok(signed_difference(&mut model, &extreme, &extreme, 0))
-            .slots
-            .is_empty());
+        assert!(ok(super::super::signed_sum_is_zero(
+            &mut model,
+            &[(&extreme, false), (&extreme, true)],
+            0,
+        )));
     }
     #[test]
     fn genuinely_out_of_range_affine_weights_return_a_checked_error() {

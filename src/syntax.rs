@@ -317,6 +317,7 @@ pub(crate) enum TypeForm {
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwDef(Label, usize, usize),
     EAbTwHom(Box<EAbTwHomSpec>, bool),
     EAbTwSlice(Box<EAbTwSliceSpec>, bool),
     EAbTwPage(Box<EAbTwPageSpec>),
@@ -1601,6 +1602,46 @@ pub(crate) struct TwistedOctahedronSpec {
     pub(crate) second: Label,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefOp {
+    Coeff(usize),
+    Truncate(usize),
+    Obstruction,
+    Class,
+    Primitive,
+    Lift,
+}
+
+impl EAbTwDefOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Coeff(_) => "eabTwDefCoeff",
+            Self::Truncate(_) => "eabTwDefTruncate",
+            Self::Obstruction => "eabTwDefObstruction",
+            Self::Class => "eabTwDefClass",
+            Self::Primitive => "eabTwDefPrimitive",
+            Self::Lift => "eabTwDefLift",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwDefPair {
+    Extend,
+    Difference,
+    Gauge,
+}
+
+impl EAbTwDefPair {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Extend => "eabTwDefExtend",
+            Self::Difference => "eabTwDefDifference",
+            Self::Gauge => "eabTwDefGauge",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     EAbTwPerturbationMap(
         crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow,
@@ -1880,6 +1921,9 @@ pub(crate) enum ExprForm {
     EAbTwHomId(Label),
     EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwDef(Label, usize, Vec<ParsedExpr>),
+    EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
+    EAbTwDefBinary(EAbTwDefPair, Box<[ParsedExpr; 2]>),
     EAbTwTodaBase(Box<[ParsedExpr; 3]>),
     EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
     EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
@@ -2233,6 +2277,8 @@ pub(crate) enum StatementForm {
     EAbTwTopProfile(Box<EAbTwSpec>),
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
+    EAbTwDefNext(Box<ParsedExpr>),
+    EAbTwDefModel(Label, Box<ParsedExpr>),
     EAbTwTodaData(Box<[ParsedExpr; 3]>),
     EAbTwTodaWitness(Box<[ParsedExpr; 4]>),
     EAbTwExtDims(Box<EAbTwHomSpec>),
@@ -16395,6 +16441,15 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
             }
+            Token::Word("eabTwDefNext") => {
+                self.advance()?;
+                StatementForm::EAbTwDefNext(Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwDefModel") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwDefModel(name, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwTodaData") => {
                 self.advance()?;
                 StatementForm::EAbTwTodaData(Box::new(self.paren_arguments(0)?))
@@ -21443,6 +21498,13 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             let spec = EAbTwSliceSpec { name: filter, level, degree, twist };
             return ty(span, TypeForm::EAbTwSlice(Box::new(spec), name.text == "EAbTwSliceH"), 0);
+        }
+        if name.text == "EAbTwDef" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let (character, order) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwDef(object, character, order), 0);
         }
         if matches!(name.text.as_str(), "EAbTwHom" | "EAbTwExt") && self.eat(Token::LParen)? {
             let spec = self.eab_tw_hom_spec()?;
@@ -27974,6 +28036,24 @@ impl<'src> Parser<'src> {
                     return self.eab_tw_expression(&name.text, span, nest);
                 }
                 if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
+                        "eabTwDef" | "eabTwDefCoeff" | "eabTwDefTruncate",
+                        Token::LBracket
+                    ) | (
+                        "eabTwDefObstruction"
+                            | "eabTwDefClass"
+                            | "eabTwDefPrimitive"
+                            | "eabTwDefLift"
+                            | "eabTwDefExtend"
+                            | "eabTwDefDifference"
+                            | "eabTwDefGauge",
+                        Token::LParen
+                    )
+                ) {
+                    return self.eab_tw_def_expression(&name.text, span, nest);
+                }
+                if matches!(
                     name.text.as_str(),
                     "eabTwTodaBase"
                         | "eabTwTodaContains"
@@ -30326,6 +30406,71 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let twist = self.number()?.0;
         Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_def_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwDefOp::{Class, Coeff, Lift, Obstruction, Primitive, Truncate};
+        let op = match name {
+            "eabTwDef" => {
+                self.expect(Token::LBracket)?;
+                let object = self.label()?;
+                self.expect(Token::Comma)?;
+                let (character, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let mut coefficients = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if coefficients.len() == crate::elementary_cochains::twisted_complex::morphisms::deformation::MAX_ORDER {
+                            return Err(Error::new(span, "deformation coefficient count exceeds the order limit"));
+                        }
+                        coefficients.push(self.expr(nest + 1)?);
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                let depth = coefficients
+                    .iter()
+                    .map(|input| input.depth + 1)
+                    .max()
+                    .unwrap_or(0);
+                return expr(
+                    span,
+                    ExprForm::EAbTwDef(object, character, coefficients),
+                    depth,
+                );
+            }
+            "eabTwDefCoeff" | "eabTwDefTruncate" => {
+                self.expect(Token::LBracket)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                if name == "eabTwDefCoeff" {
+                    Coeff(index)
+                } else {
+                    Truncate(index)
+                }
+            }
+            "eabTwDefObstruction" => Obstruction,
+            "eabTwDefClass" => Class,
+            "eabTwDefPrimitive" => Primitive,
+            "eabTwDefLift" => Lift,
+            _ => {
+                let op = match name {
+                    "eabTwDefExtend" => EAbTwDefPair::Extend,
+                    "eabTwDefDifference" => EAbTwDefPair::Difference,
+                    "eabTwDefGauge" => EAbTwDefPair::Gauge,
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                return expr(span, ExprForm::EAbTwDefBinary(op, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwDefUnary(op, Box::new(input)), depth)
     }
 
     fn eab_tw_toda_expression(

@@ -302,7 +302,7 @@ impl TrackedHomology {
         left: &Vector,
         right: &Vector,
     ) -> Result<bool> {
-        self.visit_quotient_difference(model, left, right, |_, _, value| Ok(value.is_zero()))
+        self.visit_quotient_difference(model, left, right, |_, _, value, _| Ok(value.is_zero()))
     }
 
     pub(crate) fn quotient_difference(
@@ -313,10 +313,10 @@ impl TrackedHomology {
     ) -> Result<Class> {
         let rank = self.incoming.factors.len();
         let mut result = Class::default();
-        self.visit_quotient_difference(model, left, right, |index, torsion, value| {
+        self.visit_quotient_difference(model, left, right, |index, torsion, value, live| {
             if !value.is_zero() {
                 let cells = 6 * (result.free.len() + result.torsion.len() + 1);
-                storage(self.cells + 6 * (left.len() + right.len() + 2 * self.kernel) + cells)?;
+                storage(live + cells)?;
                 let coefficient = value.signed().ok_or_else(arithmetic)?;
                 if torsion {
                     result
@@ -336,12 +336,12 @@ impl TrackedHomology {
         model: &mut Model,
         left: &Vector,
         right: &Vector,
-        mut visit: impl FnMut(usize, bool, Wide<9>) -> Result<bool>,
+        mut visit: impl FnMut(usize, bool, Wide<14>, usize) -> Result<bool>,
     ) -> Result<bool> {
         let message = format!("{} class requires a cycle", self.name);
-        let (left, right, _) = self.affine_coordinates(model, left, right, &message)?;
+        let (coordinates, live) = self.affine_coordinates(model, left, right, &message)?;
         for i in self.first_torsion..self.kernel {
-            let mut value = self.pair_difference(model, i, &left, &right)?;
+            let mut value = self.project_difference_row(model, i, &coordinates)?;
             let order = self.incoming.factors.get(i);
             if let Some(&order) = order {
                 let residue = if let Some(coefficient) = value.signed() {
@@ -359,7 +359,7 @@ impl TrackedHomology {
                 };
                 value = Wide::from_i128(residue);
             }
-            if !visit(i, order.is_some(), value)? {
+            if !visit(i, order.is_some(), value, live)? {
                 return Ok(false);
             }
         }
@@ -372,24 +372,44 @@ impl TrackedHomology {
         left: &Vector,
         right: &Vector,
         message: &str,
-    ) -> Result<(Vector, Vector, usize)> {
-        let live = self.cells + 6 * (left.len() + right.len() + 2 * self.kernel);
-        storage(live)?;
-        let left = kernel_coordinates(model, &self.outgoing, self.width, left, self.name, message)?;
-        let right =
-            kernel_coordinates(model, &self.outgoing, self.width, right, self.name, message)?;
-        Ok((left, right, live))
+    ) -> Result<(BTreeMap<usize, Wide<9>>, usize)> {
+        check_indices(left, self.width, self.name)?;
+        check_indices(right, self.width, self.name)?;
+        let retained = self.cells + 6 * (left.len() + right.len());
+        storage(retained)?;
+        let rank = self.outgoing.factors.len();
+        let mut coordinates = BTreeMap::new();
+        for i in 0..self.width {
+            let row = self.outgoing.columns.coordinate(i);
+            let value = dot_wide(model, row, left)?.add(dot_wide(model, row, right)?.negate())?;
+            if value.is_zero() {
+                continue;
+            }
+            if i < rank {
+                return Err(Error::plain(message));
+            }
+            storage(retained + 14 * (coordinates.len() + 1))?;
+            coordinates.insert(i - rank, value);
+        }
+        let live = retained + 14 * coordinates.len();
+        Ok((coordinates, live))
     }
 
-    fn pair_difference(
+    fn project_difference_row(
         &self,
         model: &mut Model,
         index: usize,
-        left: &Vector,
-        right: &Vector,
-    ) -> Result<Wide<9>> {
+        coordinates: &BTreeMap<usize, Wide<9>>,
+    ) -> Result<Wide<14>> {
         let row = self.incoming.rows.coordinate(index);
-        dot_wide(model, row, left)?.add(dot_wide(model, row, right)?.negate())
+        model.spend(1 + 14 * row.len() * (1 + coordinates.len().max(1).ilog2() as usize))?;
+        let mut value = Wide::from_i128(0);
+        for (&coordinate, &coefficient) in row {
+            if let Some(input) = coordinates.get(&coordinate) {
+                value = value.add(input.resize::<14>()?.multiply(coefficient)?)?;
+            }
+        }
+        Ok(value)
     }
 
     pub(crate) fn primitive_difference(
@@ -399,13 +419,12 @@ impl TrackedHomology {
         basepoint: &Vector,
     ) -> Result<Vector> {
         let message = format!("{} primitive requires a boundary", self.name);
-        let (candidate, basepoint, live) =
-            self.affine_coordinates(model, candidate, basepoint, &message)?;
-        // Pair both cycles in the same Smith frame. The difference may
-        // exceed i128 even when its exact quotient and chosen lift fit.
-        let mut weights = BTreeMap::<usize, Wide<13>>::new();
+        let (coordinates, live) = self.affine_coordinates(model, candidate, basepoint, &message)?;
+        // Top coefficients can have identical nonzero differentials. Their
+        // difference lies in the kernel and stays wide through exact division.
+        let mut weights = BTreeMap::<usize, Wide<19>>::new();
         for i in 0..self.kernel {
-            let value = self.pair_difference(model, i, &candidate, &basepoint)?;
+            let value = self.project_difference_row(model, i, &coordinates)?;
             if value.is_zero() {
                 continue;
             }
@@ -417,15 +436,15 @@ impl TrackedHomology {
             let multiple = value
                 .divide_exact(model, Wide::from_i128(*divisor))?
                 .ok_or_else(|| Error::plain(&message))?
-                .resize::<13>()?;
+                .resize::<19>()?;
             let column = self.incoming.columns.basis(i);
-            model.spend(1 + 13 * column.len() * (1 + weights.len().max(1).ilog2() as usize))?;
+            model.spend(1 + 19 * column.len() * (1 + weights.len().max(1).ilog2() as usize))?;
             for (&index, &coefficient) in column {
                 let term = multiple.multiply(coefficient)?;
                 let value = if let Some(previous) = weights.get(&index) {
                     previous.add(term)?
                 } else {
-                    storage(live + 14 * (weights.len() + 1))?;
+                    storage(live + 24 * (weights.len() + 1))?;
                     term
                 };
                 if value.is_zero() {
@@ -435,7 +454,7 @@ impl TrackedHomology {
                 }
             }
         }
-        storage(live + 20 * weights.len())?;
+        storage(live + 30 * weights.len())?;
         model.spend(weights.len())?;
         weights
             .into_iter()

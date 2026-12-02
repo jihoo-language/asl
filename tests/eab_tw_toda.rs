@@ -105,3 +105,31 @@ fn affine_certificates_keep_signed_endpoints_wide_until_after_smith_division() {
     assert!(output.contains("into Z/6, value 5"), "{output}");
     assert!(output.contains("into Z/6, value 3"), "{output}");
 }
+
+#[test]
+fn torsion_basepoint_has_a_small_null_homotopy_for_a_wide_difference() {
+    let modulus = 5_i128 << 124;
+    let f = i128::MAX - 3;
+    let source = format!(
+        r#"
+        eabTwisted U[]{{(1,0)}}{{}};
+        eabTwisted C[]{{(1,0),(0,0)}}{{(0,1,eabZTerm[[],0,4]{{}})}};
+        eabTwisted D[]{{(1,0),(0,0)}}{{(0,1,eabZTerm[[],0,{modulus}]{{}})}};
+        let f=eabTwExtClass(eabTwHomEntry[U,U,0,0,0,0](eabZTerm[[],0,{f}]{{}}));
+        let g=eabTwExtClass(eabTwHomEntry[U,C,0,0,0,0](eabZTerm[[],0,1]{{}}));
+        let h=eabTwExtClass(eabTwHomEntry[C,D,1,0,0,1](eabZTerm[[],0,1]{{}}));
+        let t=eabTwTodaBase(f,g,h);
+        assert eabTwTodaContains(f,g,h,t)==S.hi;
+        let w=eabTwTodaNull(f,g,h,t);
+        assert eabTwHomGet[1,0](w)==eabZTerm[[],0,-2]{{}};
+        eabTwTodaWitness(f,g,h,t);
+    "#
+    );
+    let output = stdout(interpret(&source));
+    assert!(output.contains("w [(1, [([], -2)])]"), "{output}");
+    let diagnostic = diagnostic(interpret(&format!("{source}\nshow eabTwHomD(w);")));
+    assert!(
+        diagnostic.contains("signed i128 range"),
+        "{diagnostic}"
+    );
+}
