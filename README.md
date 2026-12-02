@@ -4809,6 +4809,24 @@ $$ (\partial f)_m=\partial_{\mathrm{base}} f_m+\sum_{i=1}^m\bigl(b_i f_{m-i}-(-1
 
 `eabDefMulT(f)` and `eabDefMulT(x)` multiply cochains and classes by $t$. They retain the degree, toggle the character by $\zeta$, and discard powers beyond $N$. The example gives a two-term differential $6+t$ at order three. Its first mapping cohomology has order $1296$, $t[1]=-6[1]$, and the constant multiple $1296$ is filled by $216-36t+6t^2-t^3$. The example also covers mixed invariant factors for $6+2t$, a free summand for $2t$, and an odd-degree map at nonzero formal character. [Formal mapping example](examples/elementary-abelian-formal-hom.asl)
 
+#### Monomial bases for integral deformation jets
+
+`eabTwMonomialBase B{chi1,...,chis}{{m11,...,m1s},...};` declares a finite free augmented $\mathbb Z$-algebra. Its basis consists of the monomials $t^\beta$ dividing at least one displayed maximal monomial. The maxima form a distinct antichain. Multiplication adds exponents and is zero when the sum does not survive. The augmentation ideal is nilpotent. The zero-parameter base is written `eabTwMonomialBase Point{}{{}};`. Bases have at most 12 parameters, 128 maxima, and 512 monomials.
+
+`eabTwMonomialData[B];` lists the monomials in increasing total degree, then lexicographically by exponent vector. `eabTwMonomialProduct[B]{a1,...,as}{b1,...,bs};` computes the basis-monomial product. The character of $t^\beta$ is the XOR of the parameter characters with odd exponents.
+
+`EAbTwMultiDef(K,B)` is the type of deformation jets of `K` over this base. `eabTwMultiDef[K,B]{({a1,...,as},f),...}` evaluates the listed positive-monomial coefficients. Missing coefficients at surviving monomials are zero. Each coefficient is a degree-one signed mapping cochain with the character of its monomial. For every surviving positive exponent $\gamma$, ASL verifies
+
+$$\partial a_\gamma + \sum_{\substack{\beta+\delta=\gamma\\\beta,\delta\ne 0}} a_\beta a_\delta=0.$$
+
+The sum uses both orders of distinct exponents, with actual signed matrix composition. A failure names the first monomial and matrix entry with a nonzero curvature coefficient. Use `eabTwMultiCoeff{a1,...,as}(p)` for a coefficient, and `eabTwMultiRestrict[Bsub](p)` for a declared subshape with the same ordered parameters and characters. `eabTwMultiModel J(p);` declares an ordinary twisted complex on the monomial layers in reverse basis order. It copies the base differential and places each $a_\beta$ from layer $t^\alpha$ to $t^{\alpha+\beta}$ when the target survives. The model has the ordinary 64-summand limit.
+
+A border monomial is missing while all of its immediate coordinate predecessors survive. `eabTwMultiObstruction{g1,...,gs}(p)` returns its closed quadratic term, `eabTwMultiClass{g1,...,gs}(p)` gives the `EAbTwExt` class, and `eabTwMultiNext{g1,...,gs}(p);` reports a verified primitive or a detecting Smith coordinate. `eabTwMultiPrimitive{g1,...,gs}(p)` returns the cochain whose differential is the obstruction when the class vanishes. Declare a second base `Bnext` with precisely that one extra monomial. `eabTwMultiLift[Bnext]{g1,...,gs}(p)` adjoins a coefficient with differential equal to the negative obstruction, and `eabTwMultiExtend[Bnext]{g1,...,gs}(p,a)` checks and adjoins a supplied coefficient.
+
+`eabTwMultiSpecialize[zeta,N]{v1,...,vs}(p)` substitutes $t_j\mapsto v_j t$ over $\mathbb Z$ and returns a genuine order-$N$ `EAbTwDef`. Every active parameter has character `zeta`, and every monomial of degree at most $N$ involving only active parameters must survive in `B`. The substitution accumulates all scaled signed coefficients before checking their final `i128` range.
+
+The example exhibits two extendable axes with mixed quadratic obstruction $2b$ of order three in $\mathbb Z/6$. A different tangent coefficient produces an exact quadratic obstruction with a nonzero primitive, a cubic obstruction of order six at $(1,2)$, and zero obstruction at $(2,1)$. The example also verifies a signed Toeplitz realization with independently twisted parameters. [Monomial deformation jet example](examples/elementary-abelian-monomial-jets.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

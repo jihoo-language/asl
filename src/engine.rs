@@ -58,6 +58,7 @@ use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, m
 use morphisms::deformation::hom as def_hom;
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
+use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1124,6 +1125,9 @@ enum TypedForm {
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbTwGaugeTransport(crate::syntax::EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[TypedExpr]>),
     EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
+    EAbTwMultiDef(monomial::Grade, Vec<(monomial::Exponent, TypedExpr)>),
+    EAbTwMultiOp(Box<crate::syntax::EAbTwMultiOp>, Box<TypedExpr>),
+    EAbTwMultiExtend(Label, Vec<usize>, Box<[TypedExpr; 2]>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
     EAbDefSeries(def_hom::Grade, Vec<(usize, TypedExpr)>),
     EAbDefOperation(crate::syntax::EAbDefOp, def_hom::Grade, Box<TypedExpr>),
@@ -2566,6 +2570,47 @@ impl Engine {
                     Decision::Obstruction(detector) => detector.report(&mut self.model)?,
                 };
                 format!("eabTwGaugeWitness = {report}")
+            }
+            StatementForm::EAbTwMonomialBase(name, characters, maxima) => {
+                self.model
+                    .define_eab_tw_monomial(name, characters, maxima)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwMonomialData(name) => {
+                let shape = self.model.eab_tw_monomial(&name)?;
+                self.model.spend(shape.cells())?;
+                format!("eabTwMonomialData[{}] = {}", name.text, shape.report()?)
+            }
+            StatementForm::EAbTwMonomialProduct(name, first, second) => {
+                let shape = self.model.eab_tw_monomial(&name)?;
+                let product = shape.product(&mut self.model, &first, &second)?;
+                format!(
+                    "eabTwMonomialProduct[{}] = {}",
+                    name.text,
+                    product.map_or_else(|| "0".into(), |powers| format!("{powers:?}"))
+                )
+            }
+            StatementForm::EAbTwMultiNext(powers, input) => {
+                let (input, _) = self.checker().typed_multi_jet(*input, "eabTwMultiNext")?;
+                let jet = self.eval_multi_jet(&input)?;
+                jet.shape().check_border(&mut self.model, &powers)?;
+                let group = self.model.eab_tw_ext_group(&jet.grade().hom_grade(
+                    jet.shape(),
+                    &powers,
+                    2,
+                )?)?;
+                format!(
+                    "eabTwMultiNext = {}",
+                    jet.report(&mut self.model, &powers, &group)?
+                )
+            }
+            StatementForm::EAbTwMultiModel(name, input) => {
+                self.model.check_new_eab_twist(&name)?;
+                let (input, _) = self.checker().typed_multi_jet(*input, "eabTwMultiModel")?;
+                let jet = self.eval_multi_jet(&input)?;
+                let complex = jet.materialize(&mut self.model)?;
+                self.model.define_eab_twist(name, complex)?;
+                return Ok(None);
             }
             StatementForm::EAbTwDefNext(input) => {
                 let (input, _) = self.checker().typed_deformation(*input, "eabTwDefNext")?;
@@ -15332,6 +15377,74 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eval_multi_jet(&mut self, input: &TypedExpr) -> Result<Rc<monomial::Jet>> {
+        let Value::EAbTwMultiDef(jet) = self.eval(input)? else {
+            unreachable!()
+        };
+        Ok(jet)
+    }
+
+    fn eval_multi_operation(
+        &mut self,
+        op: &crate::syntax::EAbTwMultiOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwMultiOp::{
+            Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize,
+        };
+        let jet = self.eval_multi_jet(input)?;
+        let group = |model: &mut Model, powers: &[usize]| {
+            model.eab_tw_ext_group(&jet.grade().hom_grade(jet.shape(), powers, 2)?)
+        };
+        match op {
+            Coeff(powers) => Ok(Value::EAbTwHom(
+                jet.coefficient(powers)?.cloned().unwrap_or_default(),
+            )),
+            Restrict(base) => {
+                let shape = self.model.eab_tw_monomial(base)?;
+                let result = jet.restrict(&mut self.model, base.text.as_str().into(), shape)?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
+            Obstruction(powers) => Ok(Value::EAbTwHom(
+                jet.border_obstruction(&mut self.model, powers)?
+                    .persist(&mut self.model)?,
+            )),
+            Class(powers) => {
+                let group = group(&mut self.model, powers)?;
+                let class = jet.border_class(&mut self.model, powers, &group)?;
+                Ok(Value::EAbTwExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            Primitive(powers) => {
+                let group = group(&mut self.model, powers)?;
+                Ok(Value::EAbTwHom(
+                    jet.primitive(&mut self.model, powers, &group)?
+                        .persist(&mut self.model)?,
+                ))
+            }
+            Lift(base, powers) => {
+                let shape = self.model.eab_tw_monomial(base)?;
+                let group = group(&mut self.model, powers)?;
+                let result = jet.lift(
+                    &mut self.model,
+                    base.text.as_str().into(),
+                    shape,
+                    powers,
+                    &group,
+                )?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
+            Specialize(character, order, direction) => {
+                let result = jet.specialize(&mut self.model, *character, *order, direction)?;
+                self.model
+                    .allocate(result.coefficients().iter().map(|a| a.cells()).sum())?;
+                Ok(Value::EAbTwDef(result.persist(&mut self.model)?))
+            }
+        }
+    }
+
     fn eval_deformation(
         &mut self,
         input: &TypedExpr,
@@ -21877,6 +21990,43 @@ impl Engine {
             }
             TypedForm::EAbTwGaugeTransport(op, name, index, inputs) => self.eval_eab_tw_gauge_transport(*op, name.as_ref(), *index, inputs),
             TypedForm::EAbTwGauge(op, inputs) => self.eval_eab_tw_gauge(*op, inputs),
+            TypedForm::EAbTwMultiDef(grade, inputs) => {
+                let (complex, shape) = self.model.eab_tw_multi_objects(grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (powers, input) in inputs {
+                    let Value::EAbTwHom(matrix) = self.eval(input)? else {
+                        unreachable!()
+                    };
+                    coefficients.push((powers.clone(), matrix));
+                }
+                let jet = monomial::Jet::new(
+                    &mut self.model,
+                    complex,
+                    shape,
+                    grade.clone(),
+                    coefficients,
+                )?;
+                Ok(Value::EAbTwMultiDef(jet.persist(&mut self.model)?))
+            }
+            TypedForm::EAbTwMultiOp(operation, input) => {
+                self.eval_multi_operation(operation, input)
+            }
+            TypedForm::EAbTwMultiExtend(base, powers, inputs) => {
+                let [first, second] = inputs.as_ref();
+                let jet = self.eval_multi_jet(first)?;
+                let Value::EAbTwHom(coefficient) = self.eval(second)? else {
+                    unreachable!()
+                };
+                let shape = self.model.eab_tw_monomial(base)?;
+                let result = jet.extend(
+                    &mut self.model,
+                    base.text.as_str().into(),
+                    shape,
+                    powers,
+                    coefficient,
+                )?;
+                Ok(Value::EAbTwMultiDef(result.persist(&mut self.model)?))
+            }
             TypedForm::EAbTwDef(grade, inputs) => {
                 let complex = self.model.eab_tw_def_object(grade);
                 let mut coefficients = Vec::with_capacity(inputs.len());
@@ -24057,6 +24207,9 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwDefTransfer(..)
             | ExprForm::EAbTwGaugeTransport(..)
             | ExprForm::EAbTwGauge(..)
+            | ExprForm::EAbTwMultiDef(..)
+            | ExprForm::EAbTwMultiOp(..)
+            | ExprForm::EAbTwMultiExtend(..)
             | ExprForm::EAbTwDef(..)
             | ExprForm::EAbTwDefUnary(..)
             | ExprForm::EAbTwDefBinary(..)
@@ -24899,6 +25052,10 @@ impl Checker<'_> {
             TypeForm::EAbTwGauge(object, character, order) => {
                 let grade = self.model.eab_tw_def_grade(&object, character, order)?;
                 self.model.eab_tw_gauge_type(grade)
+            }
+            TypeForm::EAbTwMultiDef(object, base) => {
+                let grade = self.model.eab_tw_multi_grade(&object, &base)?;
+                self.model.eab_tw_multi_type(grade)
             }
             TypeForm::EAbTwDef(object, character, order) => {
                 let grade = self.model.eab_tw_def_grade(&object, character, order)?;
@@ -30401,6 +30558,79 @@ impl Checker<'_> {
         Ok(([f, g, h, candidate], grades))
     }
 
+    fn typed_multi_jet(
+        &mut self,
+        input: ParsedExpr,
+        name: &str,
+    ) -> Result<(TypedExpr, monomial::Grade)> {
+        let input = self.expr(input)?;
+        let Kind::EAbTwMultiDef(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, name, "an EAbTwMultiDef jet"));
+        };
+        Ok((input, grade.clone()))
+    }
+
+    fn multi_extension_type(
+        &mut self,
+        grade: &monomial::Grade,
+        shape: &monomial::Shape,
+        base: &Label,
+        powers: &[usize],
+    ) -> Result<TypeId> {
+        let larger = self.model.eab_tw_monomial(base)?;
+        shape.check_extension(self.model, &larger, powers)?;
+        self.model.eab_tw_multi_type(monomial::Grade {
+            base: base.text.as_str().into(),
+            ..grade.clone()
+        })
+    }
+
+    fn expr_multi_operation(
+        &mut self,
+        op: Box<crate::syntax::EAbTwMultiOp>,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwMultiOp::{
+            Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize,
+        };
+        let (input, grade) = self.typed_multi_jet(input, op.name())?;
+        let (complex, shape) = self.model.eab_tw_multi_objects(&grade);
+        let ty = match op.as_ref() {
+            Coeff(powers) => {
+                shape.positive_index(powers)?;
+                self.model
+                    .eab_tw_hom_type(grade.hom_grade(&shape, powers, 1)?, false)?
+            }
+            Obstruction(powers) | Class(powers) | Primitive(powers) => {
+                shape.check_border(self.model, powers)?;
+                let degree = if matches!(op.as_ref(), Primitive(_)) {
+                    1
+                } else {
+                    2
+                };
+                self.model.eab_tw_hom_type(
+                    grade.hom_grade(&shape, powers, degree)?,
+                    matches!(op.as_ref(), Class(_)),
+                )?
+            }
+            Lift(base, powers) => self.multi_extension_type(&grade, &shape, base, powers)?,
+            Restrict(base) => {
+                let smaller = self.model.eab_tw_monomial(base)?;
+                shape.check_subshape(self.model, &smaller)?;
+                self.model.eab_tw_multi_type(monomial::Grade {
+                    base: base.text.as_str().into(),
+                    ..grade
+                })?
+            }
+            Specialize(character, order, _) => {
+                let output =
+                    morphisms::deformation::Grade::new(grade.object, &complex, *character, *order)?;
+                self.model.eab_tw_def_type(output)?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwMultiOp(op, Box::new(input))))
+    }
+
     fn typed_deformation(
         &mut self,
         input: ParsedExpr,
@@ -30862,6 +31092,38 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::EAbTwGaugeTransport(op, name, index, inputs)))
             }
             ExprForm::EAbTwGauge(op, inputs) => self.expr_eab_tw_gauge(op, inputs),
+            ExprForm::EAbTwMultiDef(object, base, inputs) => {
+                let grade = self.model.eab_tw_multi_grade(&object, &base)?;
+                let (_, shape) = self.model.eab_tw_multi_objects(&grade);
+                let mut coefficients = Vec::with_capacity(inputs.len());
+                for (powers, input) in inputs {
+                    shape.positive_index(&powers)?;
+                    let input = self.expr(input)?;
+                    let expected = self
+                        .model
+                        .eab_tw_hom_type(grade.hom_grade(&shape, &powers, 1)?, false)?;
+                    self.require_type(expected, &input, "eabTwMultiDef coefficient")?;
+                    coefficients.push((powers.into(), input));
+                }
+                let ty = self.model.eab_tw_multi_type(grade.clone())?;
+                Ok((ty, TypedForm::EAbTwMultiDef(grade, coefficients)))
+            }
+            ExprForm::EAbTwMultiOp(op, input) => self.expr_multi_operation(op, *input),
+            ExprForm::EAbTwMultiExtend(base, powers, inputs) => {
+                let [first, second] = *inputs;
+                let (first, grade) = self.typed_multi_jet(first, "eabTwMultiExtend")?;
+                let (_, shape) = self.model.eab_tw_multi_objects(&grade);
+                let ty = self.multi_extension_type(&grade, &shape, &base, &powers)?;
+                let second = self.expr(second)?;
+                let expected = self
+                    .model
+                    .eab_tw_hom_type(grade.hom_grade(&shape, &powers, 1)?, false)?;
+                self.require_type(expected, &second, "eabTwMultiExtend coefficient")?;
+                Ok((
+                    ty,
+                    TypedForm::EAbTwMultiExtend(base, powers, Box::new([first, second])),
+                ))
+            }
             ExprForm::EAbTwDef(object, character, inputs) => {
                 let grade = self
                     .model

@@ -1,6 +1,7 @@
 //! Finite-order Maurer–Cartan jets in signed integral endomorphism complexes.
 
 pub(crate) mod hom;
+pub(crate) mod monomial;
 pub(crate) mod transfer;
 
 use std::cmp::Ordering;
@@ -412,88 +413,144 @@ impl Deformation {
     }
 
     pub(crate) fn materialize(&self, model: &mut Model) -> Result<Twist> {
-        let count = self.complex.summands().len();
-        if count == 0 {
-            return Twist::new(
-                model,
-                self.complex.indices().clone(),
-                Vec::new(),
-                Vec::new(),
-            );
-        }
         let layers = self.grade.order + 1;
-        if count * layers > super::super::MAX_SUMMANDS {
-            return Err(Error::plain(format!(
-                "deformation model has {} summands, above the twisted complex limit {}",
-                count * layers,
-                super::super::MAX_SUMMANDS
-            )));
-        }
-        model.spend(1 + count * layers)?;
-        let mut summands = Vec::with_capacity(count * layers);
-        for power in (0..layers).rev() {
-            summands.extend(
-                self.complex
-                    .summands()
-                    .iter()
-                    .map(|&(shift, eta)| (shift, eta ^ self.grade.character_at(power))),
-            );
-        }
-        let layout = Twist::layout(self.complex.indices().clone(), summands)?;
-        let mut entries = Vec::new();
-        let mut retained = self.cells + layout.cells();
-        let mut append = |model: &mut Model,
-                          row,
-                          column,
-                          grade: &eab::Grade,
-                          cochain: &eab::Support|
-         -> Result<()> {
-            if layout.entry_grade(row, column)? != *grade {
-                return Err(identity("Toeplitz entry type"));
-            }
-            model.spend(1 + eab::cells(cochain))?;
-            retained += 8 + eab::cells(cochain);
-            check_storage(retained)?;
-            entries.push(Entry {
-                row,
-                column,
-                grade: grade.clone(),
-                cochain: cochain.clone(),
-            });
-            Ok(())
-        };
-        for column_layer in 0..layers {
-            model.spend(1 + column_layer)?;
-            let column_offset = column_layer * count;
-            for entry in self.complex.entries() {
-                append(
-                    model,
-                    column_offset + entry.row,
-                    column_offset + entry.column,
-                    &entry.grade,
-                    &entry.cochain,
-                )?;
-            }
-            for (distance, cochain) in (1..=column_layer).zip(self.coefficients.iter()) {
-                if cochain.slots.is_empty() {
-                    continue;
-                }
-                let row_offset = (column_layer - distance) * count;
-                let grade = self.grade.hom_grade(distance, 1);
-                let hom = self.hom(&grade)?;
-                for (slot, support) in &cochain.slots {
-                    let (row, column) = hom.coordinates(*slot)?;
-                    append(
+        let mut realized = Toeplitz::new(model, &self.complex, layers, self.cells, |i| {
+            Ok(self.grade.character_at(layers - 1 - i))
+        })?;
+        if !self.complex.summands().is_empty() {
+            for column in 0..layers {
+                model.spend(1 + column)?;
+                realized.add_base(model, column)?;
+                for (distance, cochain) in (1..=column).zip(&self.coefficients) {
+                    if cochain.slots.is_empty() {
+                        continue;
+                    }
+                    let grade = self.grade.hom_grade(distance, 1);
+                    realized.add_block(
                         model,
-                        row_offset + row,
-                        column_offset + column,
-                        &hom.required_entry(row, column)?,
-                        support,
+                        column - distance,
+                        column,
+                        self.hom(&grade)?,
+                        cochain,
                     )?;
                 }
             }
         }
-        layout.with_entries(model, entries)
+        realized.finish(model)
+    }
+}
+
+struct Toeplitz<'a> {
+    complex: &'a Twist,
+    layout: Twist,
+    entries: Vec<Entry>,
+    retained: usize,
+    stride: usize,
+}
+
+impl<'a> Toeplitz<'a> {
+    fn new(
+        model: &mut Model,
+        complex: &'a Twist,
+        layers: usize,
+        retained: usize,
+        character: impl Fn(usize) -> Result<usize>,
+    ) -> Result<Self> {
+        let stride = complex.summands().len();
+        let count = stride * layers;
+        if count > super::super::MAX_SUMMANDS {
+            return Err(Error::plain(format!(
+                "deformation model has {count} summands, above the twisted complex limit {}",
+                super::super::MAX_SUMMANDS
+            )));
+        }
+        model.spend(1 + count)?;
+        let mut summands = Vec::with_capacity(count);
+        if stride != 0 {
+            for layer in 0..layers {
+                let mask = character(layer)?;
+                summands.extend(
+                    complex
+                        .summands()
+                        .iter()
+                        .map(|&(shift, eta)| (shift, eta ^ mask)),
+                );
+            }
+        }
+        let layout = Twist::layout(complex.indices().clone(), summands)?;
+        let retained = retained + layout.cells();
+        check_storage(retained)?;
+        Ok(Self {
+            complex,
+            layout,
+            entries: Vec::new(),
+            retained,
+            stride,
+        })
+    }
+
+    fn add_entry(
+        &mut self,
+        model: &mut Model,
+        row: usize,
+        column: usize,
+        grade: &eab::Grade,
+        cochain: &eab::Support,
+    ) -> Result<()> {
+        if self.layout.entry_grade(row, column)? != *grade {
+            return Err(identity("Toeplitz entry type"));
+        }
+        let cells = eab::cells(cochain);
+        model.spend(1 + cells)?;
+        self.retained += 8 + cells;
+        check_storage(self.retained)?;
+        self.entries.push(Entry {
+            row,
+            column,
+            grade: grade.clone(),
+            cochain: cochain.clone(),
+        });
+        Ok(())
+    }
+
+    fn add_base(&mut self, model: &mut Model, layer: usize) -> Result<()> {
+        let offset = self.stride * layer;
+        let complex = self.complex;
+        for entry in complex.entries() {
+            self.add_entry(
+                model,
+                offset + entry.row,
+                offset + entry.column,
+                &entry.grade,
+                &entry.cochain,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn add_block(
+        &mut self,
+        model: &mut Model,
+        row_layer: usize,
+        column_layer: usize,
+        hom: Hom<'_>,
+        matrix: &Cochain,
+    ) -> Result<()> {
+        for (slot, support) in &matrix.slots {
+            let (row, col) = hom.coordinates(*slot)?;
+            self.add_entry(
+                model,
+                row_layer * self.stride + row,
+                column_layer * self.stride + col,
+                &hom.required_entry(row, col)?,
+                support,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn finish(self, model: &mut Model) -> Result<Twist> {
+        self.layout.with_entries(model, self.entries)
     }
 }
 

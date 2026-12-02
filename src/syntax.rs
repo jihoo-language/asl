@@ -317,6 +317,7 @@ pub(crate) enum TypeForm {
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwMultiDef(Label, Label),
     EAbTwDef(Label, usize, usize),
     EAbTwGauge(Label, usize, usize),
     EAbTwHom(Box<EAbTwHomSpec>, bool),
@@ -1757,6 +1758,30 @@ impl EAbDefOp {
     }
 }
 
+pub(crate) enum EAbTwMultiOp {
+    Coeff(Vec<usize>),
+    Restrict(Label),
+    Obstruction(Vec<usize>),
+    Class(Vec<usize>),
+    Primitive(Vec<usize>),
+    Lift(Label, Vec<usize>),
+    Specialize(usize, usize, Vec<i128>),
+}
+
+impl EAbTwMultiOp {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Coeff(_) => "eabTwMultiCoeff",
+            Self::Restrict(_) => "eabTwMultiRestrict",
+            Self::Obstruction(_) => "eabTwMultiObstruction",
+            Self::Class(_) => "eabTwMultiClass",
+            Self::Primitive(_) => "eabTwMultiPrimitive",
+            Self::Lift(..) => "eabTwMultiLift",
+            Self::Specialize(..) => "eabTwMultiSpecialize",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     EAbTwPerturbationMap(
         crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow,
@@ -2043,6 +2068,9 @@ pub(crate) enum ExprForm {
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
     EAbTwGaugeTransport(EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[ParsedExpr]>),
     EAbTwGauge(EAbTwGaugeOp, Box<[ParsedExpr]>),
+    EAbTwMultiDef(Label, Label, Vec<(Vec<usize>, ParsedExpr)>),
+    EAbTwMultiOp(Box<EAbTwMultiOp>, Box<ParsedExpr>),
+    EAbTwMultiExtend(Label, Vec<usize>, Box<[ParsedExpr; 2]>),
     EAbTwDef(Label, usize, Vec<ParsedExpr>),
     EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
     EAbTwDefTransfer(EAbTwDefTransferOp, Label, Box<ParsedExpr>, Option<Box<ParsedExpr>>),
@@ -2403,6 +2431,11 @@ pub(crate) enum StatementForm {
     EAbTwDefTransferCompare(Label, Box<ParsedExpr>),
     EAbTwGaugeTransportWitness(EAbTwGaugeTransportOp, Option<Label>, Box<[ParsedExpr]>),
     EAbTwGaugeWitness(Box<[ParsedExpr; 2]>),
+    EAbTwMonomialBase(Label, Vec<usize>, Vec<Vec<usize>>),
+    EAbTwMonomialData(Label),
+    EAbTwMonomialProduct(Label, Vec<usize>, Vec<usize>),
+    EAbTwMultiNext(Vec<usize>, Box<ParsedExpr>),
+    EAbTwMultiModel(Label, Box<ParsedExpr>),
     EAbTwDefNext(Box<ParsedExpr>),
     EAbTwDefModel(Label, Box<ParsedExpr>),
     EAbTwTodaData(Box<[ParsedExpr; 3]>),
@@ -16594,6 +16627,53 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbTwGaugeWitness(Box::new(self.paren_pair(0)?))
             }
+            Token::Word("eabTwMonomialBase") => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_MAXIMA;
+                self.advance()?;
+                let name = self.label()?;
+                let characters = self.eab_tw_multi_exponent()?;
+                self.expect(Token::LBrace)?;
+                let mut maxima = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if maxima.len() == MAX_MAXIMA {
+                            return Err(Error::new(name.span, "too many maximal exponent vectors"));
+                        }
+                        maxima.push(self.eab_tw_multi_exponent()?);
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                StatementForm::EAbTwMonomialBase(name, characters, maxima)
+            }
+            Token::Word("eabTwMonomialData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwMonomialData(name)
+            }
+            Token::Word("eabTwMonomialProduct") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                let first = self.eab_tw_multi_exponent()?;
+                let second = self.eab_tw_multi_exponent()?;
+                StatementForm::EAbTwMonomialProduct(name, first, second)
+            }
+            Token::Word("eabTwMultiNext") => {
+                self.advance()?;
+                let powers = self.eab_tw_multi_exponent()?;
+                StatementForm::EAbTwMultiNext(powers, Box::new(self.paren_expr(0)?))
+            }
+            Token::Word("eabTwMultiModel") => {
+                self.advance()?;
+                let name = self.label()?;
+                StatementForm::EAbTwMultiModel(name, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwDefNext") => {
                 self.advance()?;
                 StatementForm::EAbTwDefNext(Box::new(self.paren_expr(0)?))
@@ -21676,6 +21756,13 @@ impl<'src> Parser<'src> {
             let (character, order) = self.bidegree()?;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbTwGauge(object, character, order), 0);
+        }
+        if name.text == "EAbTwMultiDef" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let base = self.label()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwMultiDef(object, base), 0);
         }
         if name.text == "EAbTwDef" && self.eat(Token::LParen)? {
             let object = self.label()?;
@@ -28249,6 +28336,25 @@ impl<'src> Parser<'src> {
                 if matches!(
                     (name.text.as_str(), self.token()),
                     (
+                        "eabTwMultiDef"
+                            | "eabTwMultiRestrict"
+                            | "eabTwMultiLift"
+                            | "eabTwMultiExtend"
+                            | "eabTwMultiSpecialize",
+                        Token::LBracket
+                    ) | (
+                        "eabTwMultiCoeff"
+                            | "eabTwMultiObstruction"
+                            | "eabTwMultiClass"
+                            | "eabTwMultiPrimitive",
+                        Token::LBrace
+                    )
+                ) {
+                    return self.eab_tw_multi_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    (
                         "eabTwDef" | "eabTwDefCoeff" | "eabTwDefTruncate",
                         Token::LBracket
                     ) | (
@@ -30799,6 +30905,101 @@ impl<'src> Parser<'src> {
         expr(
             span,
             ExprForm::EAbDefOperation(operation, Box::new(input)),
+            depth,
+        )
+    }
+
+    fn eab_tw_multi_exponent(&mut self) -> Result<Vec<usize>> {
+        self.expect(Token::LBrace)?;
+        self.unsigned_list(Token::RBrace)
+    }
+
+    fn eab_tw_multi_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        use EAbTwMultiOp::{Class, Coeff, Lift, Obstruction, Primitive, Restrict, Specialize};
+        let operation = match name {
+            "eabTwMultiDef" => {
+                self.expect(Token::LBracket)?;
+                let object = self.label()?;
+                self.expect(Token::Comma)?;
+                let base = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let mut coefficients = Vec::new();
+                if !self.eat(Token::RBrace)? {
+                    loop {
+                        if coefficients.len() == crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_MONOMIALS {
+                            return Err(Error::new(span, "too many multi-parameter coefficients"));
+                        }
+                        self.expect(Token::LParen)?;
+                        let powers = self.eab_tw_multi_exponent()?;
+                        self.expect(Token::Comma)?;
+                        let input = self.expr(nest + 1)?;
+                        self.expect(Token::RParen)?;
+                        coefficients.push((powers, input));
+                        if self.eat(Token::RBrace)? {
+                            break;
+                        }
+                        self.expect(Token::Comma)?;
+                    }
+                }
+                let depth = coefficients
+                    .iter()
+                    .map(|(_, input)| input.depth + 1)
+                    .max()
+                    .unwrap_or(0);
+                return expr(
+                    span,
+                    ExprForm::EAbTwMultiDef(object, base, coefficients),
+                    depth,
+                );
+            }
+            "eabTwMultiCoeff" => Coeff(self.eab_tw_multi_exponent()?),
+            "eabTwMultiObstruction" => Obstruction(self.eab_tw_multi_exponent()?),
+            "eabTwMultiClass" => Class(self.eab_tw_multi_exponent()?),
+            "eabTwMultiPrimitive" => Primitive(self.eab_tw_multi_exponent()?),
+            "eabTwMultiSpecialize" => {
+                self.expect(Token::LBracket)?;
+                let (character, order) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let direction = self.signed_list(
+                    Token::RBrace,
+                    "an integer direction coordinate",
+                    "direction coordinate",
+                )?;
+                Specialize(character, order, direction)
+            }
+            _ => {
+                self.expect(Token::LBracket)?;
+                let base = self.label()?;
+                self.expect(Token::RBracket)?;
+                match name {
+                    "eabTwMultiRestrict" => Restrict(base),
+                    "eabTwMultiLift" => Lift(base, self.eab_tw_multi_exponent()?),
+                    "eabTwMultiExtend" => {
+                        let powers = self.eab_tw_multi_exponent()?;
+                        let inputs = self.paren_pair(nest)?;
+                        let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                        return expr(
+                            span,
+                            ExprForm::EAbTwMultiExtend(base, powers, Box::new(inputs)),
+                            depth,
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbTwMultiOp(Box::new(operation), Box::new(input)),
             depth,
         )
     }

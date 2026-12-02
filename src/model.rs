@@ -46,6 +46,7 @@ use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use filtration::pages as tw_page;
 use dickson::margolis;
+use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
 use crate::hw_closed;
@@ -487,6 +488,7 @@ pub(crate) enum Kind {
     EAbTwCochain(twisted::Grade),
     EAbTwH(twisted::Grade),
     EAbTwGauge(morphisms::deformation::Grade),
+    EAbTwMultiDef(monomial::Grade),
     EAbTwDef(morphisms::deformation::Grade),
     EAbDefHom(def_hom::Grade),
     EAbDefExt(def_hom::Grade),
@@ -784,6 +786,7 @@ pub(crate) enum Value {
     EAbTwCochain(Rc<twisted::Cochain>),
     EAbTwH(Rc<eab::cohomology::Class>),
     EAbTwGauge(Rc<morphisms::gauge::Gauge>),
+    EAbTwMultiDef(Rc<monomial::Jet>),
     EAbTwDef(Rc<morphisms::deformation::Deformation>),
     EAbDefHom(Rc<def_hom::Series>),
     EAbDefExt(Rc<eab::cohomology::Class>),
@@ -880,6 +883,7 @@ pub(crate) struct Model {
     eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
     eab_tw_octahedra: HashMap<Rc<str>, Rc<octahedron::Octahedron>>,
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
+    eab_tw_monomial_bases: HashMap<Rc<str>, Rc<monomial::Shape>>,
     eab_tw_ext_groups: HashMap<morphisms::Grade, Rc<morphisms::Group>>,
     eab_def_objects: HashMap<Rc<str>, Rc<Deformation>>,
     eab_def_ext_groups: HashMap<def_hom::Grade, Rc<def_hom::Group>>,
@@ -1101,6 +1105,7 @@ impl Model {
             eab_tw_fibers: HashMap::new(),
             eab_tw_octahedra: HashMap::new(),
             eab_tw_groups: HashMap::new(),
+            eab_tw_monomial_bases: HashMap::new(),
             eab_tw_ext_groups: HashMap::new(),
             eab_def_objects: HashMap::new(),
             eab_def_ext_groups: HashMap::new(),
@@ -1954,6 +1959,74 @@ impl Model {
         Ok(group)
     }
 
+    pub(crate) fn define_eab_tw_monomial(
+        &mut self,
+        name: Label,
+        characters: Vec<usize>,
+        maxima: Vec<Vec<usize>>,
+    ) -> Result<()> {
+        if self.eab_tw_monomial_bases.contains_key(name.text.as_str()) {
+            return Err(Error::new(
+                name.span,
+                format!("monomial base '{}' is already defined", name.text),
+            ));
+        }
+        let shape = monomial::Shape::new(
+            self,
+            characters,
+            maxima.into_iter().map(Into::into).collect(),
+        )?;
+        self.allocate(shape.cells())?;
+        self.eab_tw_monomial_bases
+            .insert(name.text.into(), Rc::new(shape));
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_monomial(&self, name: &Label) -> Result<Rc<monomial::Shape>> {
+        self.eab_tw_monomial_bases
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| Error::new(name.span, format!("unknown monomial base '{}'", name.text)))
+    }
+
+    pub(crate) fn eab_tw_multi_grade(
+        &self,
+        object: &Label,
+        base: &Label,
+    ) -> Result<monomial::Grade> {
+        let complex = self.eab_twist(object)?;
+        self.eab_tw_monomial(base)?.check_object(&complex)?;
+        Ok(monomial::Grade {
+            object: object.text.as_str().into(),
+            base: base.text.as_str().into(),
+        })
+    }
+
+    pub(crate) fn eab_tw_multi_objects(
+        &self,
+        grade: &monomial::Grade,
+    ) -> (Rc<twisted::Twist>, Rc<monomial::Shape>) {
+        (
+            self.eab_twists[grade.object.as_ref()].clone(),
+            self.eab_tw_monomial_bases[grade.base.as_ref()].clone(),
+        )
+    }
+
+    pub(crate) fn eab_tw_multi_type(&mut self, grade: monomial::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbTwMultiDef(grade), 0)
+    }
+
+    fn eab_tw_multi_is_singleton(&self, grade: &monomial::Grade) -> bool {
+        let (_, shape) = self.eab_tw_multi_objects(grade);
+        shape.monomials().len() == 1
+            || self.eab_tw_hom_is_zero(&morphisms::Grade {
+                source: grade.object.clone(),
+                target: grade.object.clone(),
+                degree: 1,
+                twist: 0,
+            })
+    }
+
     pub(crate) fn eab_tw_def_grade(
         &self,
         object: &Label,
@@ -2729,6 +2802,8 @@ impl Model {
             Kind::EAbTwCochain(..) | Kind::EAbTwH(..) => usize::MAX,
             Kind::EAbTwGauge(ref grade) if grade.order == 0 => 1,
             Kind::EAbTwGauge(..) => usize::MAX,
+            Kind::EAbTwMultiDef(ref grade) if self.eab_tw_multi_is_singleton(grade) => 1,
+            Kind::EAbTwMultiDef(..) => usize::MAX,
             Kind::EAbTwDef(ref grade) if grade.is_singleton(&self.eab_tw_def_object(grade)) => 1,
             Kind::EAbTwDef(..) => usize::MAX,
             Kind::EAbTwHom(ref grade) if self.eab_tw_hom_is_zero(grade) => 1,
@@ -3093,6 +3168,7 @@ impl Model {
                 | Kind::RVPoly(..)
                 | Kind::EAbTwCochain(..)
                 | Kind::EAbTwH(..)
+                | Kind::EAbTwMultiDef(..)
                 | Kind::EAbTwDef(..)
                 | Kind::EAbDefHom(..)
                 | Kind::EAbDefExt(..)
@@ -9756,6 +9832,7 @@ impl Model {
             | Kind::RVPoly(..)
             | Kind::EAbTwCochain(..)
             | Kind::EAbTwH(..)
+            | Kind::EAbTwMultiDef(..)
             | Kind::EAbTwDef(..)
             | Kind::EAbDefHom(..)
             | Kind::EAbDefExt(..)
@@ -10201,6 +10278,9 @@ impl Model {
             Kind::EAbTwGauge(grade) => out.push(&format!(
                 "EAbTwGauge({}, {}, {})", grade.object, grade.character, grade.order
             )),
+            Kind::EAbTwMultiDef(grade) => {
+                out.push(&format!("EAbTwMultiDef({}, {})", grade.object, grade.base))
+            }
             Kind::EAbTwDef(grade) => out.push(&format!(
                 "EAbTwDef({}, {}, {})",
                 grade.object, grade.character, grade.order
@@ -10837,6 +10917,9 @@ impl Model {
             (Value::EAbDefHom(left), Value::EAbDefHom(right)) => {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
+            (Value::EAbTwMultiDef(left), Value::EAbTwMultiDef(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
+            }
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
@@ -11346,6 +11429,7 @@ impl Model {
             }
             (Value::EAbTwGauge(left), Value::EAbTwGauge(right)) => left.compare(self, right),
             (Value::EAbDefHom(left), Value::EAbDefHom(right)) => left.compare(self, right),
+            (Value::EAbTwMultiDef(left), Value::EAbTwMultiDef(right)) => left.compare(self, right),
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => left.compare(self, right),
             (Value::EAbTwCochain(left), Value::EAbTwCochain(right))
             | (Value::EAbTwHom(left), Value::EAbTwHom(right)) => {
@@ -12819,6 +12903,15 @@ impl Model {
                     let gauge = morphisms::gauge::Gauge::identity(self, jet)?;
                     vec![Value::EAbTwGauge(gauge.persist(self)?)]
                 }
+                Kind::EAbTwMultiDef(ref grade) => {
+                    let grade = grade.clone();
+                    if !self.eab_tw_multi_is_singleton(&grade) {
+                        return Err(Error::plain("multi-parameter jets with potentially nonzero integral coefficients cannot be enumerated"));
+                    }
+                    let (complex, shape) = self.eab_tw_multi_objects(&grade);
+                    let jet = monomial::Jet::new(self, complex, shape, grade, Vec::new())?;
+                    vec![Value::EAbTwMultiDef(jet.persist(self)?)]
+                }
                 Kind::EAbTwDef(ref grade) => {
                     let grade = grade.clone();
                     let complex = self.eab_tw_def_object(&grade);
@@ -14203,6 +14296,22 @@ impl Model {
                     out.push(&format!("t^{exponent}="))?;
                     let coefficient = formal.coefficient_grade(*exponent)?;
                     let hom = morphisms::Hom::new(source.object(), target.object(), &coefficient)?;
+                    self.write_eab_tw_matrix(out, hom, matrix)?;
+                }
+                out.push("}")
+            }
+            Value::EAbTwMultiDef(jet) => {
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                for (position, (&index, matrix)) in jet.coefficients().iter().enumerate() {
+                    if position != 0 {
+                        out.push(", ")?;
+                    }
+                    let powers = &jet.shape().monomials()[index];
+                    self.spend(1 + powers.len())?;
+                    out.push(&format!("a{powers:?}="))?;
+                    let grade = jet.grade().hom_grade(jet.shape(), powers, 1)?;
+                    let hom = morphisms::Hom::new(jet.object(), jet.object(), &grade)?;
                     self.write_eab_tw_matrix(out, hom, matrix)?;
                 }
                 out.push("}")
