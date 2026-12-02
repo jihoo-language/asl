@@ -1,4 +1,5 @@
 pub(crate) mod invariants;
+pub(crate) mod transfer;
 
 use super::{basis_workspace, cells, steenrod_action, Monomial, Polynomial};
 use crate::complex::MAX_PIVOT_CELLS;

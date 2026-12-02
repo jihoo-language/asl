@@ -6010,6 +6010,14 @@ impl Engine {
                     result.source, result.target, result.rank, result.kernel
                 )
             }
+            StatementForm::RvSingerData(selected, degree) => {
+                let selected = q_koszul::indices(&mut self.model, selected)?;
+                let result = rv_poly::hit::transfer::data(&mut self.model, selected.len(), degree)?;
+                format!(
+                    "rvSingerData[{selected:?},{degree}] = domain {}, image {}, kernel {}, Ext rank {}",
+                    result.domain, result.image, result.kernel, result.ext_rank
+                )
+            }
             StatementForm::JetDimension(spec) => {
                 let name = spec.chain.path.text.clone();
                 let grade = self.checker().jet_page_grade(spec)?;
@@ -24693,6 +24701,24 @@ impl Checker<'_> {
                     ty,
                     TypedForm::RvHitInvariantQ(selected.len(), degree, Box::new(input)),
                 ))
+            }
+            ExprForm::RvSinger(output, selected, degree, index) => {
+                use crate::syntax::SingerOutput;
+                use rv_poly::hit::transfer;
+
+                let width = q_koszul::indices(self.model, selected)?.len();
+                let (s, t) = transfer::bidegree(width, degree)?;
+                let (ty, value) = match output {
+                    SingerOutput::Cobar => (
+                        self.model.cobar_type(s, t)?,
+                        transfer::cobar(self.model, width, degree, index)?,
+                    ),
+                    SingerOutput::Ext => (
+                        self.model.ext_type(s, t)?,
+                        transfer::ext(self.model, width, degree, index)?,
+                    ),
+                };
+                Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::RvVanish(modulus, point, input) => {
                 let input = self.expr(*input)?;

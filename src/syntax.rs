@@ -526,6 +526,12 @@ pub(crate) enum HitOperation {
     Kameko,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerOutput {
+    Cobar,
+    Ext,
+}
+
 pub(crate) struct RvMatrixSpec {
     pub(crate) base: Box<ParsedType>,
     pub(crate) selected: Vec<usize>,
@@ -1135,6 +1141,7 @@ pub(crate) enum ExprForm {
     RvHit(HitOperation, Box<ParsedExpr>),
     RvHitInvariant(Vec<usize>, usize, usize),
     RvHitInvariantQ(Box<ParsedExpr>),
+    RvSinger(SingerOutput, Vec<usize>, usize, usize),
     RvVanish(usize, Vec<usize>, Box<ParsedExpr>),
     RvInMinors(RvMatrixSpec, usize, Box<ParsedExpr>),
     RvIdeal(RvIdealOp, Label, Box<ParsedExpr>),
@@ -1726,6 +1733,7 @@ pub(crate) enum StatementForm {
     RvHitInvariants(Vec<usize>, usize),
     RvHitInvariantKameko(Vec<usize>, usize),
     RvKamekoRank(Vec<usize>, usize),
+    RvSingerData(Vec<usize>, usize),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
     RvGauss(GaussOp, Label, Vec<usize>, ParsedExpr),
@@ -2344,6 +2352,16 @@ impl<'src> Parser<'src> {
     fn exponents(&mut self) -> Result<Vec<usize>> {
         self.expect(Token::LBracket)?;
         self.unsigned_list(Token::RBracket)
+    }
+
+    fn hit_basis_index(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let selected = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let degree = self.number()?.0;
+        self.expect(Token::Comma)?;
+        let index = self.number()?.0;
+        self.expect(Token::RBracket)?;
+        Ok((selected, degree, index))
     }
 
     fn unsigned_list(&mut self, closing: Token<'src>) -> Result<Vec<usize>> {
@@ -19072,7 +19090,7 @@ impl<'src> Parser<'src> {
                 StatementForm::RvBetti(grade)
             }
             Token::Word(
-                command @ ("rvHitDimension" | "rvKamekoRank" | "rvHitInvariants" | "rvHitInvariantKameko"),
+                command @ ("rvHitDimension" | "rvKamekoRank" | "rvHitInvariants" | "rvHitInvariantKameko" | "rvSingerData"),
             ) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -19085,6 +19103,7 @@ impl<'src> Parser<'src> {
                     "rvKamekoRank" => StatementForm::RvKamekoRank(indices, degree),
                     "rvHitInvariants" => StatementForm::RvHitInvariants(indices, degree),
                     "rvHitInvariantKameko" => StatementForm::RvHitInvariantKameko(indices, degree),
+                    "rvSingerData" => StatementForm::RvSingerData(indices, degree),
                     _ => unreachable!(),
                 }
             }
@@ -22368,18 +22387,24 @@ impl<'src> Parser<'src> {
                     );
                 }
                 if name.text == "rvHitInvariant" && self.eat(Token::LBracket)? {
-                    let selected = self.exponents()?;
-                    self.expect(Token::Comma)?;
-                    let degree = self.number()?.0;
-                    self.expect(Token::Comma)?;
-                    let index = self.number()?.0;
-                    self.expect(Token::RBracket)?;
+                    let (selected, degree, index) = self.hit_basis_index()?;
                     return expr(span, ExprForm::RvHitInvariant(selected, degree, index), 0);
                 }
                 if name.text == "rvHitInvariantQ" && self.token() == Token::LParen {
                     let input = self.paren_expr(nest)?;
                     let depth = input.depth + 1;
                     return expr(span, ExprForm::RvHitInvariantQ(Box::new(input)), depth);
+                }
+                if matches!(name.text.as_str(), "rvSingerCobar" | "rvSingerExt")
+                    && self.eat(Token::LBracket)?
+                {
+                    let output = if name.text == "rvSingerCobar" {
+                        SingerOutput::Cobar
+                    } else {
+                        SingerOutput::Ext
+                    };
+                    let (selected, degree, index) = self.hit_basis_index()?;
+                    return expr(span, ExprForm::RvSinger(output, selected, degree, index), 0);
                 }
                 if name.text == "rvVanish" && self.eat(Token::LBracket)? {
                     let (modulus, _) = self.number()?;
