@@ -317,6 +317,7 @@ pub(crate) enum TypeForm {
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwSlice(Box<EAbTwSliceSpec>, bool),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
     EAbSphere(ParsedSphereGrade, bool),
@@ -1103,6 +1104,13 @@ pub(crate) struct EAbTwSpec {
     pub(crate) twist: usize,
 }
 
+pub(crate) struct EAbTwSliceSpec {
+    pub(crate) name: Label,
+    pub(crate) level: usize,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
 pub(crate) struct EAbTwDeclaration {
     pub(crate) name: Label,
     pub(crate) indices: Vec<usize>,
@@ -1425,6 +1433,35 @@ impl SphereOperation {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTopOp {
+    Lift,
+    TotalLift,
+    Survives,
+    Project,
+    Representative,
+    Class,
+    Differential,
+    Component(usize),
+    Negate,
+}
+
+impl EAbTwTopOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Lift => "eabTwTopLift",
+            Self::TotalLift => "eabTwTotalLift",
+            Self::Survives => "eabTwTopSurvives",
+            Self::Project => "eabTwTopProject",
+            Self::Representative => "eabTwSliceRep",
+            Self::Class => "eabTwSliceClass",
+            Self::Differential => "eabTwSliceD",
+            Self::Component(_) => "eabTwSliceComponent",
+            Self::Negate => "neg",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
@@ -1691,6 +1728,7 @@ pub(crate) enum ExprForm {
     EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
     EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
     EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
+    EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -2023,6 +2061,9 @@ pub(crate) struct Statement {
 
 pub(crate) enum StatementForm {
     EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwFiltration(Label, Label, Vec<usize>),
+    EAbTwTopProfile(Box<EAbTwSpec>),
+    EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
     DicksonMargDims(Vec<usize>, usize, usize),
     DicksonMargWitness(usize, Box<ParsedExpr>),
@@ -16103,6 +16144,30 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbMapData(Box::new(spec))
             }
+            Token::Word("eabTwFiltration") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let complex = self.label()?;
+                self.expect(Token::RParen)?;
+                self.expect(Token::LBrace)?;
+                let levels = self.unsigned_list(Token::RBrace)?;
+                StatementForm::EAbTwFiltration(name, complex, levels)
+            }
+            Token::Word("eabTwTopProfile") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwTopProfile(spec)
+            }
+            Token::Word("eabTwTopWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwTopWitness(name, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwisted") => {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
@@ -21059,6 +21124,16 @@ impl<'src> Parser<'src> {
             let spec = Box::new(self.eab_bi_spec()?);
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbBi(spec, name.text == "EAbBiH"), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwSliceH" | "EAbTwSliceCochain") && self.eat(Token::LParen)? {
+            let filter = self.label()?;
+            self.expect(Token::Comma)?;
+            let (level, _) = self.number()?;
+            self.expect(Token::Comma)?;
+            let (degree, twist) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            let spec = EAbTwSliceSpec { name: filter, level, degree, twist };
+            return ty(span, TypeForm::EAbTwSlice(Box::new(spec), name.text == "EAbTwSliceH"), 0);
         }
         if matches!(name.text.as_str(), "EAbTwH" | "EAbTwCochain") && self.eat(Token::LParen)? {
             let spec = Box::new(self.eab_tw_spec()?);
@@ -27506,6 +27581,13 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_tw_expression(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwTopLift" | "eabTwTotalLift" | "eabTwTopSurvives" | "eabTwSliceComponent", Token::LBracket)
+                        | ("eabTwTopProject" | "eabTwSliceRep" | "eabTwSliceD" | "eabTwSliceClass", Token::LParen)
+                ) {
+                    return self.eab_tw_top_expression(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -29613,6 +29695,44 @@ impl<'src> Parser<'src> {
             ExprForm::EAbMapOperation(operation, inputs.into_boxed_slice()),
             depth,
         )
+    }
+
+    fn eab_tw_top_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwTopOp::*;
+        let mut filter = None;
+        let op = match name {
+            "eabTwTopLift" | "eabTwTopSurvives" | "eabTwTotalLift" => {
+                self.expect(Token::LBracket)?;
+                let label = self.label()?;
+                let level = if name == "eabTwTotalLift" {
+                    None
+                } else {
+                    self.expect(Token::Comma)?;
+                    Some(self.number()?.0)
+                };
+                self.expect(Token::RBracket)?;
+                filter = Some(Box::new((label, level)));
+                match name {
+                    "eabTwTopLift" => Lift,
+                    "eabTwTopSurvives" => Survives,
+                    _ => TotalLift,
+                }
+            }
+            "eabTwSliceComponent" => {
+                self.expect(Token::LBracket)?;
+                let (slot, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                Component(slot)
+            }
+            "eabTwTopProject" => Project,
+            "eabTwSliceRep" => Representative,
+            "eabTwSliceClass" => Class,
+            "eabTwSliceD" => Differential,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwTop(op, filter, Box::new(input)), depth)
     }
 
     fn eab_tw_spec(&mut self) -> Result<EAbTwSpec> {

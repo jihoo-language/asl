@@ -52,7 +52,7 @@ use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
-use crate::elementary_cochains::twisted_complex as twisted;
+use crate::elementary_cochains::twisted_complex::{self as twisted, filtration};
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
@@ -1086,6 +1086,7 @@ enum TypedForm {
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
     EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
+    EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
@@ -2460,6 +2461,26 @@ impl Engine {
                 } else {
                     format!("eabSphereDims[{parameters}] = {}", group.summary()?)
                 }
+            }
+            StatementForm::EAbTwFiltration(name, complex, levels) => {
+                self.model.define_eab_tw_filtration(name, complex, levels)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwTopProfile(spec) => {
+                let filtration = self.model.eab_tw_filtration(&spec.name)?;
+                let report = filtration.profile(&mut self.model, spec.degree, spec.twist)?;
+                format!("eabTwTopProfile[{}, {}, {}] ={report}", spec.name.text, spec.degree, spec.twist)
+            }
+            StatementForm::EAbTwTopWitness(name, input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwTopWitness requires an EAbH class"));
+                };
+                let grade = grade.clone();
+                let filtration = self.model.eab_tw_filtration(&name)?;
+                let Value::EAbH(value) = self.eval(&input)? else { unreachable!() };
+                let report = filtration.witness(&mut self.model, &grade, &value)?;
+                format!("eabTwTopWitness[{}] = {report}", name.text)
             }
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
@@ -15017,6 +15038,61 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eval_eab_tw_top(
+        &mut self, operation: crate::syntax::EAbTwTopOp, grade: &filtration::Grade, input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTopOp::*;
+        use eab::cohomology as h;
+
+        let filtration = self.model.eab_tw_filtration_for(grade);
+        let value = self.eval(input)?;
+        match (operation, value) {
+            (Lift | TotalLift | Survives, Value::EAbH(class)) => {
+                let target = filtration.top_degree(grade.degree, grade.twist)?;
+                if matches!(operation, Survives) {
+                    let survives = filtration.survives(&mut self.model, grade.level, &target, &class)?;
+                    return Ok(Value::Point(usize::from(survives)));
+                }
+                let lift = filtration.lift(&mut self.model, grade.level, &target, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, lift)?))
+            }
+            (Project, Value::EAbTwH(class)) => {
+                let value = filtration.project(&mut self.model, grade.level, grade.degree, grade.twist, &class)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, value)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Differential, Value::EAbTwCochain(cochain)) => {
+                let slice = filtration.slice(&mut self.model, grade.level)?;
+                let d = slice.twist().differential(&mut self.model, grade.degree, grade.twist, &cochain)?;
+                Ok(Value::EAbTwCochain(d.persist(&mut self.model)?))
+            }
+            (Component(slot), Value::EAbTwCochain(cochain)) => {
+                let slots = filtration.slots_at(grade.level)?;
+                let local = slots.binary_search(&slot).map_err(|_| Error::plain("summand is absent from the filtration slice"))?;
+                Ok(Value::EAbCochain(cochain.component(local)))
+            }
+            (Negate, Value::EAbTwCochain(cochain)) => {
+                let value = cochain.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_slice_group(grade)?;
+                let class = group.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_tw(
         &mut self,
         operation: crate::syntax::EAbTwOp,
@@ -15610,9 +15686,7 @@ impl Engine {
                         Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::EAbTwH(a), Value::EAbTwH(b)) => {
-                        let Kind::EAbTwH(grade) = self.model.kind(expr.ty) else { unreachable!() };
-                        let grade = grade.clone();
-                        let group = self.model.eab_tw_group(&grade)?;
+                        let group = self.model.eab_tw_class_group(expr.ty)?;
                         let value = group.add_classes(&mut self.model, &a, &b)?;
                         Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?))
                     }
@@ -20702,6 +20776,7 @@ impl Engine {
             TypedForm::EAbMapOperation(operation, inputs) => {
                 self.eval_eab_map_operation(*operation, inputs)
             }
+            TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
             TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
@@ -22828,6 +22903,7 @@ macro_rules! dickson_expression {
 macro_rules! eab_tw_expression {
     () => {
         ExprForm::EAbTwGenerator(..) | ExprForm::EAbTwEmbed(..) | ExprForm::EAbTwOperation(..)
+            | ExprForm::EAbTwTop(..)
     };
 }
 
@@ -23630,6 +23706,10 @@ impl Checker<'_> {
             TypeForm::EAbBi(spec, cohomology) => {
                 let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
                 self.model.eab_bi_type(grade, cohomology)
+            }
+            TypeForm::EAbTwSlice(spec, cohomology) => {
+                let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
+                self.model.eab_tw_slice_type(grade, cohomology)
             }
             TypeForm::EAbTw(spec, cohomology) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
@@ -24542,6 +24622,8 @@ impl Checker<'_> {
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
+                    Kind::EAbTwSliceCochain(..) => Value::EAbTwCochain(Rc::default()),
+                    Kind::EAbTwSliceH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
                     Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
@@ -28945,6 +29027,50 @@ impl Checker<'_> {
         }
     }
 
+    fn expr_eab_tw_top(
+        &mut self, operation: crate::syntax::EAbTwTopOp, filter: Option<Box<(Label, Option<usize>)>>, input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwTopOp::*;
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let grade = if let Some(filter) = filter {
+            let (label, level) = *filter;
+            let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                return Err(self.invalid_operand(&input, name, "an EAbH class"));
+            };
+            let filtration = self.model.eab_tw_filtration(&label)?;
+            let (degree, twist) = filtration.degree_for(grade)?;
+            self.model.eab_tw_slice_grade(&label, level.unwrap_or(filtration.bottom()), degree, twist)?
+        } else {
+            match (operation, self.model.kind(input.ty)) {
+                (Representative | Project, Kind::EAbTwSliceH(grade)) => grade.clone(),
+                (Differential | Class | Component(_), Kind::EAbTwSliceCochain(grade)) => grade.clone(),
+                (Representative | Project, _) => return Err(self.invalid_operand(&input, name, "an EAbTwSliceH class")),
+                _ => return Err(self.invalid_operand(&input, name, "an EAbTwSliceCochain cochain")),
+            }
+        };
+        let ty = match operation {
+            TotalLift => self.model.eab_tw_type(self.model.eab_tw_total_grade(&grade), true)?,
+            Lift | Class => self.model.eab_tw_slice_type(grade.clone(), true)?,
+            Survives => self.model.named("S").unwrap(),
+            Project => {
+                let filtration = self.model.eab_tw_filtration_for(&grade);
+                self.model.eab_h_type(filtration.top_degree(grade.degree, grade.twist)?)?
+            }
+            Representative => self.model.eab_tw_slice_type(grade.clone(), false)?,
+            Differential => self.model.eab_tw_slice_type(grade.next()?, false)?,
+            Component(slot) => {
+                let filtration = self.model.eab_tw_filtration_for(&grade);
+                let slice = filtration.slice(self.model, grade.level)?;
+                let local = slice.slots().binary_search(&slot).map_err(|_| Error::plain("summand is absent from the filtration slice"))?;
+                let output = slice.twist().required_component(grade.degree, grade.twist, local)?;
+                self.model.eab_cochain_type(output)?
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwTop(operation, grade, Box::new(input))))
+    }
+
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
@@ -28970,6 +29096,9 @@ impl Checker<'_> {
                 self.require_type(type_id, &input, "eabTwEmbed")?;
                 let ty = self.model.eab_tw_type(grade.clone(), false)?;
                 Ok((ty, TypedForm::EAbTwOperation(Embed(slot), grade, Box::new(input))))
+            }
+            ExprForm::EAbTwTop(operation, filter, input) => {
+                self.expr_eab_tw_top(operation, filter, *input)
             }
             ExprForm::EAbTwOperation(operation, input) => {
                 let input = self.expr(*input)?;
@@ -29025,6 +29154,11 @@ impl Checker<'_> {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbHOperation(
                         crate::syntax::EAbHUnary::Scale(-1), grade, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwSliceCochain(grade) | Kind::EAbTwSliceH(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwTop(
+                        crate::syntax::EAbTwTopOp::Negate, grade.clone(), Box::new(input),
                     )));
                 }
                 if let Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) = self.model.kind(input.ty) {
@@ -33612,6 +33746,8 @@ impl Checker<'_> {
                         | Kind::RVPoly(..)
                         | Kind::EAbTwCochain(..)
                         | Kind::EAbTwH(..)
+                        | Kind::EAbTwSliceCochain(..)
+                        | Kind::EAbTwSliceH(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)
                         | Kind::EAbSphereH(..)

@@ -4573,6 +4573,18 @@ The eight-summand example computes the mixed coefficient `8` on the rank-three c
 uses a nonclosed higher entry to fill repeated-sign curvature, and verifies a torsion witness of
 order three in a complex with different shifts. [Twisted complexes example](examples/elementary-abelian-twisted-complex.asl)
 
+### Integral top-edge survival in a twisted filtration
+
+`eabTwFiltration F(T){level0,...}` assigns one nonnegative level to each summand of a named `eabTwisted` complex. Levels refer to the original summand indices. There is one highest summand, and each nonzero off-diagonal entry must strictly lower the level. For a threshold `l`, the quotient retains exactly the summands with level at least `l`, together with the projected differential. Equivalent thresholds use the same slice type and its least retained level. The profile scans the actual distinct levels from the highest down.
+
+`eabTwTopProfile[F,q,alpha];` computes the image of each quotient's degree-`q`, twist-`alpha` cohomology in the top summand. If the highest summand has shift `s` and character `eta`, the target is `EAbH(I,q-s,alpha XOR eta)`. The calculation takes actual signed Smith representatives of the slice's generators and projects their top components. For a free target it reports the integer image index and successive index, with a free successive quotient when the image drops to zero. For an order-two target it gives the image rank and basis in the target's Smith coordinates, along with each successive rank drop. Both calculations retain the source coordinates that realize the image generators and verify the nested images.
+
+`eabTwTopLift[F,l](h)` uses the grade of a native top class `h` and returns an `EAbTwSliceH(F,l,q,alpha)` value when it admits a lift. `eabTwTopProject(x)` projects a slice class to its native top class. `eabTwTotalLift[F](h)` lifts in the complete twisted complex and returns a native `EAbTwH` value. The selected lifts use tracked Bézout combinations for a free target and sparse binary elimination for an order-two target. ASL verifies the projection of the actual signed representative.
+
+`eabTwTopSurvives[F,l](h)` returns `S.hi` when the top class lies in the image at that threshold. `eabTwTopWitness[F](h);` reports the first failure from the top, including a residue, a zero free image, or an annihilating binary functional that evaluates to one on `h`. `eabTwSliceRep(x)` gives the signed representative in `EAbTwSliceCochain(F,l,q,alpha)`. Use `eabTwSliceD`, `eabTwSliceClass`, and `eabTwSliceComponent[j]` to inspect its differential, class, and original summand `j`.
+
+The cube of three independent Euler lines with the popcount filtration gives successive images $\mathbb Z$, $2\mathbb Z$, $4\mathbb Z$, and $8\mathbb Z$ in degree zero and twist 7. The example checks the two failed lifts and the mixed native representative with coefficients $(1,2,2,4,2,4,4,8)$. It also computes an order-two top class that dies and a shifted unit edge that kills the free image. [Filtered Euler cube and top lifts](examples/elementary-abelian-twisted-filtration.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

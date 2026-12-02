@@ -13,6 +13,8 @@ use crate::model::{Model, MAX_SHOWN_BYTES};
 use crate::q_koszul::Indices;
 use crate::rv_poly::Monomial;
 
+pub(crate) mod filtration;
+
 const NAME: &str = "elementary abelian twisted complex";
 pub(crate) const MAX_SUMMANDS: usize = 64;
 pub(crate) const MAX_ENTRIES: usize = MAX_SUMMANDS * (MAX_SUMMANDS - 1) / 2;
