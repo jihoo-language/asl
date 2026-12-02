@@ -2510,6 +2510,29 @@ impl Engine {
                     format!("plumbTateZ[{parameters}] = {}", group.summary()?)
                 }
             }
+            StatementForm::PlumbTateLocalization(spec, index) => {
+                let plumbing = self.model.plumbing(&spec.name)?;
+                let localization = crate::plumbing::borel::tate::localization::compute(
+                    &mut self.model,
+                    &plumbing,
+                    &spec.characteristic,
+                    spec.copies,
+                    spec.height,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let report = localization.contract_report(&mut self.model, index)?;
+                    format!("plumbTateContract[{parameters},{index}] = {report}")
+                } else {
+                    let report = localization.summary(&mut self.model)?;
+                    format!("plumbTateLocalization[{parameters}] = {report}")
+                }
+            }
             StatementForm::PlumbJoinWitness {
                 name,
                 copies,

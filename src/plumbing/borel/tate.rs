@@ -11,6 +11,8 @@ use crate::integer_smith::{self, Vector};
 use crate::model::Model;
 use crate::plumbing::Plumbing;
 
+pub(crate) mod localization;
+
 pub(crate) struct Group {
     chains: Rc<OrientedChains>,
     homology: TrackedHomology,

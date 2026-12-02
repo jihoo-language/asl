@@ -1669,6 +1669,7 @@ pub(crate) enum StatementForm {
     PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
     PlumbBorelTransfer(Box<PlumbBorelSpec>, Option<usize>),
     PlumbTate(Box<PlumbBorelSpec<i128>>, Option<usize>),
+    PlumbTateLocalization(Box<PlumbBorelSpec<i128>>, Option<usize>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15675,6 +15676,11 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 let (spec, index) = self.plumbing_tate(name == "plumbTateWitness")?;
                 StatementForm::PlumbTate(Box::new(spec), index)
+            }
+            Token::Word(name @ ("plumbTateLocalization" | "plumbTateContract")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_tate(name == "plumbTateContract")?;
+                StatementForm::PlumbTateLocalization(Box::new(spec), index)
             }
             Token::Word("plumbJoinWitness") => {
                 self.advance()?;

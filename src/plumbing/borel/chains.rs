@@ -3,7 +3,7 @@ use crate::error::{Error, Result};
 use crate::integer_smith::{self, Vector};
 use crate::model::Model;
 use crate::plumbing::involution::{self, EquivariantChains};
-use crate::plumbing::persistence::Cube;
+use crate::plumbing::persistence::{Cube, CubicalComplex};
 use crate::plumbing::{join, Plumbing};
 
 // These indices agree with the underlying cubical or mixed-radix join basis.
@@ -49,6 +49,15 @@ pub(crate) fn sublevel_chains(
         return Err(Error::plain("plumbing join requires at least one copy"));
     }
     let (complex, reflection) = involution::cubical_sublevel(model, plumbing, k, height)?;
+    orient_sublevel(model, complex, reflection, copies)
+}
+
+pub(super) fn orient_sublevel(
+    model: &mut Model,
+    complex: CubicalComplex,
+    reflection: Vec<usize>,
+    copies: usize,
+) -> Result<OrientedChains> {
     let degrees = complex.cells.iter().map(Cube::degree).collect();
     let ordinary = EquivariantChains {
         degrees,

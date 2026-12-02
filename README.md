@@ -4327,6 +4327,16 @@ ASL computes the two adjacent signed incidence matrices using the parity of $n-q
 
 The fixed point and reflected interval give $\mathbb Z/2$ in odd total degrees with the trivial sign and in even total degrees with the sign twist. The finite free antipodal join of three copies of the two minima of `Ell` has integral Borel torsion in degree 1 and zero Tate homology in every degree. [Integral Tate example](examples/plumbing-tate.asl)
 
+### Constructive localization of integral Tate homology
+
+`plumbTateLocalization[P,m,h,n,eps]{k};` locates the unique base cube that the reflection sends to itself, when such a cube exists. This cube contains the geometric center. The fixed core $Y$ is the $m$-fold join of the cube and all its faces. The report gives the cube's index, anchor and direction mask, the ambient and core cell counts, and the number of free pairs of cells outside $Y$. When the sublevel contains no fixed cube the core is empty.
+
+In the quotient by the core, take the cell of least index in a free pair as $e$ and put $f=\varepsilon Je$ in the signed cellular basis. The horizontal contraction sends $e$ to zero and $f$ to $-(-1)^p e$ at resolution degree $p+1$. If $v$ is the signed vertical boundary of the quotient, ASL computes $K=s-svs+svsvs-\cdots$. Each successive term lowers the cellular dimension, so the series terminates. Writing $L$ for the boundary from the quotient's chosen cells into $Y$, the chain retraction and homotopy are $r(y,f)=y-LKf$ and $S(y,f)=(0,Kf)$. ASL verifies $dS+Sd=1-ir$, $ri=1$, and $rd=d_Yr$ on the cellular generators of both total parities.
+
+For a nonempty core, the summary reports the maps on the integral Smith generators for the retraction and for the cellular augmentation of $Y$ to a point. The augmentation sends every vertex to $1$. ASL checks that both maps are isomorphisms. An empty core gives rank zero. A nonempty core gives one copy of $\mathbb Z/2$ exactly when $(-1)^n\varepsilon=-1$.
+
+`plumbTateContract[P,m,h,n,eps,i]{k};` checks the identities at one ambient cell of index `i` and reports the chains $r(e_i)$ and $S(e_i)$. Each term is `(resolution degree, cell index, signed coefficient)`. The cell indices use the mixed-radix join coordinates from `plumbJoinWitness`. The perturbation depth is the highest nonzero power of $vs$ contributing to the homotopy, with zero depth for a zero homotopy. A defect bound of zero certifies the chain identities at the selected generator. The example includes a nonzero second-order perturbation term on a free antipodal join, a nonzero retraction from a free edge into the central vertex of a larger interval, and a fixed edge together with both faces. [Tate localization example](examples/plumbing-tate-localization.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
