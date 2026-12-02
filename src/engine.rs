@@ -2548,6 +2548,15 @@ impl Engine {
                 let octahedron = self.model.eab_tw_octahedron(&name)?;
                 format!("eabTwOctReport[{}] = {}", name.text, octahedron.report())
             }
+            StatementForm::EAbTwPerturbation(spec) => {
+                self.define_eab_tw_perturbation(*spec)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwPerturbationData(name) => {
+                let perturbation = self.model.eab_tw_perturbation(&name)?;
+                let report = perturbation.report(&mut self.model)?;
+                format!("eabTwPerturbData[{}] = {report}", name.text)
+            }
             StatementForm::EAbTwMorse(name, source, matching) => {
                 self.model.define_eab_tw_morse(name, source, &matching)?;
                 return Ok(None);
@@ -15281,6 +15290,60 @@ impl Engine {
         }
     }
 
+    fn define_eab_tw_perturbation(&mut self, spec: crate::syntax::TwistedPerturbationSpec) -> Result<()> {
+        use crate::elementary_cochains::twisted_complex::morphisms::perturbation::{Certificate, Perturbation};
+        use crate::syntax::{TwistedPerturbationCertificate, TwistedPerturbationSpec};
+
+        let TwistedPerturbationSpec { reduced, source, contraction, delta, certificate } = spec;
+        self.model.check_new_eab_tw_perturbation(&reduced, &source)?;
+        let input = self.model.eab_tw_contraction(&contraction)?;
+        let old = input.contraction();
+        let delta = self.checker().expr(delta)?;
+        let delta_grade = self.eab_tw_perturbation_grade(&delta, old.source_name(), 1, "perturbation")?;
+        let inverse;
+        let cert = match certificate {
+            TwistedPerturbationCertificate::Nilpotent(n) => Certificate::Nilpotent(n),
+            TwistedPerturbationCertificate::Inverse(expression) => {
+                let expression = self.checker().expr(expression)?;
+                let grade = self.eab_tw_perturbation_grade(&expression, old.source_name(), 0, "inverse")?;
+                let Value::EAbTwHom(matrix) = self.eval(&expression)? else { unreachable!() };
+                inverse = (grade, matrix);
+                Certificate::Inverse((&inverse.0, &inverse.1))
+            }
+        };
+        let Value::EAbTwHom(delta) = self.eval(&delta)? else { unreachable!() };
+        let data = Perturbation::build(
+            &mut self.model,
+            source.text.as_str().into(),
+            reduced.text.as_str().into(),
+            old,
+            (&delta_grade, &delta),
+            cert,
+        ).map_err(|error| error.at(reduced.span))?;
+        self.model.define_eab_tw_perturbation(reduced, &source, data)
+    }
+
+    fn eab_tw_perturbation_grade(
+        &self,
+        value: &TypedExpr,
+        source: &str,
+        degree: i128,
+        part: &str,
+    ) -> Result<morphisms::Grade> {
+        match self.model.kind(value.ty) {
+            Kind::EAbTwHom(grade)
+                if grade.source.as_ref() == source && grade.target.as_ref() == source
+                    && grade.degree == degree && grade.twist == 0 =>
+            {
+                Ok(grade.clone())
+            }
+            _ => Err(Error::new(
+                value.span,
+                format!("expected EAbTwHom({source}, {source}, {degree}, 0) for the {part}"),
+            )),
+        }
+    }
+
     fn define_eab_tw_octahedron(&mut self, spec: crate::syntax::TwistedOctahedronSpec) -> Result<()> {
         let crate::syntax::TwistedOctahedronSpec { name, composite, nested, first, second } = spec;
         self.model.check_new_eab_tw_octahedron(&name, &composite, &nested)?;
@@ -23508,6 +23571,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwOctMap(..)
             | ExprForm::EAbTwMorseTransfer(..)
+            | ExprForm::EAbTwPerturbationMap(..)
             | ExprForm::EAbTwMorseMap(..)
             | ExprForm::EAbTwFiberCanonical(..)
             | ExprForm::EAbTwFiberGauge(..)
@@ -29918,6 +29982,12 @@ impl Checker<'_> {
             }
             ExprForm::EAbTwMorseTransfer(coherence, reductions, inputs) => {
                 self.expr_eab_tw_morse_transfer(coherence, reductions, inputs)
+            }
+            ExprForm::EAbTwPerturbationMap(kind, name) => {
+                let perturbation = self.model.eab_tw_perturbation(&name)?;
+                let (grade, matrix) = perturbation.map(kind);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
             }
             ExprForm::EAbTwMorseMap(kind, name) => {
                 let morse = self.model.eab_tw_morse(&name)?;

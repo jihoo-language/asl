@@ -1580,6 +1580,19 @@ impl EAbTwTodaOp {
     }
 }
 
+pub(crate) enum TwistedPerturbationCertificate {
+    Nilpotent(usize),
+    Inverse(ParsedExpr),
+}
+
+pub(crate) struct TwistedPerturbationSpec {
+    pub(crate) reduced: Label,
+    pub(crate) source: Label,
+    pub(crate) contraction: Label,
+    pub(crate) delta: ParsedExpr,
+    pub(crate) certificate: TwistedPerturbationCertificate,
+}
+
 pub(crate) struct TwistedOctahedronSpec {
     pub(crate) name: Label,
     pub(crate) composite: Label,
@@ -1589,6 +1602,10 @@ pub(crate) struct TwistedOctahedronSpec {
 }
 
 pub(crate) enum ExprForm {
+    EAbTwPerturbationMap(
+        crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow,
+        Label,
+    ),
     EAbTwOctMap(crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron::Arrow, Label),
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
@@ -2203,6 +2220,8 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbTwPerturbation(Box<TwistedPerturbationSpec>),
+    EAbTwPerturbationData(Label),
     EAbTwOctahedron(Box<TwistedOctahedronSpec>),
     EAbTwOctReport(Label),
     EAbTwDefine(Box<EAbTwDeclaration>),
@@ -16415,6 +16434,19 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwOctReport(name)
             }
+            Token::Word(command @ ("eabTwPerturb" | "eabTwPerturbInverse")) => {
+                self.advance()?;
+                StatementForm::EAbTwPerturbation(Box::new(
+                    self.eab_tw_perturbation(command == "eabTwPerturbInverse")?,
+                ))
+            }
+            Token::Word("eabTwPerturbData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwPerturbationData(name)
+            }
             Token::Word("eabTwMorse") => {
                 self.advance()?;
                 let name = self.label()?;
@@ -27810,6 +27842,13 @@ impl<'src> Parser<'src> {
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::EAbTwMorseMap(kind, name), 0);
                 }
+                if let Some(kind) = eab_tw_perturbation_arrow(&name.text) {
+                    if self.eat(Token::LBracket)? {
+                        let name = self.label()?;
+                        self.expect(Token::RBracket)?;
+                        return expr(span, ExprForm::EAbTwPerturbationMap(kind, name), 0);
+                    }
+                }
                 if self.token() == Token::LParen {
                     use EAbTwHiddenOp as Hidden;
                     let operation = match name.text.as_str() {
@@ -30370,6 +30409,25 @@ impl<'src> Parser<'src> {
         expr(span, ExprForm::EAbTwHomUnary(operation, Box::new(input)), depth)
     }
 
+    fn eab_tw_perturbation(&mut self, supplied_inverse: bool) -> Result<TwistedPerturbationSpec> {
+        let reduced = self.label()?;
+        self.expect(Token::LBracket)?;
+        let source = self.label()?;
+        self.expect(Token::RBracket)?;
+        self.expect(Token::LParen)?;
+        let contraction = self.label()?;
+        self.expect(Token::Comma)?;
+        let delta = self.expr(0)?;
+        self.expect(Token::Comma)?;
+        let certificate = if supplied_inverse {
+            TwistedPerturbationCertificate::Inverse(self.expr(0)?)
+        } else {
+            TwistedPerturbationCertificate::Nilpotent(self.number()?.0)
+        };
+        self.expect(Token::RParen)?;
+        Ok(TwistedPerturbationSpec { reduced, source, contraction, delta, certificate })
+    }
+
     fn eab_tw_definition(&mut self) -> Result<EAbTwDeclaration> {
         use crate::elementary_cochains::twisted_complex::{MAX_ENTRIES, MAX_SUMMANDS};
         let name = self.label()?;
@@ -30981,6 +31039,21 @@ fn check_nesting(depth: usize, span: Span) -> Result<()> {
 fn ty(span: Span, kind: TypeForm, depth: usize) -> Result<ParsedType> {
     check_nesting(depth, span)?;
     Ok(ParsedType { span, kind, depth })
+}
+
+fn eab_tw_perturbation_arrow(
+    name: &str,
+) -> Option<crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow> {
+    use crate::elementary_cochains::twisted_complex::morphisms::perturbation::Arrow;
+    Some(match name {
+        "eabTwPerturbI" => Arrow::Inclusion,
+        "eabTwPerturbP" => Arrow::Projection,
+        "eabTwPerturbH" => Arrow::Homotopy,
+        "eabTwPerturbU" => Arrow::Inverse,
+        "eabTwPerturbT" => Arrow::Transfer,
+        "eabTwPerturbEpsilon" => Arrow::Correction,
+        _ => return None,
+    })
 }
 
 fn expr(span: Span, kind: ExprForm, depth: usize) -> Result<ParsedExpr> {

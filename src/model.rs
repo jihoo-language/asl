@@ -38,6 +38,7 @@ use crate::elliptic::{
 use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
+use crate::elementary_cochains::twisted_complex::morphisms::perturbation::{self, Perturbation};
 use crate::elementary_cochains::twisted_complex::morphisms::morse::Morse;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
@@ -865,6 +866,7 @@ pub(crate) struct Model {
     types: Vec<TypeInfo>,
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
+    eab_tw_perturbations: HashMap<Rc<str>, Rc<Perturbation>>,
     eab_tw_morses: HashMap<Rc<str>, Rc<Morse>>,
     eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
     eab_tw_octahedra: HashMap<Rc<str>, Rc<octahedron::Octahedron>>,
@@ -1083,6 +1085,7 @@ impl Model {
             types: Vec::new(),
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
+            eab_tw_perturbations: HashMap::new(),
             eab_tw_morses: HashMap::new(),
             eab_tw_fibers: HashMap::new(),
             eab_tw_octahedra: HashMap::new(),
@@ -1766,6 +1769,49 @@ impl Model {
         self.allocate(1 + complex.cells())?;
         self.eab_twists.insert(name.text.into(), Rc::new(complex));
         Ok(())
+    }
+
+    pub(crate) fn check_new_eab_tw_perturbation(&self, reduced: &Label, source: &Label) -> Result<()> {
+        if reduced.text == source.text {
+            return Err(Error::new(reduced.span, "perturbation requires two distinct fresh complex names"));
+        }
+        self.check_new_eab_twist(reduced)?;
+        self.check_new_eab_twist(source)
+    }
+
+    pub(crate) fn define_eab_tw_perturbation(
+        &mut self,
+        reduced: Label,
+        source: &Label,
+        data: Perturbation,
+    ) -> Result<()> {
+        self.check_new_eab_tw_perturbation(&reduced, source)?;
+        let carriers = data.carriers();
+        if carriers[0].0.as_ref() != reduced.text || carriers[1].0.as_ref() != source.text {
+            return Err(Error::new(reduced.span, "perturbation registration requires the checked complex names"));
+        }
+        self.allocate(data.registration_cells())?;
+        for (name, object) in carriers {
+            self.eab_twists.insert(name.clone(), object.clone());
+        }
+        self.eab_tw_perturbations.insert(reduced.text.into(), Rc::new(data));
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_perturbation(&self, name: &Label) -> Result<Rc<Perturbation>> {
+        self.eab_tw_perturbations.get(name.text.as_str()).cloned().ok_or_else(|| {
+            Error::new(name.span, format!("unknown perturbed contraction '{}'", name.text))
+        })
+    }
+
+    pub(crate) fn eab_tw_contraction(&self, name: &Label) -> Result<perturbation::Input> {
+        if let Some(value) = self.eab_tw_morses.get(name.text.as_str()) {
+            Ok(perturbation::Input::Morse(value.clone()))
+        } else if let Some(value) = self.eab_tw_perturbations.get(name.text.as_str()) {
+            Ok(perturbation::Input::Perturbation(value.clone()))
+        } else {
+            Err(Error::new(name.span, format!("unknown twisted contraction '{}'", name.text)))
+        }
     }
 
     pub(crate) fn define_eab_tw_morse(

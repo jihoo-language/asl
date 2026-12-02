@@ -4717,6 +4717,15 @@ For the rank-zero complex with differential `a ↦ 6b, c ↦ d`, matching `d ←
 
 The example has a contractible pair with filtration lag four. The projection and identity differ on $E_4$, and the raw antecedent in the $E_5$ certificate reaches its upper bound. A second map has odd total degree and yields raw values $6b'$ and $-6b'$ in the two differential orders. It also illustrates signed filtration shifts, character transport, and finite native lookup on $\mathbb Z/6$. [Filtered morphism example](examples/elementary-abelian-filtered-maps.asl)
 
+### Integral perturbation of a contraction
+
+`eabTwPerturb RNew[KNew](R,delta,N);` starts from the checked contraction of a Morse reduction named `R` or a previous perturbation. The cochain `delta` has type `EAbTwHom(K,K,1,0)` on its source `K`. ASL checks the Maurer–Cartan equation $\partial\delta+\delta^2=0$ and requires $N>0$ with $(H\delta)^N=0$. It computes $U=1-H\delta+(H\delta)^2-\cdots+(-H\delta)^{N-1}$. Use `eabTwPerturbInverse RNew[KNew](R,delta,U);` to supply a degree-zero untwisted inverse on `K`. Both products with $1+H\delta$ must equal the identity, and this form also applies when $H\delta$ is nonnilpotent.
+
+With $T=\delta U$ and $V=1-TH$, the correction on the old reduced complex is $\epsilon=PTI$. The new complexes have differentials $D_K+\delta$ and $D_R+\epsilon$. ASL checks the transferred Maurer–Cartan equation, combines the old and new entries, and topologically orders the surviving support by original slot index. A surviving cycle is reported in original slot coordinates. The same permutations transport the updated inclusion $UI$, projection $PV$, and homotopy $UH$. ASL checks that the inclusion and projection are closed and verifies the contraction identities on the new complexes, including $PI=1$, $IP+\partial H=1$, and $PH=HI=H^2=0$.
+
+`eabTwPerturbI[RNew]`, `eabTwPerturbP[RNew]`, and `eabTwPerturbH[RNew]` return the updated cochains between the new complexes. `eabTwPerturbU[RNew]`, `eabTwPerturbT[RNew]`, and `eabTwPerturbEpsilon[RNew]` return the inverse, transfer, and correction in their original complex grades. `eabTwPerturbData[RNew];` reports which certificate was checked and lists the original slot index of each new slot. The example gives a third-order correction of $30$, a nonnilpotent inverse yielding order $13$, an iterated correction yielding order $7$, and an ordered cup calculation with signed coefficients. [Integral perturbation example](examples/elementary-abelian-perturbation.asl)
+
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
