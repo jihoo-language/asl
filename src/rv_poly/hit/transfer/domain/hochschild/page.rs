@@ -6,6 +6,8 @@ use crate::linear::Basis;
 use crate::may::{FilteredComplex, FilteredPage};
 use crate::model::{Model, Value};
 
+pub(crate) mod tower;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {
     pub(crate) chain: ChainGrade,

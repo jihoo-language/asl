@@ -238,7 +238,7 @@ use crate::syntax::BarFamilySpec;
 use crate::syntax::MixedSpec;
 use crate::syntax::RvHHSpec;
 use crate::syntax::RvNCSpec;
-use crate::syntax::{SingerCupOp, SingerHochPageOp};
+use crate::syntax::{SingerCupOp, SingerHochPageOp, SingerHochTowerOp};
 use crate::syntax::{
     BinaryOp, BpExtOp, BpHeightOp, BpHeightSpec, BpRelOp, ClassForm, CyclicForm, Entries, ExprForm,
     JetHomSpec, JetOp, JetPageSpec, JetPathArg, Label, MapMaySpec, ParsedExpr, ParsedType, QSpec,
@@ -259,6 +259,7 @@ use crate::vbock;
 use crate::{bp, bp_classes, bp_ext, bp_polynomial::Polynomial as BpPolynomial, bp_rel};
 use crate::{mixed, mixed_page};
 use crate::{sheaf_serre, sheaf_stalk, sheaf_truncate};
+use hoch_page::tower as hoch_tower;
 use period::{amice, disc, mazur_tate};
 use singer_hoch::page as hoch_page;
 
@@ -1079,6 +1080,7 @@ enum TypedForm {
     SingerHochCup(SingerCupOp, Box<[TypedExpr; 2]>),
     SingerHHMasseyOrigin(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 3]>),
     SingerHHMasseyCandidate(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 4]>),
+    SingerHochTower(SingerHochTowerOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochTertiary(singer_hoch::Grade),
     SingerWindowOperation(SingerWindowOp, singer_relative::Grade, Box<TypedExpr>),
@@ -6098,6 +6100,20 @@ impl Engine {
                     .singer_quartic_candidate(*arguments, "singerQuarticWitness")?;
                 let witness = self.singer_quartic_selection(index, &candidate, &inputs)?;
                 format!("singerQuarticWitness = {}", witness.report())
+            }
+            StatementForm::SingerHochTowerData(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::SingerHochPage(grade) = *self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "singerHochTowerData requires a Singer Hochschild page class",
+                    ));
+                };
+                let Value::Class(support) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let data = hoch_tower::compute(&mut self.model, grade, &support)?;
+                format!("singerHochTowerData = {}", data.report())
             }
             StatementForm::SingerHochPageDims(grade) => {
                 let (dimension, rank) = hoch_page::dimensions(&mut self.model, grade)?;
@@ -14267,6 +14283,19 @@ impl Engine {
                 self.model.allocate(result.len())?;
                 Ok(Value::Class(result.into()))
             }
+            TypedForm::SingerHochTower(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let data = hoch_tower::compute(&mut self.model, *grade, &support)?;
+                let result = match operation {
+                    SingerHochTowerOp::Partial => data.partial,
+                    SingerHochTowerOp::Boundary => data.shell,
+                    SingerHochTowerOp::Witness => data.witness,
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
             TypedForm::SingerHochPageOperation(operation, grade, input) => {
                 let Value::Class(support) = self.eval(input)? else {
                     unreachable!()
@@ -21765,7 +21794,8 @@ macro_rules! adams_expression {
 
 macro_rules! singer_expression {
     () => {
-        ExprForm::SingerHochPageGenerator(..)
+        ExprForm::SingerHochTower(..)
+            | ExprForm::SingerHochPageGenerator(..)
             | ExprForm::SingerHochPageOperation(..)
             | ExprForm::SingerRelGenerator(..)
             | ExprForm::SingerWindowOperation(..)
@@ -26796,6 +26826,32 @@ impl Checker<'_> {
                     }
                 };
                 Ok((ty, TypedForm::SingerHochCup(operation, Box::new([left, right]))))
+            }
+            ExprForm::SingerHochTower(operation, input) => {
+                let input = self.expr(*input)?;
+                let Kind::SingerHochPage(grade) = *self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        operation.name(),
+                        "a Singer Hochschild page class",
+                    ));
+                };
+                let window = hoch_tower::window(grade)?;
+                let ty = match operation {
+                    SingerHochTowerOp::Partial => {
+                        self.model.singer_hoch_type(window.smaller(), true)?
+                    }
+                    SingerHochTowerOp::Boundary => {
+                        self.model.singer_relative_type(window.next()?)?
+                    }
+                    SingerHochTowerOp::Witness => {
+                        self.model.singer_hoch_type(window.larger(), false)?
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochTower(operation, grade, Box::new(input)),
+                ))
             }
             ExprForm::SingerHochPageOperation(operation, input) => {
                 let input = self.expr(*input)?;

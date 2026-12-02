@@ -1052,6 +1052,32 @@ impl SingerWindowOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHochTowerOp {
+    Partial,
+    Boundary,
+    Witness,
+}
+
+impl SingerHochTowerOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochTowerPartial" => Some(Self::Partial),
+            "singerHochTowerBoundary" => Some(Self::Boundary),
+            "singerHochTowerWitness" => Some(Self::Witness),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Partial => "singerHochTowerPartial",
+            Self::Boundary => "singerHochTowerBoundary",
+            Self::Witness => "singerHochTowerWitness",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1060,6 +1086,7 @@ pub(crate) enum ExprForm {
         Span,
     ),
     SingerHochPageGenerator(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade, usize, Span),
+    SingerHochTower(SingerHochTowerOp, Box<ParsedExpr>),
     SingerHochPageOperation(SingerHochPageOp, Box<ParsedExpr>),
     SingerHochTertiary(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerHochOperation(SingerHochOp, Box<ParsedExpr>),
@@ -1995,6 +2022,7 @@ pub(crate) enum StatementForm {
     RvSingerSq0Data(Vec<usize>, usize, usize),
     SingerHochDims(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerHHMasseyChoice(Box<[ParsedExpr; 4]>),
+    SingerHochTowerData(Box<ParsedExpr>),
     SingerHochPageDims(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
     SingerHHWindowData(singer_relative::Grade),
     SingerIndecomposables(usize, usize),
@@ -19399,6 +19427,10 @@ impl<'src> Parser<'src> {
                 let index = self.singer_quartic_index()?;
                 StatementForm::SingerQuarticWitness(index, Box::new(self.paren_arguments(0)?))
             }
+            Token::Word("singerHochTowerData") => {
+                self.advance()?;
+                StatementForm::SingerHochTowerData(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("singerHochPageDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -26008,6 +26040,17 @@ impl<'src> Parser<'src> {
                     let args = self.paren_arguments::<4>(nest)?;
                     let depth = args.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
                     return expr(span, ExprForm::SingerHHMasseyCandidate(operation, Box::new(args)), depth);
+                }
+                if self.token() == Token::LParen {
+                    if let Some(operation) = SingerHochTowerOp::from_name(&name.text) {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::SingerHochTower(operation, Box::new(input)),
+                            depth,
+                        );
+                    }
                 }
                 if name.text == "singerHochPageGen" && self.eat(Token::LBracket)? {
                     let grade = self.singer_hoch_page_grade()?;
