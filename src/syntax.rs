@@ -1007,7 +1007,7 @@ pub(crate) enum ExprForm {
     PlumbCorrection(Label, Vec<i128>),
     PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
-    PlumbPage(Label, usize, i128, PlumbPageGrade, bool, Vec<i128>),
+    PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -1338,7 +1338,7 @@ pub(crate) enum StatementForm {
     PlumbSublevel(Label, i128, Vec<i128>),
     PlumbBarcode(Label, i128, Vec<i128>),
     PlumbInvolutiveBarcode(Label, usize, i128, Vec<i128>),
-    PlumbSpectral(Label, usize, i128, Vec<i128>),
+    PlumbSpectral(Label, Option<usize>, usize, i128, Vec<i128>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15295,6 +15295,14 @@ impl<'src> Parser<'src> {
                     StatementForm::PlumbSublevel(name, level, characteristic)
                 }
             }
+            Token::Word("plumbJoinSpectral") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (name, copies, layers, height) = self.plumbing_join_parameters()?;
+                self.expect(Token::RBracket)?;
+                let characteristic = self.plumbing_vector("characteristic vector")?;
+                StatementForm::PlumbSpectral(name, Some(copies), layers, height, characteristic)
+            }
             Token::Word(command @ ("plumbInvolutiveBarcode" | "plumbSpectral")) => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -15302,7 +15310,7 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 let characteristic = self.plumbing_vector("characteristic vector")?;
                 if command == "plumbSpectral" {
-                    StatementForm::PlumbSpectral(name, layers, level, characteristic)
+                    StatementForm::PlumbSpectral(name, None, layers, level, characteristic)
                 } else {
                     StatementForm::PlumbInvolutiveBarcode(name, layers, level, characteristic)
                 }
@@ -25903,19 +25911,37 @@ impl<'src> Parser<'src> {
                     );
                     return expr(span, form, 0);
                 }
-                if matches!(name.text.as_str(), "plumbPage" | "plumbDifferentialRank")
-                    && self.eat(Token::LBracket)?
+                if matches!(
+                    name.text.as_str(),
+                    "plumbPage"
+                        | "plumbDifferentialRank"
+                        | "plumbJoinPage"
+                        | "plumbJoinDifferentialRank"
+                ) && self.eat(Token::LBracket)?
                 {
-                    let (plumbing, layers, height) = self.plumbing_layered_parameters()?;
+                    let (plumbing, copies, layers, height) = if matches!(
+                        name.text.as_str(),
+                        "plumbJoinPage" | "plumbJoinDifferentialRank"
+                    ) {
+                        let (plumbing, copies, layers, height) = self.plumbing_join_parameters()?;
+                        (plumbing, Some(copies), layers, height)
+                    } else {
+                        let (plumbing, layers, height) = self.plumbing_layered_parameters()?;
+                        (plumbing, None, layers, height)
+                    };
                     let grade = self.plumbing_page_grade()?;
                     self.expect(Token::RBracket)?;
                     let characteristic = self.plumbing_vector("characteristic vector")?;
                     let form = ExprForm::PlumbPage(
                         plumbing,
+                        copies,
                         layers,
                         height,
                         grade,
-                        name.text == "plumbDifferentialRank",
+                        matches!(
+                            name.text.as_str(),
+                            "plumbDifferentialRank" | "plumbJoinDifferentialRank"
+                        ),
                         characteristic,
                     );
                     return expr(span, form, 0);
@@ -27290,11 +27316,24 @@ impl<'src> Parser<'src> {
 
     fn plumbing_layered_parameters(&mut self) -> Result<(Label, usize, i128)> {
         let name = self.label()?;
+        let (layers, height) = self.plumbing_layers_height()?;
+        Ok((name, layers, height))
+    }
+
+    fn plumbing_join_parameters(&mut self) -> Result<(Label, usize, usize, i128)> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (copies, _) = self.number()?;
+        let (layers, height) = self.plumbing_layers_height()?;
+        Ok((name, copies, layers, height))
+    }
+
+    fn plumbing_layers_height(&mut self) -> Result<(usize, i128)> {
         self.expect(Token::Comma)?;
         let (layers, _) = self.number()?;
         self.expect(Token::Comma)?;
         let height = self.signed_wide("a signed plumbing level", "plumbing level")?;
-        Ok((name, layers, height))
+        Ok((layers, height))
     }
 
     fn plumbing_page_grade(&mut self) -> Result<PlumbPageGrade> {
@@ -27304,7 +27343,11 @@ impl<'src> Parser<'src> {
         let (layer, _) = self.number()?;
         self.expect(Token::Comma)?;
         let (degree, _) = self.number()?;
-        Ok(PlumbPageGrade { page, layer, degree })
+        Ok(PlumbPageGrade {
+            page,
+            layer,
+            degree,
+        })
     }
 
     fn plumbing_vector(&mut self, label: &str) -> Result<Vec<i128>> {

@@ -4064,6 +4064,16 @@ ASL computes the pages using the increasing index $p=N-1-j$. A finite interval o
 
 With the two exchanged minima of `Ell`, the first differential has rank one wherever the next layer is present. At level 1 in `Joined`, $d_1$ vanishes and $d_2$ has rank one from $(0,0)$ to $(2,1)$ for $N=3$. [Spectral sequence example](examples/plumbing-spectral.asl)
 
+### Equivariant joins of plumbing sublevels
+
+`plumbJoinSpectral[P,m,N,h]{k};` applies the same $u$-adic spectral sequence to the $m$-fold topological join of the cubical sublevel $S_h(P,k)$ with the diagonal reflection. The number of copies $m$ and the truncation length $N$ must be positive. One copy recovers the cubical sublevel, and a join of an empty sublevel is empty. The characteristic class must be self-conjugate.
+
+A join cell is a tuple of cells or empty faces with at least one occupied factor. Its degree is $\sum_i(q_i+1)-1$ over the occupied factors of degrees $q_i$. Over $\mathbb F_2$ the boundary replaces a single occupied factor by a cubical face, with each vertex having the formal empty face as its augmented boundary. The all-empty tuple is discarded, giving ordinary homology in degree zero. ASL constructs these cells, applies reflection factor by factor, and reduces the boundary of the truncated complex with $D=d+u(1+J)$.
+
+`plumbJoinPage[P,m,N,h,r,j,q]{k}` gives the dimension of $E_r^{j,q}$ as an exact `RVCycloQ(1)` integer. `plumbJoinDifferentialRank[P,m,N,h,r,j,q]{k}` gives the rank of the outgoing differential to $(j+r,q+r-1)$. The report lists the nonzero ranks and dimensions of the stable page summed by total degree $q-j$. ASL bounds the cellular and layered workspace and charges computation to the statement's work budget.
+
+In the example, the star's level-zero sublevel consists of two exchanged minima. Seven copies form the boundary of the seven-dimensional cross-polytope, a sphere $S^6$ with the antipodal action. With $N=8$ the reduction gives a single rank-one $d_7$ from $(0,0)$ to $(7,6)$, and both endpoint bidegrees vanish on $E_8$. [Equivariant join example](examples/plumbing-joins.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

@@ -2357,12 +2357,24 @@ impl Engine {
                     intervals.join(", ")
                 )
             }
-            StatementForm::PlumbSpectral(name, layers, height, k) => {
+            StatementForm::PlumbSpectral(name, copies, layers, height, k) => {
+                use crate::plumbing::{join, pages};
                 let plumbing = self.model.plumbing(&name)?;
-                let spectral = crate::plumbing::pages::spectral(
-                    &mut self.model, &plumbing, &k, layers, height,
-                )?;
-                format!("plumbSpectral[{},{layers},{height}] = {}", name.text, spectral.report())
+                let (label, spectral) = if let Some(copies) = copies {
+                    (
+                        format!(
+                            "plumbJoinSpectral[{},{copies},{layers},{height}]",
+                            name.text
+                        ),
+                        join::spectral(&mut self.model, &plumbing, &k, copies, layers, height)?,
+                    )
+                } else {
+                    (
+                        format!("plumbSpectral[{},{layers},{height}]", name.text),
+                        pages::spectral(&mut self.model, &plumbing, &k, layers, height)?,
+                    )
+                };
+                format!("{label} = {}", spectral.report())
             }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
@@ -26685,12 +26697,19 @@ impl Checker<'_> {
                     rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
-            ExprForm::PlumbPage(name, layers, height, grade, differential, k) => {
+            ExprForm::PlumbPage(name, copies, layers, height, grade, differential, k) => {
+                use crate::plumbing::{join, pages};
                 let plumbing = self.model.plumbing(&name)?;
-                let ranks = crate::plumbing::pages::ranks(
-                    self.model, &plumbing, &k, layers, height, grade,
-                )?;
-                let rank = if differential { ranks.differential } else { ranks.dimension };
+                let ranks = if let Some(copies) = copies {
+                    join::ranks(self.model, &plumbing, &k, copies, layers, height, grade)?
+                } else {
+                    pages::ranks(self.model, &plumbing, &k, layers, height, grade)?
+                };
+                let rank = if differential {
+                    ranks.differential
+                } else {
+                    ranks.dimension
+                };
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value =
                     rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
