@@ -473,6 +473,7 @@ pub(crate) enum Kind {
     RVKoszul(RvGrade),
     RVTor(RvGrade),
     RVPoly(q_koszul::Indices, usize),
+    ParDickson(dickson::parabolic::Grade),
     Dickson(dickson::Grade),
     DicksonMarg(margolis::Grade),
     EAbCochain(eab::Grade),
@@ -755,6 +756,7 @@ pub(crate) enum Value {
     RVKoszul(rv_koszul::Support),
     JetClass(jet_page::Coordinates),
     RVPoly(Polynomial),
+    ParDickson(dickson::Support),
     Dickson(dickson::Support),
     EAbCochain(eab::Support),
     EAbH(Rc<eab::cohomology::Class>),
@@ -2142,6 +2144,7 @@ impl Model {
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
             Kind::EAbH(..) => usize::MAX,
             Kind::EAbMap(ref grade) => grade.cardinality_bound(),
+            Kind::ParDickson(ref grade) => grade.size_hint(),
             Kind::Dickson(ref grade) => grade.size_hint(),
             Kind::DicksonMarg(ref grade) => {
                 support_space_size(self.dickson_margolis_groups[grade].dimensions().homology)
@@ -2480,6 +2483,7 @@ impl Model {
                 | Kind::RVBar(..)
                 | Kind::RVKoszul(..)
                 | Kind::RVTor(..)
+                | Kind::ParDickson(..)
                 | Kind::Dickson(..)
                 | Kind::DicksonMarg(..)
                 | Kind::RVPoly(..)
@@ -8411,6 +8415,10 @@ impl Model {
         Ok(group)
     }
 
+    pub(crate) fn par_dickson_type(&mut self, grade: dickson::parabolic::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::ParDickson(grade), 0)
+    }
+
     pub(crate) fn dickson_type(&mut self, grade: dickson::Grade) -> Result<TypeId> {
         self.inhabited_type(Kind::Dickson(grade), 0)
     }
@@ -9118,6 +9126,7 @@ impl Model {
             | Kind::RVBar(..)
             | Kind::RVKoszul(..)
             | Kind::RVTor(..)
+            | Kind::ParDickson(..)
             | Kind::Dickson(..)
             | Kind::DicksonMarg(..)
             | Kind::RVPoly(..)
@@ -9515,6 +9524,10 @@ impl Model {
             )),
             Kind::DicksonMarg(grade) => out.push(&format!(
                 "DicksonMarg({:?}, {}, {})", grade.chain.indices, grade.k, grade.chain.degree
+            )),
+            Kind::ParDickson(grade) => out.push(&format!(
+                "ParDickson({:?}, {}, {})",
+                grade.indices, grade.chi, grade.degree
             )),
             Kind::Dickson(grade) => {
                 out.push(&format!("Dickson({:?}, {})", grade.indices, grade.degree))
@@ -10107,7 +10120,8 @@ impl Model {
             }
             (Value::RVKoszul(left), Value::RVKoszul(right)) => Ok(Rc::ptr_eq(left, right)
                 || rv_koszul::compare(self, left, right)? == Ordering::Equal),
-            (Value::Dickson(left), Value::Dickson(right))
+            (Value::ParDickson(left), Value::ParDickson(right))
+            | (Value::Dickson(left), Value::Dickson(right))
             | (Value::RVPoly(left), Value::RVPoly(right)) => {
                 Ok(Rc::ptr_eq(left, right)
                     || rv_poly::compare(self, left, right)? == Ordering::Equal)
@@ -10582,7 +10596,8 @@ impl Model {
                     rv_koszul::compare(self, left, right)
                 }
             }
-            (Value::Dickson(left), Value::Dickson(right))
+            (Value::ParDickson(left), Value::ParDickson(right))
+            | (Value::Dickson(left), Value::Dickson(right))
             | (Value::RVPoly(left), Value::RVPoly(right)) => {
                 if Rc::ptr_eq(left, right) {
                     Ok(Ordering::Equal)
@@ -12033,6 +12048,17 @@ impl Model {
                     let rank = self.dickson_margolis_groups[grade].dimensions().homology;
                     self.enumerate_supports(0, rank, Value::Class)?
                 }
+                Kind::ParDickson(ref grade) => {
+                    let grade = grade.clone();
+                    let basis =
+                        dickson::parabolic::basis(self, &grade, MAX_ELEMENTS.ilog2() as usize)?;
+                    self.allocate(rv_poly::cells(&basis))?;
+                    self.enumerate_supports(0, basis.len(), |support| {
+                        Value::ParDickson(
+                            support.iter().map(|&index| basis[index].clone()).collect(),
+                        )
+                    })?
+                }
                 Kind::Dickson(ref grade) => {
                     let grade = grade.clone();
                     let basis = dickson::basis(self, &grade, MAX_ELEMENTS.ilog2() as usize)?;
@@ -13205,6 +13231,27 @@ impl Model {
                 }
                 out.push("}")
             }
+            Value::ParDickson(support) => {
+                self.spend(rv_poly::cells(support))?;
+                let Kind::ParDickson(grade) = self.kind(ty) else {
+                    unreachable!()
+                };
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                write_index_polynomial(
+                    out,
+                    0..grade.width(),
+                    |axis| {
+                        if axis == 0 {
+                            "u".into()
+                        } else {
+                            format!("C{}", axis - 1)
+                        }
+                    },
+                    support,
+                )?;
+                out.push("}")
+            }
             Value::Dickson(support) => {
                 self.spend(rv_poly::cells(support))?;
                 let Kind::Dickson(grade) = self.kind(ty) else {
@@ -13212,7 +13259,7 @@ impl Model {
                 };
                 self.write_type(out, ty, 0)?;
                 out.push("{")?;
-                write_index_polynomial(out, 0..grade.width(), "Q", support)?;
+                write_index_polynomial(out, 0..grade.width(), |axis| format!("Q{axis}"), support)?;
                 out.push("}")
             }
             Value::RVPoly(polynomial) => {
@@ -14471,13 +14518,18 @@ fn write_rv_polynomial(
     selected: &[usize],
     polynomial: &[rv_poly::Monomial],
 ) -> Result<()> {
-    write_index_polynomial(out, selected.iter().copied(), "x", polynomial)
+    write_index_polynomial(
+        out,
+        selected.iter().copied(),
+        |axis| format!("x{axis}"),
+        polynomial,
+    )
 }
 
 fn write_index_polynomial(
     out: &mut Text,
     indices: impl Iterator<Item = usize> + Clone,
-    prefix: &str,
+    name: impl Fn(usize) -> String,
     polynomial: &[rv_poly::Monomial],
 ) -> Result<()> {
     if polynomial.is_empty() {
@@ -14495,7 +14547,7 @@ fn write_index_polynomial(
             if !constant {
                 out.push("*")?;
             }
-            out.push(&format!("{prefix}{index}"))?;
+            out.push(&name(index))?;
             if power != 1 {
                 out.push(&format!("^{power}"))?;
             }

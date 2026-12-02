@@ -1,6 +1,7 @@
 //! Weighted Dickson coordinates and the positive integral lift.
 
 pub(crate) mod margolis;
+pub(crate) mod parabolic;
 
 use std::collections::BTreeSet;
 

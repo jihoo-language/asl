@@ -74,6 +74,7 @@ A `space` declaration gives generators for a partial order. For example, `space 
 | `VExt(X, Y, I, s, t)` | Cohomology classes of the localized complex. |
 | `RVHom(X, Y, I, modulus, point)` | Linear maps between the Margolis homologies of two endpoints at an affine field point. |
 | `RVLaurent(X, Y, I, modulus, point)` | Laurent-polynomial matrices between the Margolis homology spaces. |
+| `ParDickson(I, chi, d)` | Degree-`d` invariants of the stabilizer of the nonzero binary character `chi`. |
 | `May(r, s, t, f)` | The discrete space of classes on the algebraic May page `r` in cobar length `s`, internal degree `t`, and filtration `f`. |
 | `MayAn(n, r, s, t, f)` | The corresponding May page for the finite Steenrod subalgebra `A(n)`. |
 | `CEAn(n, r, s, t, f)` | The Cartan–Eilenberg page for the central exterior generator of `A(n)`. |
@@ -4464,6 +4465,16 @@ In rank three, $Q_{3,2}$ in degree 4 lifts, $Sq^1Q_{3,1}=Q_{3,0}$ in degree 7, a
 `dicksonMargolis[I,k,d];` reports the weighted dimension in degree $d$, the outgoing and incoming ranks, and the dimension of $\ker Q_k/\operatorname{im}Q_k$ there. `DicksonMarg(I,k,d)` is the resulting mod-two class type with zero-based generators `dicksonMargolisGen[I,k,d,b]`. Use `dicksonMargolisClass[k](u)` on a cycle and `dicksonMargolisRep(x)` to recover the chosen Dickson representative.
 
 `dicksonMargolisPrimitive[k](u)` recovers a preimage of a boundary, with degree $d-(2^{k+1}-1)$. `dicksonMargolisWitness[k](u);` prints a verified preimage or a dual coefficient support that vanishes on the incoming image and pairs to one with the cycle. Both use bounded homogeneous bases and sparse elimination. In three variables at $k=1$, the preimage of $c_0^2$ is $c_0c_2$, and $c_1c_2^2$ gives the surviving class in degree 14. [Dickson Margolis example](examples/dickson-margolis.asl)
+
+#### Dickson coordinates for a character stabilizer
+
+Fix a nonzero binary character $u=\chi$. Choose the least axis in the support of $\chi$ as the pivot and call the remaining coordinate forms $v_j$. The invariants of the stabilizer of $u$ are $\mathbb F_2[u,C_0,\ldots,C_{s-2}]$, where $C_i$ are the rank-$(s-1)$ Dickson coefficients in $y_j=v_j^2+uv_j$. The $y_j$ are fixed by the shears $v_j\mapsto v_j+u$, and the quotient linear group acts on them by change of basis.
+
+`ParDickson(I,chi,d)` is the finite degree-$d$ component. In `parDicksonMon[I,chi]{a,b0,...}`, the exponent order is $(u,C_0,\ldots,C_{s-2})$. Their weights are $1$ and $2(2^{s-1}-2^i)$. Use `add`, `neg`, `zero` and `parDicksonMul(a,b)` for arithmetic. `parDicksonExpand(a)` produces an ordinary polynomial. `parDicksonDecompose[chi](p)` recovers the invariant coordinates by triangular subtraction in the adapted frame and verifies the result by recomposition.
+
+`parDicksonRestrict[chi](a)` rewrites a full Dickson invariant in the stabilizer algebra. The identity $F_s(T)=F_{s-1}^{y}(T^2+u T)$ gives $c_{s,0}=u C_0$ and $c_{s,i}=C_{i-1}+u^{2^i}C_i$ for $i>0$, with $C_{s-1}=1$. In rank one this sends $c_{1,0}$ to $u$.
+
+In positive degree `parDicksonIntegral[tau](a)` gives a class in `EAbH(I,d,tau*chi)` for `tau` equal to zero or one. The twisted $Sq^1$ differential on a monomial multiplies it by $u$ if the sum of the $u$ exponent, the $C_0$ exponent and `tau` is odd. The $C_0$ exponent is zero in rank one. ASL checks closure in the actual polynomial ring, computes an integral Bockstein lift and verifies its reduction. `parDicksonOfClass[chi](x)` converts eligible classes back to their invariant coordinates. The example reconstructs both fixed essential classes in rank three, degree twelve, and twist one. In degree ten the mixed character $x_0+x_2$ gives a one-dimensional fixed subspace with Dickson quotient $u^3$. [Character stabilizer example](examples/dickson-character-stabilizer.asl)
 
 ## Observing a computation
 

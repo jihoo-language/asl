@@ -312,6 +312,7 @@ pub(crate) enum TypeForm {
     VExt(QSpec<i64>),
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
+    ParDickson(Vec<usize>, usize, usize),
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbCochain(Vec<usize>, usize, usize),
@@ -1273,7 +1274,31 @@ impl DicksonMargOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ParDicksonOp {
+    Expand,
+    Decompose(usize),
+    Restrict(usize),
+    Integral(usize),
+    OfClass(usize),
+}
+
+impl ParDicksonOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Expand => "parDicksonExpand",
+            Self::Decompose(_) => "parDicksonDecompose",
+            Self::Restrict(_) => "parDicksonRestrict",
+            Self::Integral(_) => "parDicksonIntegral",
+            Self::OfClass(_) => "parDicksonOfClass",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
+    ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
+    ParDicksonMul(Box<[ParsedExpr; 2]>),
+    ParDicksonUnary(ParDicksonOp, Box<ParsedExpr>),
     DicksonMonomial(Vec<usize>, Vec<usize>),
     DicksonMul(Box<[ParsedExpr; 2]>),
     DicksonUnary(DicksonUnary, Box<ParsedExpr>),
@@ -20834,6 +20859,13 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::DicksonMarg(indices, k, degree), 0);
         }
+        if name.text == "ParDickson" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (chi, degree) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::ParDickson(indices, chi, degree), 0);
+        }
         if name.text == "Dickson" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
             self.expect(Token::Comma)?;
@@ -22789,6 +22821,20 @@ impl<'src> Parser<'src> {
                         | ("dicksonMargolisRep", Token::LParen)
                 ) {
                     return self.dickson_margolis_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("parDicksonExpand" | "parDicksonMul", Token::LParen)
+                        | (
+                            "parDicksonMon"
+                                | "parDicksonRestrict"
+                                | "parDicksonDecompose"
+                                | "parDicksonIntegral"
+                                | "parDicksonOfClass",
+                            Token::LBracket
+                        )
+                ) {
+                    return self.par_dickson_expression(&name.text, span, nest);
                 }
                 if name.text == "dicksonMon" && self.eat(Token::LBracket)? {
                     let indices = self.exponents()?;
@@ -28972,6 +29018,51 @@ impl<'src> Parser<'src> {
         let index = self.signed_wide("a signed quartic choice index", "quartic choice index")?;
         self.expect(Token::RBracket)?;
         Ok(index)
+    }
+
+    fn par_dickson_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = match name {
+            "parDicksonMon" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let (chi, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let powers = self.unsigned_list(Token::RBrace)?;
+                return expr(span, ExprForm::ParDicksonMonomial(indices, chi, powers), 0);
+            }
+            "parDicksonMul" => {
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::ParDicksonMul(Box::new(operands)), depth);
+            }
+            "parDicksonExpand" => ParDicksonOp::Expand,
+            _ => {
+                self.expect(Token::LBracket)?;
+                let (value, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                match name {
+                    "parDicksonDecompose" => ParDicksonOp::Decompose(value),
+                    "parDicksonRestrict" => ParDicksonOp::Restrict(value),
+                    "parDicksonIntegral" => ParDicksonOp::Integral(value),
+                    "parDicksonOfClass" => ParDicksonOp::OfClass(value),
+                    _ => unreachable!(),
+                }
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::ParDicksonUnary(operation, Box::new(input)),
+            depth,
+        )
     }
 
     fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {

@@ -1072,6 +1072,8 @@ enum PostnikovAction {
 }
 
 enum TypedForm {
+    ParDicksonMul(Box<[TypedExpr; 2]>),
+    ParDicksonUnary(crate::syntax::ParDicksonOp, Box<TypedExpr>),
     DicksonMul(Box<[TypedExpr; 2]>),
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
@@ -14549,6 +14551,48 @@ impl Engine {
         Ok(Value::Dickson(rv_poly::persist(&mut self.model, support)?))
     }
 
+    fn eval_par_dickson(
+        &mut self,
+        operation: crate::syntax::ParDicksonOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Restrict};
+        use dickson::parabolic as par;
+        let value = self.eval(input)?;
+        let support = match (operation, self.model.kind(input.ty), value) {
+            (Expand, Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let p = par::expand(&mut self.model, &grade, &support)?;
+                return Ok(Value::RVPoly(rv_poly::persist(&mut self.model, p)?));
+            }
+            (Decompose(chi), Kind::RVPoly(indices, degree), Value::RVPoly(poly)) => {
+                let grade = par::Grade::new(indices.clone(), chi, *degree)?;
+                par::decompose(&mut self.model, &grade, &poly)?
+            }
+            (Restrict(chi), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                par::restrict(&mut self.model, &grade, &support, chi)?
+            }
+            (Integral(tau), Kind::ParDickson(grade), Value::ParDickson(support)) => {
+                let grade = grade.clone();
+                let class = par::integral(&mut self.model, &grade, &support, tau)?;
+                return Ok(Value::EAbH(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?));
+            }
+            (OfClass(chi), Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                par::of_class(&mut self.model, &grade, &class, chi)?
+            }
+            _ => unreachable!(),
+        };
+        Ok(Value::ParDickson(rv_poly::persist(
+            &mut self.model,
+            support,
+        )?))
+    }
+
     fn eval_dickson_unary(
         &mut self,
         operation: crate::syntax::DicksonUnary,
@@ -15202,6 +15246,13 @@ impl Engine {
                     (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
                         let support = eab::add(&mut self.model, &a, &b)?;
                         Ok(Value::EAbCochain(eab::persist(&mut self.model, support)?))
+                    }
+                    (BinaryOp::Add, Value::ParDickson(a), Value::ParDickson(b)) => {
+                        let support = rv_poly::add(&mut self.model, &a, &b)?;
+                        Ok(Value::ParDickson(rv_poly::persist(
+                            &mut self.model,
+                            support,
+                        )?))
                     }
                     (BinaryOp::Add, Value::Dickson(a), Value::Dickson(b)) => {
                         let value = rv_poly::add(&mut self.model, &a, &b)?;
@@ -20230,6 +20281,22 @@ impl Engine {
             TypedForm::EAbHOperation(operation, grade, input) => {
                 self.eval_eab_h(*operation, grade, input)
             }
+            TypedForm::ParDicksonMul(operands) => {
+                let [left, right] = operands.as_ref();
+                let (Value::ParDickson(left), Value::ParDickson(right)) =
+                    (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let support = rv_poly::multiply(&mut self.model, &left, &right)?;
+                Ok(Value::ParDickson(rv_poly::persist(
+                    &mut self.model,
+                    support,
+                )?))
+            }
+            TypedForm::ParDicksonUnary(operation, input) => {
+                self.eval_par_dickson(*operation, input)
+            }
             TypedForm::DicksonMul(operands) => {
                 let [left, right] = operands.as_ref();
                 let (Value::Dickson(left), Value::Dickson(right)) =
@@ -22349,8 +22416,14 @@ macro_rules! eab_expression {
 
 macro_rules! dickson_expression {
     () => {
-        ExprForm::DicksonMonomial(..) | ExprForm::DicksonMul(..) | ExprForm::DicksonUnary(..)
-            | ExprForm::DicksonMargGen(..) | ExprForm::DicksonMargOp(..)
+        ExprForm::ParDicksonMonomial(..)
+            | ExprForm::ParDicksonMul(..)
+            | ExprForm::ParDicksonUnary(..)
+            | ExprForm::DicksonMonomial(..)
+            | ExprForm::DicksonMul(..)
+            | ExprForm::DicksonUnary(..)
+            | ExprForm::DicksonMargGen(..)
+            | ExprForm::DicksonMargOp(..)
     };
 }
 
@@ -23153,6 +23226,11 @@ impl Checker<'_> {
             TypeForm::DicksonMarg(indices, k, degree) => {
                 let grade = self.dickson_margolis_grade(indices, k, degree)?;
                 self.model.dickson_margolis_type(grade)
+            }
+            TypeForm::ParDickson(indices, chi, degree) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model
+                    .par_dickson_type(dickson::parabolic::Grade::new(indices, chi, degree)?)
             }
             TypeForm::Dickson(indices, degree) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -24041,6 +24119,7 @@ impl Checker<'_> {
                     Kind::RVBar(..) | Kind::RVBarDual(..) => Value::RVBar([].into()),
                     Kind::RVKoszul(..) => Value::RVKoszul([].into()),
                     Kind::RVTor(..) => cohomology::zero(),
+                    Kind::ParDickson(..) => Value::ParDickson([].into()),
                     Kind::Dickson(..) => Value::Dickson([].into()),
                     Kind::DicksonMarg(..) => Value::Class([].into()),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
@@ -28132,6 +28211,26 @@ impl Checker<'_> {
                 };
                 Ok((ty, TypedForm::DicksonMargOp(operation, Box::new(input))))
             }
+            ExprForm::ParDicksonMonomial(indices, chi, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, support) =
+                    dickson::parabolic::monomial(self.model, indices, chi, powers)?;
+                let ty = self.model.par_dickson_type(grade)?;
+                let value = Value::ParDickson(rv_poly::persist(self.model, support)?);
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ParDicksonMul(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = dickson::parabolic::product_grade(
+                    self.par_dickson_grade(&left, "parDicksonMul")?,
+                    self.par_dickson_grade(&right, "parDicksonMul")?,
+                )?;
+                let ty = self.model.par_dickson_type(grade)?;
+                Ok((ty, TypedForm::ParDicksonMul(Box::new([left, right]))))
+            }
+            ExprForm::ParDicksonUnary(operation, input) => self.expr_par_dickson(operation, *input),
             ExprForm::DicksonMonomial(indices, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 let (grade, support) = dickson::monomial(self.model, indices, powers)?;
@@ -28187,6 +28286,56 @@ impl Checker<'_> {
         margolis::Grade::new(dickson::Grade::new(indices, degree)?, k)
     }
 
+    fn expr_par_dickson(
+        &mut self,
+        operation: crate::syntax::ParDicksonOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::ParDicksonOp::{Decompose, Expand, Integral, OfClass, Restrict};
+        use dickson::parabolic as par;
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let ty = match operation {
+            Expand => {
+                let grade = self.par_dickson_grade(&input, name)?;
+                self.model
+                    .rv_poly_type(grade.indices.clone(), grade.degree)?
+            }
+            Decompose(chi) => {
+                let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                self.model
+                    .par_dickson_type(par::Grade::new(indices, chi, degree)?)?
+            }
+            Restrict(chi) => {
+                let grade = self.dickson_grade(&input, name)?;
+                self.model
+                    .par_dickson_type(par::restrict_grade(grade, chi)?)?
+            }
+            Integral(tau) => {
+                let grade = par::integral_grade(self.par_dickson_grade(&input, name)?, tau)?;
+                self.model.eab_h_type(grade)?
+            }
+            OfClass(chi) => {
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                };
+                self.model.par_dickson_type(par::class_grade(grade, chi)?)?
+            }
+        };
+        Ok((ty, TypedForm::ParDicksonUnary(operation, Box::new(input))))
+    }
+
+    fn par_dickson_grade(
+        &self,
+        input: &TypedExpr,
+        name: &str,
+    ) -> Result<&dickson::parabolic::Grade> {
+        match self.model.kind(input.ty) {
+            Kind::ParDickson(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(input, name, "a ParDickson value")),
+        }
+    }
+
     fn dickson_grade(&self, input: &TypedExpr, operation: &str) -> Result<&dickson::Grade> {
         match self.model.kind(input.ty) {
             Kind::Dickson(grade) => Ok(grade),
@@ -28226,7 +28375,7 @@ impl Checker<'_> {
                 }
                 if matches!(
                     self.model.kind(input.ty),
-                    Kind::Dickson(..) | Kind::Singer(..)
+                    Kind::ParDickson(..) | Kind::Dickson(..) | Kind::Singer(..)
                 ) {
                     return Ok((input.ty, input.kind));
                 }
@@ -32784,6 +32933,7 @@ impl Checker<'_> {
                         | Kind::RVKoszul(..)
                         | Kind::RVTor(..)
                         | Kind::JetPage(..)
+                        | Kind::ParDickson(..)
                         | Kind::Dickson(..)
                         | Kind::DicksonMarg(..)
                         | Kind::RVPoly(..)
