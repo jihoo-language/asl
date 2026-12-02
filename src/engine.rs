@@ -1072,6 +1072,7 @@ enum PostnikovAction {
 
 enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
+    EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
     EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
@@ -2366,6 +2367,31 @@ impl Engine {
             StatementForm::DeclarePlumbing(name, weights, edges) => {
                 self.model.define_plumbing(name, &weights, &edges)?;
                 return Ok(None);
+            }
+            StatementForm::EAbEssentialDims(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::essential::Essential::build(&mut self.model, &grade)?;
+                format!(
+                    "eabEssential[{:?}, {degree}, {twist}] = {}",
+                    grade.indices,
+                    space.report()
+                )
+            }
+            StatementForm::EAbEssentialWitness(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(
+                        input.span,
+                        "eabEssentialWitness requires an EAbH class",
+                    ));
+                };
+                let grade = grade.clone();
+                let Value::EAbH(class) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                let witness = eab::essential::witness(&mut self.model, &grade, &class)?;
+                format!("eabEssentialWitness = {}", witness.report())
             }
             StatementForm::EAbHDims(indices, degree, twist) => {
                 let indices = q_koszul::indices(&mut self.model, indices)?;
@@ -14429,6 +14455,27 @@ impl Engine {
         }
     }
 
+    fn eval_eab_essential(
+        &mut self,
+        operation: crate::syntax::EAbEssentialOp,
+        grade: &eab::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbEssentialOp::{Membership, Quotient};
+        let Value::EAbH(class) = self.eval(input)? else {
+            unreachable!()
+        };
+        match operation {
+            Membership => Ok(Value::Point(usize::from(
+                eab::essential::witness(&mut self.model, grade, &class)?.is_essential(),
+            ))),
+            Quotient => {
+                let quotient = eab::essential::dickson_quotient(&mut self.model, grade, &class)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, quotient)?))
+            }
+        }
+    }
+
     fn eval_eab_h(
         &mut self,
         op: crate::syntax::EAbHUnary,
@@ -20020,7 +20067,12 @@ impl Engine {
                 rv_lens::rational_value(&mut self.model, scalar)
             }
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
-            TypedForm::EAbHOperation(operation, grade, input) => self.eval_eab_h(*operation, grade, input),
+            TypedForm::EAbEssential(operation, grade, input) => {
+                self.eval_eab_essential(*operation, grade, input)
+            }
+            TypedForm::EAbHOperation(operation, grade, input) => {
+                self.eval_eab_h(*operation, grade, input)
+            }
             TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
@@ -22102,6 +22154,8 @@ macro_rules! eab_expression {
         ExprForm::EAbTerm(..)
             | ExprForm::EAbEuler(..)
             | ExprForm::EAbOperation(..)
+            | ExprForm::EAbEssentialGenerator(..)
+            | ExprForm::EAbEssential(..)
             | ExprForm::EAbHGenerator(..)
             | ExprForm::EAbHOperation(..)
             | ExprForm::EAbPullback(..)
@@ -27530,6 +27584,16 @@ impl Checker<'_> {
 
     fn expr_eab(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
+            ExprForm::EAbEssentialGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let space = eab::essential::Essential::build(self.model, &grade)?;
+                let class = space.generator(self.model, index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbEssential(operation, input) => self.expr_eab_essential(operation, *input),
             ExprForm::EAbHGenerator(indices, degree, twist, index) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 let grade = eab::Grade::new(indices, degree, twist)?;
@@ -27644,6 +27708,33 @@ impl Checker<'_> {
         };
         self.model.allocate(1 + map.rows().len())?;
         Ok((ty, TypedForm::EAbPullback(map, Box::new(input))))
+    }
+
+    fn expr_eab_essential(
+        &mut self,
+        operation: crate::syntax::EAbEssentialOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbEssentialOp::{Membership, Quotient};
+        let input = self.expr(input)?;
+        let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, operation.name(), "an EAbH class"));
+        };
+        let grade = grade.clone();
+        let ty = match operation {
+            Membership => {
+                eab::essential::hyperplane_count(&grade)?;
+                self.model.named("S").unwrap()
+            }
+            Quotient => self.model.rv_poly_type(
+                grade.indices.clone(),
+                eab::essential::quotient_degree(&grade)?,
+            )?,
+        };
+        Ok((
+            ty,
+            TypedForm::EAbEssential(operation, grade, Box::new(input)),
+        ))
     }
 
     fn expr_eab_h(

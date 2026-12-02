@@ -13,6 +13,7 @@ use crate::rv_qp_quad::Wide;
 
 pub(crate) mod cohomology;
 pub(crate) mod cup;
+pub(crate) mod essential;
 pub(crate) mod euler;
 pub(crate) mod pullback;
 

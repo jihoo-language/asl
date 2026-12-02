@@ -1171,6 +1171,21 @@ impl EAbPullback {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbEssentialOp {
+    Membership,
+    Quotient,
+}
+
+impl EAbEssentialOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Membership => "eabIsEssential",
+            Self::Quotient => "eabDicksonQuotient",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1406,6 +1421,8 @@ pub(crate) enum ExprForm {
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
     PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
+    EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
+    EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
     EAbHOperation(EAbHUnary, Box<ParsedExpr>),
     EAbPullback(EAbPullback, Box<[Vec<usize>; 2]>, Box<ParsedExpr>),
@@ -1741,6 +1758,8 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbEssentialDims(Vec<usize>, usize, usize),
+    EAbEssentialWitness(Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
     PlumbForm(Label),
@@ -15722,6 +15741,17 @@ impl<'src> Parser<'src> {
                 let weights = self.plumbing_vector("vertex weight")?;
                 StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
             }
+            Token::Word("eabEssential") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbEssentialDims(indices, degree, twist)
+            }
+            Token::Word("eabEssentialWitness") => {
+                self.advance()?;
+                StatementForm::EAbEssentialWitness(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabHDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -26926,6 +26956,13 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabEssentialGen", Token::LBracket)
+                        | ("eabIsEssential" | "eabDicksonQuotient", Token::LParen)
+                ) {
+                    return self.eab_essential_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     ("eabHGen" | "eabHScale" | "eabBockstein" | "eabBocksteinCochain", Token::LBracket)
                         | ("eabZClass" | "eabZRep" | "eabZPrimitive", Token::LParen)
                 ) {
@@ -28734,6 +28771,38 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let (degree, twist) = self.bidegree()?;
         Ok((indices, degree, twist))
+    }
+
+    fn eab_essential_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabEssentialGen" => {
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(
+                    span,
+                    ExprForm::EAbEssentialGenerator(indices, degree, twist, index),
+                    0,
+                );
+            }
+            "eabIsEssential" => EAbEssentialOp::Membership,
+            "eabDicksonQuotient" => EAbEssentialOp::Quotient,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(
+            span,
+            ExprForm::EAbEssential(operation, Box::new(input)),
+            depth,
+        )
     }
 
     fn eab_h_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

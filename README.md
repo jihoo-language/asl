@@ -4403,6 +4403,16 @@ The signed cochain map uses the Eilenberg–Zilber shuffle followed by Alexander
 
 The example computes two nonzero cochain differences. Pulling back a cup product gives coefficient $-1$ at $(2,0)$ while multiplying the pulled-back cochains gives $+1$. Pulling back in two stages gives coefficient $+2$ at $(2,0)$, while pullback by the composite binary matrix gives zero. In both cases the example uses `eabZPrimitive` and checks its actual signed differential. [Elementary abelian pullback example](examples/elementary-abelian-pullback.asl)
 
+#### Essential elementary abelian cohomology
+
+For positive rank and degree, an integral class with sign twist $\chi$ is essential if it restricts to zero on every index-two subgroup. These subgroups are the kernels of the nonzero binary characters $\lambda$. ASL parameterizes $\ker\lambda$ by its ordered free axes, expressing the first selected axis as the sum of the other axes selected by $\lambda$. It uses the actual twisted integral restriction maps, with the induced character on each subgroup, and solves their simultaneous kernel in the order-two Smith coordinates.
+
+`eabEssential[I,d,χ];` reports the ambient dimension, number of hyperplanes, combined restriction rank, and essential dimension. `eabEssentialGen[I,d,χ,i]` gives a zero-based kernel basis vector in `EAbH(I,d,χ)`. `eabIsEssential(x)` is its membership predicate. `eabEssentialWitness(x);` checks all restrictions for a member and gives a detecting row mask and nonzero target Smith coordinate for an excluded class. The calculation visits at most 4,095 hyperplanes.
+
+Let $D_s$ be the product of all nonzero linear forms in rank $s$ and let $\omega$ be the sum of their characters. For an essential class of degree $d\ge 2^s-1$, `eabDicksonQuotient(x)` returns $Q$ in degree $d-(2^s-1)$ and verifies by sparse exact division and multiplication that the mod-two reduction is $D_sQ$. Independently, the calculation checks that the kernel dimension agrees with the polynomial kernel of $Sq^1+(\chi+\omega)\cdot$ in the quotient degree, using $Sq^1D_s=D_s\omega$. The essential dimension below degree $2^s-1$ is zero.
+
+In rank three the product of all seven integral Euler classes generates the untwisted degree-seven kernel. In degree eight the untwisted kernel vanishes, and twisting by the first character gives a one-dimensional kernel with Dickson quotient $x_0$. The untwisted degree-fifteen calculation in rank four finds one essential generator in an ambient space of dimension 371. [Essential cohomology example](examples/elementary-abelian-essential.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
