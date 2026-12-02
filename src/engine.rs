@@ -2527,6 +2527,18 @@ impl Engine {
                 let octahedron = self.model.eab_tw_octahedron(&name)?;
                 format!("eabTwOctReport[{}] = {}", name.text, octahedron.report())
             }
+            StatementForm::EAbTwMorse(name, source, matching) => {
+                self.model.define_eab_tw_morse(name, source, &matching)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwMorseData(name) => {
+                let morse = self.model.eab_tw_morse(&name)?;
+                format!(
+                    "eabTwMorseData[{}] = {}",
+                    name.text,
+                    morse.report(&mut self.model)?
+                )
+            }
             StatementForm::EAbTwFiber(name, input) => {
                 self.define_eab_tw_fiber(name, *input)?;
                 return Ok(None);
@@ -23358,6 +23370,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwOctMap(..)
+            | ExprForm::EAbTwMorseMap(..)
             | ExprForm::EAbTwFiberCanonical(..)
             | ExprForm::EAbTwFiberGauge(..)
             | ExprForm::EAbTwTop(..)
@@ -29719,6 +29732,12 @@ impl Checker<'_> {
             ExprForm::EAbTwOctMap(arrow, name) => {
                 let octahedron = self.model.eab_tw_octahedron(&name)?;
                 let (grade, matrix) = octahedron.map(arrow);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
+            ExprForm::EAbTwMorseMap(kind, name) => {
+                let morse = self.model.eab_tw_morse(&name)?;
+                let (grade, matrix) = morse.map(kind);
                 let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
                 Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
             }

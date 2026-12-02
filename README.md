@@ -4681,6 +4681,20 @@ fiber cohomology as multiplication by two and reduction modulo two. It also chec
 with two nontrivial characters and actual degree-one off-diagonal entries.
 [Chain-level octahedron example](examples/elementary-abelian-fiber-octahedron.asl)
 
+### Signed algebraic Morse reduction
+
+`eabTwMorse R(T){(i1,j1),...};` reduces the named twisted complex `T` at a simultaneous matching. Each pair uses an original row and column that occur in no other pair. Its entry must be the signed unit $+1$ or $-1$ of intrinsic degree zero, so the source and target characters agree and the row shift is one greater than the column shift. ASL reverses the matched arrows in the nonzero entry graph and checks acyclicity. If reversing the matched arrows creates a cycle, the diagnostic gives that cycle in original summand indices. The remaining slots are ordered to make the transferred differential upper triangular.
+
+Write $I_0,P_0$ for the coordinate inclusion and projection on critical slots and $h$ for the reversed signed unit matrix. Let $\Delta$ be the original off-diagonal differential with the pivot entries removed. The finite transfer is
+
+$$T_\Delta=\Delta-\Delta h\Delta+\Delta h\Delta h\Delta-\cdots.$$
+
+Each matrix product uses the actual signed and character-transported cup product. The reduced twisted object has off-diagonal matrix $P_0T_\Delta I_0$. Its three native morphisms are $I=I_0-hT_\Delta I_0$, $P=P_0-P_0T_\Delta h$, and $H=h-hT_\Delta h$. Construction checks the reduced Maurer–Cartan equation and verifies $\partial I=\partial P=0$, $PI=1_R$, $IP+\partial H=1_T$, and $H^2=PH=HI=0$ in the signed mapping complex. The calculation uses the ordinary work, storage and signed coefficient bounds.
+
+`eabTwMorseI[R]`, `eabTwMorseP[R]`, and `eabTwMorseH[R]` give the inclusion `EAbTwHom(R,T,0,0)`, projection `EAbTwHom(T,R,0,0)`, and homotopy `EAbTwHom(T,T,-1,0)`. The reduced name `R` is an ordinary twisted object and can be used with `eabTwD`, `eabTwDims`, and other native commands. `eabTwMorseData[R];` reports the critical slots in their new order and the length of the longest nonzero alternating term in the transfer. Matching all summands gives a zero-summand twisted object whose identity is the empty matrix.
+
+The scalar example transfers two unit pivots to the coefficient $30$ along a length-five path. Its degree-one cohomology is $\mathbb Z/30$, and the signed maps give $I(x)=x+15y-5z$ and $H(C)=z-3y$. The example also checks the ordered product of three Euler lines, a reordering of critical slots, and the zero object. [Signed Morse contraction example](examples/elementary-abelian-morse.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

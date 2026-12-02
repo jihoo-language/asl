@@ -38,6 +38,7 @@ use crate::elliptic::{
 use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
+use crate::elementary_cochains::twisted_complex::morphisms::morse::Morse;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
@@ -864,6 +865,7 @@ pub(crate) struct Model {
     types: Vec<TypeInfo>,
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
+    eab_tw_morses: HashMap<Rc<str>, Rc<Morse>>,
     eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
     eab_tw_octahedra: HashMap<Rc<str>, Rc<octahedron::Octahedron>>,
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
@@ -1081,6 +1083,7 @@ impl Model {
             types: Vec::new(),
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
+            eab_tw_morses: HashMap::new(),
             eab_tw_fibers: HashMap::new(),
             eab_tw_octahedra: HashMap::new(),
             eab_tw_groups: HashMap::new(),
@@ -1763,6 +1766,41 @@ impl Model {
         self.allocate(1 + complex.cells())?;
         self.eab_twists.insert(name.text.into(), Rc::new(complex));
         Ok(())
+    }
+
+    pub(crate) fn define_eab_tw_morse(
+        &mut self,
+        name: Label,
+        source: Label,
+        matching: &[(usize, usize)],
+    ) -> Result<()> {
+        self.check_new_eab_twist(&name)?;
+        let complex = self.eab_twist(&source)?;
+        let morse = Morse::build(
+            self,
+            name.text.into(),
+            source.text.into(),
+            complex,
+            matching,
+        )?;
+        self.allocate(2 + morse.object().cells() + morse.metadata_cells())?;
+        let morse = Rc::new(morse);
+        self.eab_twists
+            .insert(morse.name().clone(), morse.object().clone());
+        self.eab_tw_morses.insert(morse.name().clone(), morse);
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_morse(&self, name: &Label) -> Result<Rc<Morse>> {
+        self.eab_tw_morses
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(
+                    name.span,
+                    format!("unknown Morse reduction '{}'", name.text),
+                )
+            })
     }
 
     pub(crate) fn define_eab_tw_fiber(&mut self, name: Label, fiber: fiber::Fiber) -> Result<()> {

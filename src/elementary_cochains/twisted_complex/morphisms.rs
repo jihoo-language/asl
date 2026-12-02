@@ -1,6 +1,7 @@
 //! The signed mapping complex of two named twisted complexes.
 
 pub(crate) mod fiber;
+pub(crate) mod morse;
 pub(crate) mod toda;
 
 use std::collections::BTreeMap;

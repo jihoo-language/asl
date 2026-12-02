@@ -1860,6 +1860,7 @@ pub(crate) enum ExprForm {
     EAbTwTodaCandidate(EAbTwTodaOp, Box<[ParsedExpr; 4]>),
     EAbTwHomUnary(EAbTwHomOp, Box<ParsedExpr>),
     EAbTwHomBinary(EAbTwHomBinary, Box<[ParsedExpr; 2]>),
+    EAbTwMorseMap(crate::elementary_cochains::twisted_complex::morphisms::morse::Canonical, Label),
     EAbTwFiberCanonical(crate::elementary_cochains::twisted_complex::morphisms::fiber::Canonical, Label),
     EAbTwFiberGauge(Box<[Label; 2]>, Box<ParsedExpr>),
     EAbTwTop(EAbTwTopOp, Option<Box<(Label, Option<usize>)>>, Box<ParsedExpr>),
@@ -2197,6 +2198,8 @@ pub(crate) enum StatementForm {
     EAbTwOctahedron(Box<TwistedOctahedronSpec>),
     EAbTwOctReport(Label),
     EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwMorse(Label, Label, Vec<(usize, usize)>),
+    EAbTwMorseData(Label),
     EAbTwFiber(Label, Box<ParsedExpr>),
     EAbTwFiberTriangle(Box<EAbTwSpec>),
     EAbTwFiltration(Label, Label, Vec<usize>),
@@ -16384,6 +16387,23 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwOctReport(name)
             }
+            Token::Word("eabTwMorse") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let source = self.label()?;
+                self.expect(Token::RParen)?;
+                self.expect(Token::LBrace)?;
+                let matching = self.eab_morse_matching()?;
+                StatementForm::EAbTwMorse(name, source, matching)
+            }
+            Token::Word("eabTwMorseData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwMorseData(name)
+            }
             Token::Word("eabTwFiber") => {
                 self.advance()?;
                 let name = self.label()?;
@@ -27742,6 +27762,21 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_tw_fiber_expression(&name.text, span, nest);
                 }
+                if matches!(
+                    name.text.as_str(),
+                    "eabTwMorseI" | "eabTwMorseP" | "eabTwMorseH"
+                ) && self.eat(Token::LBracket)?
+                {
+                    use crate::elementary_cochains::twisted_complex::morphisms::morse::Canonical;
+                    let kind = match name.text.as_str() {
+                        "eabTwMorseI" => Canonical::Inclusion,
+                        "eabTwMorseP" => Canonical::Projection,
+                        _ => Canonical::Homotopy,
+                    };
+                    let name = self.label()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbTwMorseMap(kind, name), 0);
+                }
                 if self.token() == Token::LParen {
                     use EAbTwHiddenOp as Hidden;
                     let operation = match name.text.as_str() {
@@ -30099,6 +30134,28 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbTwTop(op, filter, Box::new(input)), depth)
+    }
+
+    fn eab_morse_matching(&mut self) -> Result<Vec<(usize, usize)>> {
+        use crate::elementary_cochains::twisted_complex::MAX_SUMMANDS;
+
+        let mut matching = Vec::new();
+        while self.token() != Token::RBrace {
+            if matching.len() == MAX_SUMMANDS / 2 {
+                return Err(Error::new(
+                    self.span(),
+                    format!("Morse matching allows at most {} pairs", MAX_SUMMANDS / 2),
+                ));
+            }
+            self.expect(Token::LParen)?;
+            matching.push(self.bidegree()?);
+            self.expect(Token::RParen)?;
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(matching)
     }
 
     fn eab_tw_fiber_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
