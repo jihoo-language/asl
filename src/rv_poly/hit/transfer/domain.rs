@@ -9,6 +9,7 @@ use super::Invariants;
 
 pub(crate) mod coherence;
 pub(crate) mod decomposition;
+pub(crate) mod hochschild;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {

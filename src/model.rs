@@ -128,6 +128,7 @@ use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel, Period};
 use crate::rv_phodge::{Module as PHodgeModule, QuadraticSpec, Specification as PHodgeSpec};
+use crate::rv_poly::hit::transfer::domain::hochschild as singer_hoch;
 use crate::rv_poly::{self, hit::transfer::domain as singer, Minors, Polynomial};
 use crate::rv_qgr;
 use crate::rv_qp_quad::{Element as QuadElement, Field as QuadField};
@@ -272,6 +273,8 @@ pub(crate) enum Kind {
     PCeAn(Prime, usize, usize, usize, usize, usize),
     CobarAn(usize, usize, usize),
     Ext(usize, usize),
+    SingerHoch(singer_hoch::Grade),
+    SingerHH(singer_hoch::Grade),
     Singer(singer::Grade),
     ExtAn(usize, usize, usize),
     XExt(TypeId, usize, usize),
@@ -996,6 +999,9 @@ pub(crate) struct Model {
     rv_witt_towers: HashMap<String, Rc<RvWittTower>>,
     rv_tor: HashMap<TypeId, Rc<Tor>>,
     minor_bases: HashMap<MinorsKey, Rc<Minors>>,
+    singer_hoch_spaces: HashMap<singer_hoch::Grade, Rc<singer_hoch::Space>>,
+    singer_hoch_differentials: HashMap<singer_hoch::Grade, Rc<singer_hoch::Differential>>,
+    singer_hoch_classes: HashMap<singer_hoch::Grade, Rc<singer_hoch::Cohomology>>,
     singer_domains: HashMap<singer::Grade, Rc<singer::Domain>>,
     rv_bar_paths: Vec<(String, Rc<rv_bar::Path>)>,
     rv_cyclic_homology: HashMap<TypeId, Rc<rv_hh_homology::Slice<rv_negative::Term>>>,
@@ -1181,6 +1187,9 @@ impl Model {
             rv_witt_towers: HashMap::new(),
             rv_tor: HashMap::new(),
             minor_bases: HashMap::new(),
+            singer_hoch_spaces: HashMap::new(),
+            singer_hoch_differentials: HashMap::new(),
+            singer_hoch_classes: HashMap::new(),
             singer_domains: HashMap::new(),
             rv_bar_paths: Vec::new(),
             rv_cyclic_homology: HashMap::new(),
@@ -1702,6 +1711,10 @@ impl Model {
             }
             Kind::Suspension(base) => self.types[base.0].cardinality_bound.saturating_add(2),
             Kind::Cohomology(..) | Kind::Operations(..) | Kind::Stable(..) => usize::MAX,
+            Kind::SingerHoch(grade) => support_space_size(self.singer_hoch_spaces[&grade].len()),
+            Kind::SingerHH(grade) => {
+                support_space_size(self.singer_hoch_classes[&grade].dimensions().cohomology)
+            }
             Kind::Singer(grade) => support_space_size(self.singer_domains[&grade].dimension()),
             Kind::PCobar(_, s, t)
             | Kind::PCobarAn(_, _, s, t)
@@ -2192,6 +2205,8 @@ impl Model {
         matches!(
             self.kind(ty),
             Kind::Cohomology(..)
+                | Kind::SingerHoch(..)
+                | Kind::SingerHH(..)
                 | Kind::Singer(..)
                 | Kind::SetNat(..)
                 | Kind::MixedChain(..)
@@ -3954,6 +3969,76 @@ impl Model {
     pub(crate) fn singer_type(&mut self, grade: singer::Grade) -> Result<TypeId> {
         self.singer_domain(grade)?;
         self.inhabited_type(Kind::Singer(grade), 0)
+    }
+
+    pub(crate) fn singer_hoch_type(
+        &mut self,
+        grade: singer_hoch::Grade,
+        cohomology: bool,
+    ) -> Result<TypeId> {
+        let kind = if cohomology {
+            self.singer_hoch_homology(grade)?;
+            Kind::SingerHH(grade)
+        } else {
+            self.singer_hoch_space(grade)?;
+            Kind::SingerHoch(grade)
+        };
+        self.inhabited_type(kind, 0)
+    }
+
+    pub(crate) fn singer_hoch_space(
+        &mut self,
+        grade: singer_hoch::Grade,
+    ) -> Result<Rc<singer_hoch::Space>> {
+        if let Some(space) = self.singer_hoch_spaces.get(&grade) {
+            return Ok(space.clone());
+        }
+        let space = singer_hoch::Space::build(self, grade)?;
+        self.allocate(5 + space.storage())?;
+        let space = Rc::new(space);
+        self.singer_hoch_spaces.insert(grade, space.clone());
+        Ok(space)
+    }
+
+    pub(crate) fn singer_hoch_differential(
+        &mut self,
+        grade: singer_hoch::Grade,
+    ) -> Result<Rc<singer_hoch::Differential>> {
+        if let Some(differential) = self.singer_hoch_differentials.get(&grade) {
+            return Ok(differential.clone());
+        }
+        let source = self.singer_hoch_space(grade)?;
+        let target = self.singer_hoch_space(grade.next()?)?;
+        let differential = singer_hoch::Differential::build(self, &source, &target)?;
+        self.allocate(5 + differential.storage())?;
+        let differential = Rc::new(differential);
+        self.singer_hoch_differentials.insert(grade, differential.clone());
+        Ok(differential)
+    }
+
+    pub(crate) fn singer_hoch_homology(
+        &mut self,
+        grade: singer_hoch::Grade,
+    ) -> Result<Rc<singer_hoch::Cohomology>> {
+        if let Some(homology) = self.singer_hoch_classes.get(&grade) {
+            return Ok(homology.clone());
+        }
+        let space = self.singer_hoch_space(grade)?;
+        let homology = if space.len() == 0 {
+            singer_hoch::Cohomology::default()
+        } else {
+            let incoming = if grade.arity == 0 {
+                None
+            } else {
+                Some(self.singer_hoch_differential(grade.previous()?)?)
+            };
+            let outgoing = self.singer_hoch_differential(grade)?;
+            singer_hoch::Cohomology::build(self, &space, incoming.as_deref(), Some(&outgoing))?
+        };
+        self.allocate(5)?;
+        let homology = Rc::new(homology);
+        self.singer_hoch_classes.insert(grade, homology.clone());
+        Ok(homology)
     }
 
     pub(crate) fn singer_domain(&mut self, grade: singer::Grade) -> Result<Rc<singer::Domain>> {
@@ -8662,6 +8747,8 @@ impl Model {
             }
             Kind::Suspension(base) => self.height(base, exact)?.saturating_add(1),
             Kind::Cohomology(..)
+            | Kind::SingerHoch(..)
+            | Kind::SingerHH(..)
             | Kind::Singer(..)
             | Kind::MixedChain(..)
             | Kind::MixedHomology(..)
@@ -9151,6 +9238,17 @@ impl Model {
             }
             &Kind::CobarAn(n, s, t) => out.push(&format!("CobarAn({n}, {s}, {t})")),
             &Kind::Ext(s, t) => out.push(&format!("Ext({s}, {t})")),
+            Kind::SingerHoch(grade) | Kind::SingerHH(grade) => {
+                let name = if matches!(self.kind(ty), Kind::SingerHH(_)) {
+                    "SingerHH"
+                } else {
+                    "SingerHoch"
+                };
+                out.push(&format!(
+                    "{name}({}, {}, {}, {})",
+                    grade.rank, grade.stem, grade.shift, grade.arity
+                ))
+            }
             Kind::Singer(grade) => out.push(&format!("Singer({}, {})", grade.rank, grade.degree)),
             &Kind::ExtAn(n, s, t) => out.push(&format!("ExtAn({n}, {s}, {t})")),
             &Kind::XExt(base, s, t) => {
@@ -10758,6 +10856,14 @@ impl Model {
                 Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) => {
                     let rank = self.adams(ty)?.rank();
                     self.enumerate_supports(0, rank, Value::Class)?
+                }
+                Kind::SingerHoch(grade) => {
+                    let dimension = self.singer_hoch_spaces[&grade].len();
+                    self.enumerate_supports(0, dimension, Value::Class)?
+                }
+                Kind::SingerHH(grade) => {
+                    let dimension = self.singer_hoch_classes[&grade].dimensions().cohomology;
+                    self.enumerate_supports(0, dimension, Value::Class)?
                 }
                 Kind::Singer(grade) => {
                     let dimension = self.singer_domains[&grade].dimension();

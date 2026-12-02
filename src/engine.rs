@@ -191,6 +191,7 @@ use crate::rv_newton;
 use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel};
+use crate::rv_poly::hit::transfer::domain::hochschild as singer_hoch;
 use crate::rv_poly::{self, hit::transfer::domain as singer};
 use crate::rv_qconnection;
 use crate::rv_qgr;
@@ -244,7 +245,9 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{SingerCoherence, SingerHigher, SingerRepaired, SingerUnary, TlOp, WzwOp};
+use crate::syntax::{
+    SingerCoherence, SingerHigher, SingerHochOp, SingerRepaired, SingerUnary, TlOp, WzwOp,
+};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -1068,6 +1071,8 @@ enum TypedForm {
     Local(usize),
     Point(usize),
     Constant(Value),
+    SingerHochOperation(SingerHochOp, singer_hoch::Grade, Box<TypedExpr>),
+    SingerHochTertiary(singer_hoch::Grade),
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
@@ -6084,6 +6089,14 @@ impl Engine {
                     .singer_quartic_candidate(*arguments, "singerQuarticWitness")?;
                 let witness = self.singer_quartic_selection(index, &candidate, &inputs)?;
                 format!("singerQuarticWitness = {}", witness.report())
+            }
+            StatementForm::SingerHochDims(grade) => {
+                let dims = self.model.singer_hoch_homology(grade)?.dimensions();
+                format!(
+                    "singerHochDims[{},{},{},{}] = cochains {}, cycles {}, boundaries {}, cohomology {}",
+                    grade.rank, grade.stem, grade.shift, grade.arity,
+                    dims.cochains, dims.cycles, dims.boundaries, dims.cohomology
+                )
             }
             StatementForm::SingerIndecomposables(rank, degree) => {
                 let grade = singer::Grade::new(rank, degree)?;
@@ -14124,6 +14137,38 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerHochOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match operation {
+                    SingerHochOp::Differential => self
+                        .model
+                        .singer_hoch_differential(*grade)?
+                        .apply(&mut self.model, &support)?,
+                    SingerHochOp::Class => self
+                        .model
+                        .singer_hoch_homology(*grade)?
+                        .project(&mut self.model, &support)?,
+                    SingerHochOp::Representative => self
+                        .model
+                        .singer_hoch_homology(*grade)?
+                        .representative(&mut self.model, &support)?,
+                    SingerHochOp::Primitive => {
+                        let incoming = self.model.singer_hoch_differential(grade.previous()?)?;
+                        singer_hoch::primitive(&mut self.model, &incoming, &support)?
+                    }
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
+            TypedForm::SingerHochTertiary(grade) => {
+                let space = self.model.singer_hoch_space(*grade)?;
+                let differential = self.model.singer_hoch_differential(*grade)?;
+                let result = singer_hoch::tertiary(&mut self.model, &space, &differential)?;
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
             TypedForm::SingerUnary(operation, input) => {
                 let Kind::Singer(grade) = *self.model.kind(input.ty) else {
                     unreachable!()
@@ -21535,7 +21580,10 @@ macro_rules! adams_expression {
 
 macro_rules! singer_expression {
     () => {
-        ExprForm::SingerGenerator(..)
+        ExprForm::SingerHochGenerator(..)
+            | ExprForm::SingerHochTertiary(..)
+            | ExprForm::SingerHochOperation(..)
+            | ExprForm::SingerGenerator(..)
             | ExprForm::SingerUnary(..)
             | ExprForm::SingerCoherence(..)
             | ExprForm::SingerHigherContains(..)
@@ -21822,6 +21870,9 @@ impl Checker<'_> {
             }
             TypeForm::CobarAn(n, s, t) => self.model.profile_cobar_type(Profile::An(n), s, t),
             TypeForm::Ext(s, t) => self.model.ext_type(s, t),
+            TypeForm::SingerHoch(grade, cohomology) => {
+                self.model.singer_hoch_type(grade, cohomology)
+            }
             TypeForm::Singer(rank, degree) => {
                 self.model.singer_type(singer::Grade::new(rank, degree)?)
             }
@@ -23406,6 +23457,7 @@ impl Checker<'_> {
                     Kind::RvTl(..) => rv_tl::zero(),
                     Kind::RVWzw(..) => rv_wzw::zero(),
                     Kind::RVLaurent(..) => rv_laurent::zero(),
+                    Kind::SingerHoch(..) | Kind::SingerHH(..) => cohomology::zero(),
                     Kind::Singer(..) => cohomology::zero(),
                     Kind::Cohomology(..) | Kind::Stable(..) | Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) | Kind::XExt(..) | Kind::MapExt(..) | Kind::May(..) | Kind::MayAn(..) | Kind::MapMay(..) | Kind::CeAn(..) => {
                         cohomology::zero()
@@ -26506,6 +26558,47 @@ impl Checker<'_> {
 
     fn expr_singer(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
+            ExprForm::SingerHochGenerator(grade, cohomology, index, at) => {
+                let ty = self.model.singer_hoch_type(grade, cohomology)?;
+                let dimension = if cohomology {
+                    self.model
+                        .singer_hoch_homology(grade)?
+                        .dimensions()
+                        .cohomology
+                } else {
+                    self.model.singer_hoch_space(grade)?.len()
+                };
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerHochTertiary(grade) => {
+                let ty = self.model.singer_hoch_type(grade, false)?;
+                Ok((ty, TypedForm::SingerHochTertiary(grade)))
+            }
+            ExprForm::SingerHochOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (SingerHochOp::Representative, Kind::SingerHH(grade)) => *grade,
+                    (SingerHochOp::Representative, _) => {
+                        return Err(self.invalid_operand(&input, name, "a Singer Hochschild class"));
+                    }
+                    (_, Kind::SingerHoch(grade)) => *grade,
+                    _ => {
+                        return Err(self.invalid_operand(&input, name, "a Singer Hochschild cochain"));
+                    }
+                };
+                let ty = match operation {
+                    SingerHochOp::Differential => self.model.singer_hoch_type(grade.next()?, false)?,
+                    SingerHochOp::Class => self.model.singer_hoch_type(grade, true)?,
+                    SingerHochOp::Representative => self.model.singer_hoch_type(grade, false)?,
+                    SingerHochOp::Primitive => self.model.singer_hoch_type(grade.previous()?, false)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochOperation(operation, grade, Box::new(input)),
+                ))
+            }
             ExprForm::SingerGenerator(rank, degree, index, at) => {
                 let grade = singer::Grade::new(rank, degree)?;
                 let ty = self.model.singer_type(grade)?;
@@ -31196,6 +31289,8 @@ impl Checker<'_> {
                     self.model.kind(left.ty),
                     Kind::Cohomology(..)
                         | Kind::Stable(..)
+                        | Kind::SingerHoch(..)
+                        | Kind::SingerHH(..)
                         | Kind::Singer(..)
                         | Kind::Operations(..)
                         | Kind::Cobar(..)

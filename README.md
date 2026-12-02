@@ -60,6 +60,7 @@ A `space` declaration gives generators for a partial order. For example, `space 
 | `PCEAn(p, n, r, s, t, f)` | The Cartan–Eilenberg page for the central extension by $E(Q_n)$ in $\mathcal A_p(n)$. |
 | `CobarAn(n, s, t)` | The discrete space of normalized cobar cochains for the dual of $\mathcal A(n)$. |
 | `ExtAn(n, s, t)` | The discrete space of Ext classes over $\mathcal A(n)$ in filtration `s` and internal degree `t`. |
+| `SingerHoch(R, N, q, k)` and `SingerHH(R, N, q, k)` | Singer Hochschild cochains and cohomology in a finite rank and stem window. |
 | `XExt(X, s, t)` | The discrete space of mod-two Adams $E_2$ classes for the suspension spectrum of `X` with a disjoint basepoint. |
 | `MapExt(X, Y, s, t)` | The discrete space of mod-two Adams $E_2$ classes for stable maps from `X` to `Y`, with disjoint basepoints. |
 | `MapMay(X, Y, r, s, t, f)` | The discrete space of algebraic May page classes of bivariant cobar morphisms. |
@@ -3481,6 +3482,16 @@ Both orders of a distinct pair are counted as separate symmetry rows. Each diago
 `singerJointWitness[S,n];` reports a common correction or a detector supported on specified symmetry and associativity rows. Every input descriptor is `(rank, stem, basis index)`, and each entry gives its Ext basis index. ASL recomputes the ordinary symmetry and associator classes to verify the correction on all tuples, or the detector's pairing of one and its annihilation of every common parameter column. The calculation concerns the chosen representatives and this finite slice.
 
 At $(S,n)=(3,6)$ both blocks admit corrections separately. The joint rank is 3 on a seven-dimensional target and the two-entry detector rules out a common correction. At $(4,2)$ the joint system is removable. At $(2,0)$ the diagonal class of $(h_0,h_0)$ survives every binary change. [Joint Singer gauge example](examples/rv-singer-joint-gauge.asl)
+
+### Finite Singer Hochschild cohomology
+
+`SingerHoch(R,N,q,k)` is the normalized cochain space over $\mathbb F_2$ in arity $k$ for the rank bound $R$, stem bound $N$, and coefficient filtration shift $q$. Its finite window includes every ordered $k$-tuple of positive-rank Singer basis elements whose total rank $r$ is at most $R$ and whose total stem is at most $N$. Arity zero uses the empty tuple. For a tuple of internal degree $t$ the coefficient space is `Ext(r-q,t)`, with zero coefficients if $r<q$. Coordinates are ordered lexicographically by the tuple of (rank, stem, Singer basis index) labels, then by Ext basis index.
+
+Use `singerHochGen[R,N,q,k,i]` for a cochain coordinate and `singerHHGen[R,N,q,k,i]` for a basis vector of the finite cohomology type `SingerHH(R,N,q,k)`. Both types use `zero` and `add`. The differential `singerHochD(f)` increases arity by one. It multiplies the endpoint transfer classes into the cochain value by the Yoneda product and sums the values on tuples with each adjacent Singer product inserted. The rank and stem bounds are preserved when a pair is merged, and an endpoint removal stays in the window. ASL checks that the two differentials compose to zero when it computes cohomology.
+
+`singerHochDims[R,N,q,k];` reports cochains, cycles, boundaries, and cohomology. `singerHHClass(f)` projects a cocycle, `singerHHRep(x)` returns a canonical representative, and `singerHochPrimitive(f)` finds an antecedent in arity $k-1$ for a boundary and checks its differential.
+
+`singerHochTertiary[R,N]` evaluates the fixed tertiary Singer obstruction on the whole window as a cochain in `SingerHoch(R,N,1,3)` and checks its differential. At $(R,N)=(3,1)$ its value on $(h_0,h_1,h_0)$ is $h_1^2$ and represents the unique nonzero cohomology class. The adjacent products vanish on this triple, and the endpoint terms of any coboundary use zero coefficients in `Ext(1,3)`. The smaller window $(3,0)$ has zero cochains in this arity. [Finite Singer Hochschild example](examples/rv-singer-hoch.asl)
 
 ### Homogeneous rank ideals
 

@@ -126,6 +126,7 @@ pub(crate) enum TypeForm {
     PCeAn(usize, usize, usize, usize, usize, usize),
     CobarAn(usize, usize, usize),
     Ext(usize, usize),
+    SingerHoch(crate::rv_poly::hit::transfer::domain::hochschild::Grade, bool),
     Singer(usize, usize),
     ExtAn(usize, usize, usize),
     XExt(Box<ParsedType>, usize, usize),
@@ -916,7 +917,44 @@ impl SingerSymmetry {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHochOp {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+}
+
+impl SingerHochOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochD" => Some(Self::Differential),
+            "singerHHClass" => Some(Self::Class),
+            "singerHHRep" => Some(Self::Representative),
+            "singerHochPrimitive" => Some(Self::Primitive),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "singerHochD",
+            Self::Class => "singerHHClass",
+            Self::Representative => "singerHHRep",
+            Self::Primitive => "singerHochPrimitive",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
+    SingerHochGenerator(
+        crate::rv_poly::hit::transfer::domain::hochschild::Grade,
+        bool,
+        usize,
+        Span,
+    ),
+    SingerHochTertiary(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
+    SingerHochOperation(SingerHochOp, Box<ParsedExpr>),
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
@@ -1838,6 +1876,7 @@ pub(crate) enum StatementForm {
     RvKamekoRank(Vec<usize>, usize),
     RvSingerData(Vec<usize>, usize),
     RvSingerSq0Data(Vec<usize>, usize, usize),
+    SingerHochDims(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerIndecomposables(usize, usize),
     SingerRepairData(Box<[ParsedExpr; 4]>),
     SingerQuarticDistribution(Box<[ParsedExpr; 4]>),
@@ -19240,6 +19279,13 @@ impl<'src> Parser<'src> {
                 let index = self.singer_quartic_index()?;
                 StatementForm::SingerQuarticWitness(index, Box::new(self.paren_arguments(0)?))
             }
+            Token::Word("singerHochDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let grade = self.singer_hoch_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerHochDims(grade)
+            }
             Token::Word("singerIndecomposables") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -19452,6 +19498,20 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let (n, s, t) = self.profile_bidegree()?;
         Ok((p, n, s, t))
+    }
+
+    fn singer_hoch_grade(
+        &mut self,
+    ) -> Result<crate::rv_poly::hit::transfer::domain::hochschild::Grade> {
+        let (rank, stem) = self.bidegree()?;
+        self.expect(Token::Comma)?;
+        let (shift, arity) = self.bidegree()?;
+        Ok(crate::rv_poly::hit::transfer::domain::hochschild::Grade {
+            rank,
+            stem,
+            shift,
+            arity,
+        })
     }
 
     fn bidegree(&mut self) -> Result<(usize, usize)> {
@@ -21220,6 +21280,11 @@ impl<'src> Parser<'src> {
                 TypeForm::PMayAn(p, n, r, s, t, f)
             };
             return ty(span, kind, 0);
+        }
+        if matches!(name.text.as_str(), "SingerHoch" | "SingerHH") && self.eat(Token::LParen)? {
+            let grade = self.singer_hoch_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::SingerHoch(grade, name.text == "SingerHH"), 0);
         }
         if matches!(
             name.text.as_str(),
@@ -25733,6 +25798,42 @@ impl<'src> Parser<'src> {
                     let (index, at) = self.number()?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::ExtGenerator(s, t, index, at), 0);
+                }
+                if matches!(name.text.as_str(), "singerHochGen" | "singerHHGen")
+                    && self.eat(Token::LBracket)?
+                {
+                    let grade = self.singer_hoch_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    let cohomology = name.text == "singerHHGen";
+                    return expr(
+                        span,
+                        ExprForm::SingerHochGenerator(grade, cohomology, index, at),
+                        0,
+                    );
+                }
+                if name.text == "singerHochTertiary" && self.eat(Token::LBracket)? {
+                    let (rank, stem) = self.bidegree()?;
+                    self.expect(Token::RBracket)?;
+                    let grade = crate::rv_poly::hit::transfer::domain::hochschild::Grade {
+                        rank,
+                        stem,
+                        shift: 1,
+                        arity: 3,
+                    };
+                    return expr(span, ExprForm::SingerHochTertiary(grade), 0);
+                }
+                if let Some(operation) =
+                    SingerHochOp::from_name(&name.text).filter(|_| self.token() == Token::LParen)
+                {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHochOperation(operation, Box::new(input)),
+                        depth,
+                    );
                 }
                 if name.text == "singerGen" && self.eat(Token::LBracket)? {
                     let (rank, degree) = self.bidegree()?;
