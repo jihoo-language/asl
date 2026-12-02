@@ -191,7 +191,7 @@ use crate::rv_newton;
 use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel};
-use crate::rv_poly;
+use crate::rv_poly::{self, hit::transfer::domain as singer};
 use crate::rv_qconnection;
 use crate::rv_qgr;
 use crate::rv_qp_quad::{self, Element as QuadElement, Field as QuadField, Unary as QuadUnary};
@@ -244,7 +244,7 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{TlOp, WzwOp};
+use crate::syntax::{SingerUnary, TlOp, WzwOp};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -1068,6 +1068,8 @@ enum TypedForm {
     Local(usize),
     Point(usize),
     Constant(Value),
+    SingerUnary(SingerUnary, Box<TypedExpr>),
+    SingerProduct(Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Cobar(CobarOp, Box<TypedExpr>),
     RestrictAlgebra(Profile, Box<TypedExpr>),
@@ -14034,6 +14036,52 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerUnary(operation, input) => {
+                let Kind::Singer(grade) = *self.model.kind(input.ty) else {
+                    unreachable!()
+                };
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let source = self.model.singer_domain(grade)?;
+                match operation {
+                    SingerUnary::Cobar => {
+                        let words = source.cobar(&mut self.model, &support)?;
+                        self.model.allocate(words.iter().map(cobar::word_cells).sum())?;
+                        Ok(Value::Cobar(words.into()))
+                    }
+                    SingerUnary::Image => {
+                        let words = source.cobar(&mut self.model, &support)?;
+                        adams::class(&mut self.model, expr.ty, &words)
+                    }
+                    SingerUnary::Sq0 => {
+                        let target = self.model.singer_domain(grade.sq0()?)?;
+                        let image = singer::sq0(&mut self.model, (&source, &support), &target)?;
+                        self.model.allocate(image.len())?;
+                        Ok(Value::Class(image.into()))
+                    }
+                }
+            }
+            TypedForm::SingerProduct(operands) => {
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(left_grade), Kind::Singer(right_grade), Kind::Singer(grade)] = [
+                    self.model.kind(left.ty),
+                    self.model.kind(right.ty),
+                    self.model.kind(expr.ty),
+                ] else {
+                    unreachable!()
+                };
+                let [left_grade, right_grade, grade] = [*left_grade, *right_grade, *grade];
+                let (Value::Class(a), Value::Class(b)) = (self.eval(left)?, self.eval(right)?) else {
+                    unreachable!()
+                };
+                let left = self.model.singer_domain(left_grade)?;
+                let right = self.model.singer_domain(right_grade)?;
+                let target = self.model.singer_domain(grade)?;
+                let product = singer::product(&mut self.model, (&left, &a), (&right, &b), &target)?;
+                self.model.allocate(product.len())?;
+                Ok(Value::Class(product.into()))
+            }
             TypedForm::SetReflectExtend {
                 reflection,
                 source,
@@ -21400,6 +21448,9 @@ impl Checker<'_> {
             }
             TypeForm::CobarAn(n, s, t) => self.model.profile_cobar_type(Profile::An(n), s, t),
             TypeForm::Ext(s, t) => self.model.ext_type(s, t),
+            TypeForm::Singer(rank, degree) => {
+                self.model.singer_type(singer::Grade::new(rank, degree)?)
+            }
             TypeForm::ExtAn(n, s, t) => self.model.profile_ext_type(Profile::An(n), s, t),
             TypeForm::XExt(base, s, t) => {
                 let base = self.ty(*base)?;
@@ -22978,6 +23029,7 @@ impl Checker<'_> {
                     Kind::RvTl(..) => rv_tl::zero(),
                     Kind::RVWzw(..) => rv_wzw::zero(),
                     Kind::RVLaurent(..) => rv_laurent::zero(),
+                    Kind::Singer(..) => cohomology::zero(),
                     Kind::Cohomology(..) | Kind::Stable(..) | Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) | Kind::XExt(..) | Kind::MapExt(..) | Kind::May(..) | Kind::MayAn(..) | Kind::MapMay(..) | Kind::CeAn(..) => {
                         cohomology::zero()
                     }
@@ -24371,6 +24423,34 @@ impl Checker<'_> {
                 let rank = self.model.adams(ty)?.rank();
                 let value = self.generator(ty, rank, index, at)?;
                 Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerGenerator(rank, degree, index, at) => {
+                let grade = singer::Grade::new(rank, degree)?;
+                let ty = self.model.singer_type(grade)?;
+                let dimension = self.model.singer_domain(grade)?.dimension();
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let grade = self.singer_operand(&input, operation.name())?;
+                let (rank, total) = grade.ext_bidegree()?;
+                let ty = match operation {
+                    SingerUnary::Cobar => self.model.cobar_type(rank, total)?,
+                    SingerUnary::Image => self.model.ext_type(rank, total)?,
+                    SingerUnary::Sq0 => self.model.singer_type(grade.sq0()?)?,
+                };
+                Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
+            }
+            ExprForm::SingerProduct(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = self
+                    .singer_operand(&left, "singerProduct")?
+                    .product(self.singer_operand(&right, "singerProduct")?)?;
+                let ty = self.model.singer_type(grade)?;
+                Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
             }
             ExprForm::ExtAnGenerator(n, s, t, index, at) => {
                 let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
@@ -26190,6 +26270,9 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if matches!(self.model.kind(input.ty), Kind::Singer(..)) {
+                    return Ok((input.ty, input.kind));
+                }
                 if matches!(self.model.kind(input.ty), Kind::VerbitskyCyclic(..)) {
                     return Ok((
                         input.ty,
@@ -30496,6 +30579,13 @@ impl Checker<'_> {
         }
     }
 
+    fn singer_operand(&self, value: &TypedExpr, operation: &str) -> Result<singer::Grade> {
+        match *self.model.kind(value.ty) {
+            Kind::Singer(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(value, operation, "a Singer element")),
+        }
+    }
+
     fn invalid_operand(&self, value: &TypedExpr, op: &str, expected: &str) -> Error {
         Error::new(
             value.span,
@@ -30519,6 +30609,7 @@ impl Checker<'_> {
                     self.model.kind(left.ty),
                     Kind::Cohomology(..)
                         | Kind::Stable(..)
+                        | Kind::Singer(..)
                         | Kind::Operations(..)
                         | Kind::Cobar(..)
                         | Kind::MCobar(..)

@@ -128,7 +128,7 @@ use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel, Period};
 use crate::rv_phodge::{Module as PHodgeModule, QuadraticSpec, Specification as PHodgeSpec};
-use crate::rv_poly::{self, Minors, Polynomial};
+use crate::rv_poly::{self, hit::transfer::domain as singer, Minors, Polynomial};
 use crate::rv_qgr;
 use crate::rv_qp_quad::{Element as QuadElement, Field as QuadField};
 use crate::rv_res_space::{self, Grade as ResGrade, Space as ResSpace};
@@ -272,6 +272,7 @@ pub(crate) enum Kind {
     PCeAn(Prime, usize, usize, usize, usize, usize),
     CobarAn(usize, usize, usize),
     Ext(usize, usize),
+    Singer(singer::Grade),
     ExtAn(usize, usize, usize),
     XExt(TypeId, usize, usize),
     MapCobar(TypeId, TypeId, usize, i64),
@@ -995,6 +996,7 @@ pub(crate) struct Model {
     rv_witt_towers: HashMap<String, Rc<RvWittTower>>,
     rv_tor: HashMap<TypeId, Rc<Tor>>,
     minor_bases: HashMap<MinorsKey, Rc<Minors>>,
+    singer_domains: HashMap<singer::Grade, Rc<singer::Domain>>,
     rv_bar_paths: Vec<(String, Rc<rv_bar::Path>)>,
     rv_cyclic_homology: HashMap<TypeId, Rc<rv_hh_homology::Slice<rv_negative::Term>>>,
     rv_negative_homology: HashMap<TypeId, Rc<rv_hh_homology::Slice<rv_negative::Term>>>,
@@ -1179,6 +1181,7 @@ impl Model {
             rv_witt_towers: HashMap::new(),
             rv_tor: HashMap::new(),
             minor_bases: HashMap::new(),
+            singer_domains: HashMap::new(),
             rv_bar_paths: Vec::new(),
             rv_cyclic_homology: HashMap::new(),
             rv_negative_homology: HashMap::new(),
@@ -1699,6 +1702,7 @@ impl Model {
             }
             Kind::Suspension(base) => self.types[base.0].cardinality_bound.saturating_add(2),
             Kind::Cohomology(..) | Kind::Operations(..) | Kind::Stable(..) => usize::MAX,
+            Kind::Singer(grade) => support_space_size(self.singer_domains[&grade].dimension()),
             Kind::PCobar(_, s, t)
             | Kind::PCobarAn(_, _, s, t)
             | Kind::PExt(_, s, t)
@@ -2188,6 +2192,7 @@ impl Model {
         matches!(
             self.kind(ty),
             Kind::Cohomology(..)
+                | Kind::Singer(..)
                 | Kind::SetNat(..)
                 | Kind::MixedChain(..)
                 | Kind::MixedHomology(..)
@@ -3944,6 +3949,22 @@ impl Model {
 
     pub(crate) fn ext_type(&mut self, s: usize, t: usize) -> Result<TypeId> {
         self.profile_ext_type(Profile::Full, s, t)
+    }
+
+    pub(crate) fn singer_type(&mut self, grade: singer::Grade) -> Result<TypeId> {
+        self.singer_domain(grade)?;
+        self.inhabited_type(Kind::Singer(grade), 0)
+    }
+
+    pub(crate) fn singer_domain(&mut self, grade: singer::Grade) -> Result<Rc<singer::Domain>> {
+        if let Some(domain) = self.singer_domains.get(&grade) {
+            return Ok(domain.clone());
+        }
+        let domain = singer::Domain::build(self, grade)?;
+        self.allocate(3 + domain.storage())?;
+        let domain = Rc::new(domain);
+        self.singer_domains.insert(grade, domain.clone());
+        Ok(domain)
     }
 
     pub(crate) fn profile_ext_type(
@@ -8641,6 +8662,7 @@ impl Model {
             }
             Kind::Suspension(base) => self.height(base, exact)?.saturating_add(1),
             Kind::Cohomology(..)
+            | Kind::Singer(..)
             | Kind::MixedChain(..)
             | Kind::MixedHomology(..)
             | Kind::MixedMinimum(..)
@@ -9129,6 +9151,7 @@ impl Model {
             }
             &Kind::CobarAn(n, s, t) => out.push(&format!("CobarAn({n}, {s}, {t})")),
             &Kind::Ext(s, t) => out.push(&format!("Ext({s}, {t})")),
+            Kind::Singer(grade) => out.push(&format!("Singer({}, {})", grade.rank, grade.degree)),
             &Kind::ExtAn(n, s, t) => out.push(&format!("ExtAn({n}, {s}, {t})")),
             &Kind::XExt(base, s, t) => {
                 out.push("XExt(")?;
@@ -10735,6 +10758,10 @@ impl Model {
                 Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) => {
                     let rank = self.adams(ty)?.rank();
                     self.enumerate_supports(0, rank, Value::Class)?
+                }
+                Kind::Singer(grade) => {
+                    let dimension = self.singer_domains[&grade].dimension();
+                    self.enumerate_supports(0, dimension, Value::Class)?
                 }
                 Kind::XExt(..) => {
                     let rank = self.xext(ty)?.rank();

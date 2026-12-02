@@ -126,6 +126,7 @@ pub(crate) enum TypeForm {
     PCeAn(usize, usize, usize, usize, usize, usize),
     CobarAn(usize, usize, usize),
     Ext(usize, usize),
+    Singer(usize, usize),
     ExtAn(usize, usize, usize),
     XExt(Box<ParsedType>, usize, usize),
     MapCobar(Box<ParsedType>, Box<ParsedType>, usize, i64),
@@ -828,7 +829,27 @@ pub(crate) struct MapGenerator {
     pub(crate) span: Span,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerUnary {
+    Cobar,
+    Image,
+    Sq0,
+}
+
+impl SingerUnary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerCobar",
+            Self::Image => "singerImage",
+            Self::Sq0 => "singerSq0",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
+    SingerGenerator(usize, usize, usize, Span),
+    SingerUnary(SingerUnary, Box<ParsedExpr>),
+    SingerProduct(Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
     Postnikov(Box<crate::rv_crossed::postnikov::Expression>),
     DrinfeldDouble(Box<crate::rv_crossed::drinfeld_double::Expression>),
@@ -21068,7 +21089,7 @@ impl<'src> Parser<'src> {
         }
         if matches!(
             name.text.as_str(),
-            "A" | "Bar" | "H2" | "H" | "Susp" | "Stable" | "Cobar" | "Ext"
+            "A" | "Bar" | "H2" | "H" | "Susp" | "Stable" | "Cobar" | "Ext" | "Singer"
         ) && self.eat(Token::LParen)?
         {
             let (kind, depth) = if matches!(name.text.as_str(), "A" | "Bar" | "H2") {
@@ -21079,10 +21100,11 @@ impl<'src> Parser<'src> {
                     _ => TypeForm::Operations(degree),
                 };
                 (kind, 0)
-            } else if matches!(name.text.as_str(), "Cobar" | "Ext") {
+            } else if matches!(name.text.as_str(), "Cobar" | "Ext" | "Singer") {
                 let (s, t) = self.bidegree()?;
                 let kind = match name.text.as_str() {
                     "Cobar" => TypeForm::Cobar(s, t),
+                    "Singer" => TypeForm::Singer(s, t),
                     _ => TypeForm::Ext(s, t),
                 };
                 (kind, 0)
@@ -25553,6 +25575,30 @@ impl<'src> Parser<'src> {
                     let (index, at) = self.number()?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::ExtGenerator(s, t, index, at), 0);
+                }
+                if name.text == "singerGen" && self.eat(Token::LBracket)? {
+                    let (rank, degree) = self.bidegree()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::SingerGenerator(rank, degree, index, at), 0);
+                }
+                if name.text == "singerProduct" && self.token() == Token::LParen {
+                    let arguments = self.paren_pair(nest)?;
+                    let depth = arguments[0].depth.max(arguments[1].depth) + 1;
+                    return expr(span, ExprForm::SingerProduct(Box::new(arguments)), depth);
+                }
+                if matches!(name.text.as_str(), "singerCobar" | "singerImage" | "singerSq0")
+                    && self.token() == Token::LParen
+                {
+                    let action = match name.text.as_str() {
+                        "singerCobar" => SingerUnary::Cobar,
+                        "singerImage" => SingerUnary::Image,
+                        _ => SingerUnary::Sq0,
+                    };
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::SingerUnary(action, Box::new(input)), depth);
                 }
                 if name.text == "extangen" && self.eat(Token::LBracket)? {
                     let (n, s, t) = self.profile_bidegree()?;

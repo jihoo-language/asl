@@ -20,6 +20,7 @@ use crate::linear::Basis;
 use crate::model::{Model, Value};
 use crate::rv_poly::{self, Monomial as DividedMonomial};
 
+pub(crate) mod domain;
 pub(crate) mod frobenius;
 
 pub(crate) fn bidegree(width: usize, degree: usize) -> Result<(usize, usize)> {
@@ -76,7 +77,7 @@ pub(crate) fn data(model: &mut Model, width: usize, degree: usize) -> Result<Tra
     let domain = invariants.rank();
     for index in 0..domain {
         let stored = retained + images.cells() + connecting.cells;
-        let lift = primitive_lift(model, &invariants, index, stored)?;
+        let lift = primitive_lift(model, &invariants, &[index], stored)?;
         let words = connecting.compute(model, grade, &lift, retained + images.cells())?;
         let coordinates = ext.project(model, &words)?;
         drop(words);
@@ -100,15 +101,18 @@ pub(crate) fn primitive(
     invariants: &Invariants,
     index: usize,
 ) -> Result<Vec<DividedMonomial>> {
-    primitive_lift(model, invariants, index, invariants.storage())
+    primitive_lift(model, invariants, &[index], invariants.storage())
 }
 
 fn primitive_lift(
     model: &mut Model,
     invariants: &Invariants,
-    index: usize,
+    support: &[usize],
     retained: usize,
 ) -> Result<Vec<DividedMonomial>> {
+    let Some(&index) = support.last() else {
+        return Ok(Vec::new());
+    };
     if index >= invariants.rank() {
         return Err(Error::plain(format!(
             "Singer transfer basis index {index} is outside 0..{}",
@@ -123,9 +127,11 @@ fn primitive_lift(
 
     // Solve the invariant pairing equations in ascending pivot order,
     // setting the nonpivot free coordinates to zero.
+    let mut desired = support.iter().copied().peekable();
     for (other, row) in invariants.basis().enumerate() {
         let (&pivot, tail) = row.split_last().expect("invariant basis row");
-        functional[pivot] = pairing(model, tail, &functional)? ^ (other == index);
+        functional[pivot] =
+            pairing(model, tail, &functional)? ^ desired.next_if_eq(&other).is_some();
     }
 
     // Extend to all monomials through the quotient. Each normal expression
@@ -152,8 +158,9 @@ fn primitive_lift(
             ));
         }
     }
+    let mut desired = support.iter().copied().peekable();
     for (other, row) in invariants.basis().enumerate() {
-        if pairing(model, row, &functional)? != (other == index) {
+        if pairing(model, row, &functional)? != desired.next_if_eq(&other).is_some() {
             return Err(Error::plain(
                 "Singer transfer lift has incorrect invariant pairings",
             ));
@@ -256,7 +263,7 @@ pub(crate) fn canonical_cocycle(
     let mut connecting = ConnectingMaps::default();
     for &index in support {
         let working = retained + support_cells(&sum);
-        let lift = primitive_lift(model, invariants, index, working + connecting.cells)?;
+        let lift = primitive_lift(model, invariants, &[index], working + connecting.cells)?;
         let words = connecting.compute(model, grade, &lift, working)?;
         check_storage(working + connecting.cells + rv_poly::cells(&lift) + support_cells(&words))?;
         sum = cobar::add_support(model, &sum, &words)?;
