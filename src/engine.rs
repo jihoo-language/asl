@@ -52,6 +52,7 @@ use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
+use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use dickson::margolis;
@@ -2517,6 +2518,14 @@ impl Engine {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
                 let report = self.model.eab_tw_ext_group(&grade)?.summary()?;
                 format!("eabTwExtDims[{}, {}, {}, {}] = {report}", grade.source, grade.target, grade.degree, grade.twist)
+            }
+            StatementForm::EAbTwOctahedron(spec) => {
+                self.define_eab_tw_octahedron(*spec)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwOctReport(name) => {
+                let octahedron = self.model.eab_tw_octahedron(&name)?;
+                format!("eabTwOctReport[{}] = {}", name.text, octahedron.report())
             }
             StatementForm::EAbTwFiber(name, input) => {
                 self.define_eab_tw_fiber(name, *input)?;
@@ -15220,6 +15229,21 @@ impl Engine {
         }
     }
 
+    fn define_eab_tw_octahedron(&mut self, spec: crate::syntax::TwistedOctahedronSpec) -> Result<()> {
+        let crate::syntax::TwistedOctahedronSpec { name, composite, nested, first, second } = spec;
+        self.model.check_new_eab_tw_octahedron(&name, &composite, &nested)?;
+        let first = self.model.eab_tw_fiber(&first)?;
+        let second = self.model.eab_tw_fiber(&second)?;
+        let value = octahedron::Octahedron::build(
+            &mut self.model,
+            first,
+            second,
+            composite.text.as_str().into(),
+            nested.text.as_str().into(),
+        ).map_err(|error| error.at(name.span))?;
+        self.model.define_eab_tw_octahedron(name, &composite, &nested, value)
+    }
+
     fn define_eab_tw_fiber(&mut self, name: Label, input: ParsedExpr) -> Result<()> {
         self.model.check_new_eab_twist(&name)?;
         let input = self.checker().expr(input)?;
@@ -23333,6 +23357,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwExtGen(..)
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
+            | ExprForm::EAbTwOctMap(..)
             | ExprForm::EAbTwFiberCanonical(..)
             | ExprForm::EAbTwFiberGauge(..)
             | ExprForm::EAbTwTop(..)
@@ -29691,6 +29716,12 @@ impl Checker<'_> {
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
+            ExprForm::EAbTwOctMap(arrow, name) => {
+                let octahedron = self.model.eab_tw_octahedron(&name)?;
+                let (grade, matrix) = octahedron.map(arrow);
+                let ty = self.model.eab_tw_hom_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwHom(matrix.clone()))))
+            }
             ExprForm::EAbTwFiberCanonical(kind, name) => {
                 let fiber = self.model.eab_tw_fiber(&name)?;
                 let (grade, value) = fiber.canonical(self.model, kind)?;

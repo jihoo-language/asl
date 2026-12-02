@@ -4653,6 +4653,34 @@ The rank-zero triangle for multiplication by six has bracket $1+6\mathbb Z$. The
 
 `eabTwFiberGauge[Old,New](w)` takes a degree-minus-one raw Hom cochain $W$ with the defining endpoints and character. It verifies $f'=f+\partial W$ by taking the Hom differential of the triangular map $(y,x)\mapsto(y+Wx,x)$. It also verifies the opposite map with $-W$ and both strict inverse composites. The example computes a genuinely nonzero $W$ with nonzero differential, acts on the ordinary fiber cochains, and uses the induced isomorphism inside a finite abstraction. [Homotopy fiber example](examples/elementary-abelian-homotopy-fiber.asl)
 
+### Chain-level octahedra of twisted homotopy fibers
+
+`eabTwOctahedron O[Fc,N](Ff,Fg);` takes declared fibers of composable closed degree-zero
+morphisms $f:A\to B$ and $g:B\to C$, with characters $\sigma$ and $\tau$.
+ASL checks their declared middle object, constructs `Fc` as the fiber of $gf$, and constructs
+`N` as the fiber of the map $u:F_f\to F_{gf}$. All three new names must be fresh and distinct.
+The two fibers and the octahedron are registered together after verification.
+
+`eabTwOctU[O]`, `eabTwOctV[O]`, and `eabTwOctH[O]` are typed morphism cochains.
+On the standard fiber slots they act by
+$u(b,a)=(gb,a)$, $v(c,a)=(c,fa)$, and $H(b,a)=(0,b)$.
+The degrees of $u,v,H$ are $0,0,-1$ and their characters are $\tau,0,\tau$.
+The interpreter checks that $u,v$ are closed and $\partial H=vu$.
+
+The `N` slots are $(c,a,b,a')$ in degrees $(q-2,q-1,q-1,q)$.
+The untwisted morphisms `eabTwOctR[O]`, `eabTwOctI[O]`, and `eabTwOctS[O]` have degrees
+$-1,1,-1$, respectively. They act by
+$R(c,a,b,a')=(c,fa-b)$, $I(c,b)=(c,0,-b,0)$, and $S(c,a,b,a')=(0,0,0,a)$.
+ASL composes the actual sparse cochain matrices to verify
+$\partial R=\partial I=0$, $RI=1$, $IR+\partial S=1$, and $S^2=RS=SI=0$.
+The contraction identity accumulates both summands at wide signed precision before narrowing.
+`eabTwOctReport[O];` reports the named fibers, all six map grades and the checked identities.
+
+The example computes the maps $\mathbb Z/2\to\mathbb Z/4\to\mathbb Z/2$ on the degree-two
+fiber cohomology as multiplication by two and reduction modulo two. It also checks an octahedron
+with two nontrivial characters and actual degree-one off-diagonal entries.
+[Chain-level octahedron example](examples/elementary-abelian-fiber-octahedron.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

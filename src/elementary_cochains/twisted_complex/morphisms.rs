@@ -245,12 +245,24 @@ impl<'a> Hom<'a> {
         matrix: &Cochain,
         retained: usize,
     ) -> Result<Cochain> {
+        let retained = retained + self.pair_cells() + matrix.cells();
+        let mut sums = Accumulators::new(retained)?;
+        self.accumulate_differential(model, matrix, &mut sums)?;
+        sums.finish(model)
+    }
+
+    fn accumulate_differential(
+        self,
+        model: &mut Model,
+        matrix: &Cochain,
+        sums: &mut Accumulators,
+    ) -> Result<()> {
         let next = self.grade.next()?;
         let output = Hom::new(self.source, self.target, &next)?;
-        let active = self.active(model, matrix)?;
-        let retained = retained + self.pair_cells() + matrix.cells() + 8 * active.len();
-        let mut sums = Accumulators::new(retained)?;
-        for f in active {
+        let active_cells = 8 * matrix.slots.len();
+        check_storage(sums.retained + sums.cells + active_cells)?;
+        sums.retained += active_cells;
+        for f in self.active(model, matrix)? {
             let Active {
                 row,
                 column,
@@ -291,7 +303,8 @@ impl<'a> Hom<'a> {
                 }
             }
         }
-        sums.finish(model)
+        sums.retained -= active_cells;
+        Ok(())
     }
 
     pub(crate) fn act(

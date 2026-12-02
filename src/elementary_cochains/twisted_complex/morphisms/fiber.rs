@@ -3,6 +3,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+pub(crate) mod octahedron;
+
 use super::{compose_retained, identity, Cochain, Grade, Hom, Twist, TwistedGrade, TwistedGroup};
 use crate::elementary_cochains::twisted_complex::{Entry, MAX_SUMMANDS};
 use crate::elementary_cochains::{self as eab, check_storage, Support};

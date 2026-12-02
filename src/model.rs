@@ -40,6 +40,7 @@ use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
+use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use filtration::pages as tw_page;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
@@ -864,6 +865,7 @@ pub(crate) struct Model {
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
     eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
+    eab_tw_octahedra: HashMap<Rc<str>, Rc<octahedron::Octahedron>>,
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
     eab_tw_ext_groups: HashMap<morphisms::Grade, Rc<morphisms::Group>>,
     eab_tw_filtrations: HashMap<Rc<str>, (Rc<str>, Rc<filtration::Filtration>)>,
@@ -1080,6 +1082,7 @@ impl Model {
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
             eab_tw_fibers: HashMap::new(),
+            eab_tw_octahedra: HashMap::new(),
             eab_tw_groups: HashMap::new(),
             eab_tw_ext_groups: HashMap::new(),
             eab_tw_filtrations: HashMap::new(),
@@ -1749,6 +1752,9 @@ impl Model {
         if self.eab_twists.contains_key(name.text.as_str()) {
             return Err(Error::new(name.span, format!("twisted complex '{}' is already defined", name.text)));
         }
+        if self.eab_tw_octahedra.contains_key(name.text.as_str()) {
+            return Err(Error::new(name.span, format!("octahedron '{}' is already defined", name.text)));
+        }
         Ok(())
     }
 
@@ -1765,9 +1771,52 @@ impl Model {
             return Err(Error::new(name.span, "homotopy fiber registration requires its own name"));
         }
         self.allocate(2 + fiber.object().cells() + fiber.metadata_cells())?;
-        self.eab_twists.insert(fiber.name().clone(), fiber.object().clone());
-        self.eab_tw_fibers.insert(fiber.name().clone(), Rc::new(fiber));
+        self.bind_eab_tw_fiber(Rc::new(fiber));
         Ok(())
+    }
+
+    fn bind_eab_tw_fiber(&mut self, fiber: Rc<fiber::Fiber>) {
+        self.eab_twists.insert(fiber.name().clone(), fiber.object().clone());
+        self.eab_tw_fibers.insert(fiber.name().clone(), fiber);
+    }
+
+    pub(crate) fn check_new_eab_tw_octahedron(
+        &self, name: &Label, composite: &Label, nested: &Label,
+    ) -> Result<()> {
+        if name.text == composite.text || name.text == nested.text || composite.text == nested.text {
+            return Err(Error::new(name.span, "octahedron and both new fiber names must be distinct"));
+        }
+        for label in [name, composite, nested] {
+            self.check_new_eab_twist(label)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn define_eab_tw_octahedron(
+        &mut self,
+        name: Label,
+        composite: &Label,
+        nested: &Label,
+        data: octahedron::Octahedron,
+    ) -> Result<()> {
+        self.check_new_eab_tw_octahedron(&name, composite, nested)?;
+        if composite.text != data.composite().name().as_ref()
+            || nested.text != data.nested().name().as_ref()
+        {
+            return Err(Error::new(name.span, "octahedron registration requires its checked fiber names"));
+        }
+        // Reserve everything before binding any of the three names.
+        self.allocate(data.registration_cells())?;
+        self.bind_eab_tw_fiber(data.composite().clone());
+        self.bind_eab_tw_fiber(data.nested().clone());
+        self.eab_tw_octahedra.insert(name.text.into(), Rc::new(data));
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_octahedron(&self, name: &Label) -> Result<Rc<octahedron::Octahedron>> {
+        self.eab_tw_octahedra.get(name.text.as_str()).cloned().ok_or_else(|| {
+            Error::new(name.span, format!("unknown fiber octahedron '{}'", name.text))
+        })
     }
 
     pub(crate) fn eab_tw_fiber(&self, name: &Label) -> Result<Rc<fiber::Fiber>> {

@@ -1574,7 +1574,16 @@ impl EAbTwTodaOp {
     }
 }
 
+pub(crate) struct TwistedOctahedronSpec {
+    pub(crate) name: Label,
+    pub(crate) composite: Label,
+    pub(crate) nested: Label,
+    pub(crate) first: Label,
+    pub(crate) second: Label,
+}
+
 pub(crate) enum ExprForm {
+    EAbTwOctMap(crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron::Arrow, Label),
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
     ParDicksonUnary(ParDicksonOp, Box<ParsedExpr>),
@@ -2185,6 +2194,8 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbTwOctahedron(Box<TwistedOctahedronSpec>),
+    EAbTwOctReport(Label),
     EAbTwDefine(Box<EAbTwDeclaration>),
     EAbTwFiber(Label, Box<ParsedExpr>),
     EAbTwFiberTriangle(Box<EAbTwSpec>),
@@ -16349,6 +16360,30 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwExtDims(Box::new(spec))
             }
+            Token::Word("eabTwOctahedron") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LBracket)?;
+                let composite = self.label()?;
+                self.expect(Token::Comma)?;
+                let nested = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LParen)?;
+                let first = self.label()?;
+                self.expect(Token::Comma)?;
+                let second = self.label()?;
+                self.expect(Token::RParen)?;
+                StatementForm::EAbTwOctahedron(Box::new(TwistedOctahedronSpec {
+                    name, composite, nested, first, second,
+                }))
+            }
+            Token::Word("eabTwOctReport") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwOctReport(name)
+            }
             Token::Word("eabTwFiber") => {
                 self.advance()?;
                 let name = self.label()?;
@@ -27849,6 +27884,24 @@ impl<'src> Parser<'src> {
                         | ("eabTwTopProject" | "eabTwSliceRep" | "eabTwSliceD" | "eabTwSliceClass", Token::LParen)
                 ) {
                     return self.eab_tw_top_expression(&name.text, span, nest);
+                }
+                if self.token() == Token::LBracket {
+                    use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron::Arrow;
+                    let arrow = match name.text.as_str() {
+                        "eabTwOctU" => Some(Arrow::U),
+                        "eabTwOctV" => Some(Arrow::V),
+                        "eabTwOctH" => Some(Arrow::H),
+                        "eabTwOctR" => Some(Arrow::R),
+                        "eabTwOctI" => Some(Arrow::I),
+                        "eabTwOctS" => Some(Arrow::S),
+                        _ => None,
+                    };
+                    if let Some(arrow) = arrow {
+                        self.expect(Token::LBracket)?;
+                        let name = self.label()?;
+                        self.expect(Token::RBracket)?;
+                        return expr(span, ExprForm::EAbTwOctMap(arrow, name), 0);
+                    }
                 }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
