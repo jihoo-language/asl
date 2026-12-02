@@ -279,6 +279,12 @@ struct LGDefectMap {
     map: TypedExpr,
 }
 
+fn sphere_grade(model: &mut Model, spec: crate::syntax::ParsedSphereGrade) -> Result<eab::sphere::Grade> {
+    let indices = q_koszul::indices(model, spec.indices)?;
+    let base = eab::Grade::new(indices, spec.degree, spec.twist)?;
+    eab::sphere::Grade::new(model, base, spec.characters.into())
+}
+
 fn plumb_borel_maps(
     model: &mut Model,
     spec: &PlumbBorelSpec,
@@ -1084,6 +1090,8 @@ enum TypedForm {
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
     EAbMapOperation(crate::syntax::EAbMapOp, Box<[TypedExpr]>),
     EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
+    EAbSphereOperation(crate::syntax::SphereOperation, eab::sphere::Grade, Box<TypedExpr>),
+    EAbSpherePack(Box<[TypedExpr; 2]>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -2433,6 +2441,19 @@ impl Engine {
                 };
                 let witness = eab::essential::witness(&mut self.model, &grade, &class)?;
                 format!("eabEssentialWitness = {}", witness.report())
+            }
+            StatementForm::EAbSphereReport(spec, gysin) => {
+                let grade = sphere_grade(&mut self.model, spec)?;
+                let group = eab::sphere::Group::build(&mut self.model, &grade)?;
+                let parameters = format!("{:?}, {:?}, {}, {}", grade.base.indices,
+                    grade.characters(), grade.base.degree, grade.base.twist);
+                if gysin {
+                    let [before, between, after] = group.gysin(&mut self.model)?;
+                    let fiber_degree = grade.fiber_grade().map_or_else(|| "negative".into(), |f| f.degree.to_string());
+                    format!("eabSphereGysin[{parameters}] = fiber degree {fiber_degree}, Euler-inclusion checks {before}, inclusion-integration checks {between}, integration-Euler checks {after}, verified = yes")
+                } else {
+                    format!("eabSphereDims[{parameters}] = {}", group.summary()?)
+                }
             }
             StatementForm::EAbHDims(indices, degree, twist) => {
                 let indices = q_koszul::indices(&mut self.model, indices)?;
@@ -14454,6 +14475,76 @@ impl Engine {
         Ok(format!("singerHHMasseyChoice = {}", choice.report()))
     }
 
+    fn eval_sphere(
+        &mut self,
+        operation: crate::syntax::SphereOperation,
+        grade: &eab::sphere::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::SphereOperation as Op;
+        use eab::{cohomology as h, sphere as s};
+
+        let value = self.eval(input)?;
+        let model = &mut self.model;
+        match (operation, value) {
+            (Op::BaseOnly, Value::EAbCochain(base)) => {
+                let pair = s::Cochain { base, ..s::Cochain::default() };
+                Ok(Value::EAbSphereCochain(pair.persist(model)?))
+            }
+            (Op::Base, Value::EAbSphereCochain(pair)) => Ok(Value::EAbCochain(pair.base.clone())),
+            (Op::Fiber, Value::EAbSphereCochain(pair)) => Ok(Value::EAbCochain(pair.fiber.clone())),
+            (Op::Differential, Value::EAbSphereCochain(pair)) => {
+                let cone = s::Cone::build(model, grade)?;
+                let result = cone.differential(model, grade.base.degree, &pair)?;
+                Ok(Value::EAbSphereCochain(result.persist(model)?))
+            }
+            (Op::Class, Value::EAbSphereCochain(pair)) => {
+                let class = s::Group::build(model, grade)?.project(model, &pair)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Representative, Value::EAbSphereH(class)) => {
+                let pair = s::Group::build(model, grade)?.representative(model, &class)?;
+                Ok(Value::EAbSphereCochain(pair.persist(model)?))
+            }
+            (Op::Primitive, Value::EAbSphereCochain(pair)) => {
+                let lift = s::Group::build(model, grade)?.primitive(model, &pair)?;
+                Ok(Value::EAbSphereCochain(lift.persist(model)?))
+            }
+            (Op::Inclusion, Value::EAbH(class)) => {
+                let class = s::Group::build(model, grade)?.include(model, &class)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Integration, Value::EAbSphereH(class)) => {
+                let class = s::Group::build(model, grade)?.integrate(model, &class)?
+                    .ok_or_else(|| Error::plain("sphere fiber cohomology has negative degree"))?;
+                Ok(Value::EAbH(h::persist(model, class)?))
+            }
+            (Op::EulerBeforeNull, Value::EAbH(class)) => {
+                let lift = s::Group::build(model, grade)?.euler_before_null(model, &class)?;
+                Ok(Value::EAbSphereCochain(lift.persist(model)?))
+            }
+            (Op::EulerAfterNull, Value::EAbSphereH(class)) => {
+                let lift = s::Group::build(model, grade)?.euler_after_null(model, &class)?;
+                Ok(Value::EAbCochain(eab::persist(model, lift)?))
+            }
+            (Op::Negate, Value::EAbSphereH(class)) => {
+                let class = s::Group::build(model, grade)?.negate(model, &class)?;
+                Ok(Value::EAbSphereH(h::persist(model, class)?))
+            }
+            (Op::Negate, Value::EAbSphereCochain(pair)) => {
+                Ok(Value::EAbSphereCochain(pair.negate(model)?.persist(model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_sphere_pack(&mut self, [left, right]: &[TypedExpr; 2]) -> Result<Value> {
+        let [Value::EAbCochain(base), Value::EAbCochain(fiber)] = [self.eval(left)?, self.eval(right)?]
+        else { unreachable!() };
+        let value = eab::sphere::Cochain { base, fiber };
+        Ok(Value::EAbSphereCochain(value.persist(&mut self.model)?))
+    }
+
     fn eval_eab_cup(
         &mut self,
         operation: crate::syntax::EAbCupOp,
@@ -15242,6 +15333,16 @@ impl Engine {
                         };
                         let result = a.multiply_in(&mut self.model, &b, shape.reduction())?;
                         bp::persist(&mut self.model, result)
+                    }
+                    (BinaryOp::Add, Value::EAbSphereH(a), Value::EAbSphereH(b)) => {
+                        let Kind::EAbSphereH(grade) = self.model.kind(expr.ty) else { unreachable!() };
+                        let grade = grade.clone();
+                        let class = eab::sphere::Group::build(&mut self.model, &grade)?.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbSphereH(eab::cohomology::persist(&mut self.model, class)?))
+                    }
+                    (BinaryOp::Add, Value::EAbSphereCochain(a), Value::EAbSphereCochain(b)) => {
+                        let result = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbSphereCochain(result.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::EAbH(a), Value::EAbH(b)) => {
                         use eab::cohomology as h;
@@ -20274,6 +20375,10 @@ impl Engine {
                 )?;
                 rv_lens::rational_value(&mut self.model, scalar)
             }
+            TypedForm::EAbSphereOperation(operation, grade, input) => {
+                self.eval_sphere(*operation, grade, input)
+            }
+            TypedForm::EAbSpherePack(inputs) => self.eval_sphere_pack(inputs),
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
             TypedForm::EAbIsParabolic(grade, input) => {
                 let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
@@ -22416,6 +22521,9 @@ macro_rules! eab_expression {
             | ExprForm::EAbMapAt(..)
             | ExprForm::EAbMapOperation(..)
             | ExprForm::EAbCup(..)
+            | ExprForm::EAbSphereGenerator(..)
+            | ExprForm::EAbSpherePack(..)
+            | ExprForm::EAbSphereOperation(..)
     };
 }
 
@@ -23215,6 +23323,10 @@ impl Checker<'_> {
             }
             TypeForm::CurveDiff(family, cover, modulus) => {
                 self.model.rv_curve_diff_type(family, &cover, modulus)
+            }
+            TypeForm::EAbSphere(spec, class) => {
+                let grade = sphere_grade(self.model, spec)?;
+                self.model.eab_sphere_type(grade, class)
             }
             TypeForm::EAbH(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -24130,6 +24242,8 @@ impl Checker<'_> {
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
+                    Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
+                    Kind::EAbSphereCochain(..) => Value::EAbSphereCochain(Rc::default()),
                     Kind::ASDeRham(..) => Value::ASDeRham([].into()),
                     Kind::BinaryScalar(..) => Value::BinaryScalar(0),
                     Kind::Convolution(..) | Kind::Parabolic(..) | Kind::DiskHom(..) => odd_ext::zero(),
@@ -27923,6 +28037,17 @@ impl Checker<'_> {
                 self.expr_eab_map_operation(operation, inputs)
             }
             ExprForm::EAbCup(operation, inputs) => self.expr_eab_cup(operation, *inputs),
+            ExprForm::EAbSphereGenerator(spec, index) => {
+                let grade = sphere_grade(self.model, spec)?;
+                let class = eab::sphere::Group::build(self.model, &grade)?.generator(index)?;
+                let value = eab::cohomology::persist(self.model, class)?;
+                let ty = self.model.eab_sphere_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbSphereH(value))))
+            }
+            ExprForm::EAbSpherePack(spec, inputs) => self.expr_sphere_pack(spec, *inputs),
+            ExprForm::EAbSphereOperation(operation, characters, input) => {
+                self.expr_sphere_operation(operation, characters, *input)
+            }
             ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.spend(powers.len())?;
@@ -27959,6 +28084,79 @@ impl Checker<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn expr_sphere_pack(
+        &mut self,
+        spec: crate::syntax::ParsedSphereGrade,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let grade = sphere_grade(self.model, spec)?;
+        let fiber_grade = grade.fiber_grade().ok_or_else(|| {
+            Error::plain("eabSpherePack requires nonnegative fiber degree; use eabSphereBaseOnly")
+        })?;
+        let base_type = self.model.eab_cochain_type(grade.base.clone())?;
+        let fiber_type = self.model.eab_cochain_type(fiber_grade)?;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        self.require_type(base_type, &left, "eabSpherePack base component")?;
+        self.require_type(fiber_type, &right, "eabSpherePack fiber component")?;
+        let ty = self.model.eab_sphere_type(grade, false)?;
+        Ok((ty, TypedForm::EAbSpherePack(Box::new([left, right]))))
+    }
+
+    fn expr_sphere_operation(
+        &mut self,
+        operation: crate::syntax::SphereOperation,
+        characters: Option<Vec<usize>>,
+        parsed: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SphereOperation as Op;
+        use eab::sphere::Grade;
+
+        let input = self.expr(parsed)?;
+        let name = operation.name();
+        let grade = match (operation, self.model.kind(input.ty)) {
+            (Op::BaseOnly, Kind::EAbCochain(base))
+            | (Op::Inclusion | Op::EulerBeforeNull, Kind::EAbH(base)) => {
+                let base = base.clone();
+                let mut grade = Grade::new(self.model, base, characters.expect("characters parsed").into())?;
+                if matches!(operation, Op::EulerBeforeNull) {
+                    grade.base.degree = grade.base.degree.checked_add(grade.characters().len())
+                        .ok_or_else(|| Error::plain("elementary abelian sphere degree is out of range"))?;
+                    grade.base.twist ^= grade.orientation();
+                }
+                grade
+            }
+            (Op::Differential | Op::Class | Op::Primitive | Op::Base | Op::Fiber,
+                Kind::EAbSphereCochain(grade))
+            | (Op::Representative | Op::Integration | Op::EulerAfterNull, Kind::EAbSphereH(grade)) => {
+                grade.clone()
+            }
+            _ => {
+                let expected = match operation {
+                    Op::Inclusion | Op::EulerBeforeNull => "an EAbH class",
+                    Op::BaseOnly => "an EAbCochain cochain",
+                    Op::Representative | Op::Integration | Op::EulerAfterNull => "an EAbSphereH class",
+                    _ => "an EAbSphereCochain cochain",
+                };
+                return Err(self.invalid_operand(&input, name, expected));
+            }
+        };
+        let fiber_grade = || grade.fiber_grade().ok_or_else(|| {
+            Error::plain(format!("{name}: sphere fiber grade is negative and its group is zero"))
+        });
+        let ty = match operation {
+            Op::Differential => self.model.eab_sphere_type(grade.next()?, false)?,
+            Op::Class | Op::Inclusion => self.model.eab_sphere_type(grade.clone(), true)?,
+            Op::Representative | Op::BaseOnly => self.model.eab_sphere_type(grade.clone(), false)?,
+            Op::Primitive | Op::EulerBeforeNull => self.model.eab_sphere_type(grade.previous()?, false)?,
+            Op::Base | Op::EulerAfterNull => self.model.eab_cochain_type(grade.base.clone())?,
+            Op::Fiber => self.model.eab_cochain_type(fiber_grade()?)?,
+            Op::Integration => self.model.eab_h_type(fiber_grade()?)?,
+            Op::Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbSphereOperation(operation, grade, Box::new(input))))
     }
 
     fn expr_eab_cup(
@@ -28370,6 +28568,12 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if let Kind::EAbSphereH(grade) | Kind::EAbSphereCochain(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbSphereOperation(
+                        crate::syntax::SphereOperation::Negate, grade, Box::new(input),
+                    )));
+                }
                 if let Kind::EAbH(grade) = self.model.kind(input.ty) {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbHOperation(
@@ -32948,6 +33152,8 @@ impl Checker<'_> {
                         | Kind::RVPoly(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)
+                        | Kind::EAbSphereH(..)
+                        | Kind::EAbSphereCochain(..)
                         | Kind::CurveDiff(..)
                         | Kind::Convolution(..)
                         | Kind::Parabolic(..)

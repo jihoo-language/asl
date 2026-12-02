@@ -16,6 +16,7 @@ pub(crate) mod dickson;
 pub(crate) mod cup;
 pub(crate) mod essential;
 pub(crate) mod euler;
+pub(crate) mod sphere;
 pub(crate) mod parabolic;
 pub(crate) mod pullback;
 pub(crate) mod maps;

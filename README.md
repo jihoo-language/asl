@@ -4486,6 +4486,22 @@ For `f : ParDickson(I,chi,d)`, `parDicksonBaseCoeff[j](f)` returns the coefficie
 
 The example reconstructs the relative relation in rank three, checks that $\operatorname{Nm}(C_0)=c_0^{m-1}$, and gives the norm $c_1^4c_2+c_0^4$ for $C_1$. It shows five nonzero interior orbit coefficients for $uC_1$. [Relative Dickson example](examples/dickson-parabolic-resolvent.asl)
 
+#### Euler–Gysin cohomology of character spheres
+
+`EAbSphereCochain(I,L,q,alpha)` and `EAbSphereH(I,L,q,alpha)` describe the integral Borel cochains and cohomology of the unit sphere of the ordered sum of real character lines `L`. The selected axes `I` are strictly increasing, `L` is nonempty, and `alpha` is the coefficient character. Each mask uses positions in `I`. For $n=|L|$ and $\chi$ the XOR of the line masks, the Thom cofibre sequence gives the Euler–Gysin model
+
+$$K^q=A^q_\alpha\oplus A^{q-n+1}_{\alpha\mathbin{\mathrm{xor}}\chi},\qquad D(a,b)=(da+E\smile b,(-1)^{n+1}db).$$
+
+Here $A$ is the signed periodic cochain complex and $E$ is the integral Euler cochain `eabEulerZ[I]{...}` of `L`. The signed Leibniz identity and $dE=0$ give $D^2=0$. ASL checks the adjacent differentials and computes cohomology using tracked integral Smith form. A negative degree in the second component denotes the zero group. A single character is the zero-sphere with the indicated action on its two points. A trivial line gives zero Euler cochain and a direct sum of the base and shifted cochain complexes.
+
+`eabSphereDims[I,L,q,alpha];` reports the free rank and torsion invariant factors. `eabSphereGen[I,L,q,alpha,i]` selects a zero-based generator, with free generators first. Classes support `zero`, `add`, `neg`, equality, and bounded enumeration when the free rank is zero.
+
+`eabSpherePack[I,L,q,alpha](a,b)` packs both components when the fiber grade is nonnegative. `eabSphereBaseOnly[L](a)` packs $(a,0)$, including below the fiber range. Extract components with `eabSphereBase(c)` and `eabSphereFiber(c)`. `eabSphereD(c)` applies the cone differential. `eabSphereClass(c)` projects a closed cochain to its Smith class, `eabSphereRep(x)` returns a representative, and `eabSpherePrimitive(c)` fills a boundary of positive degree. Representatives and primitives are checked against the actual cone differential.
+
+`eabSphereInclusion[L](x)` sends an ordinary `EAbH` class to the sphere by $(a,0)$. `eabSphereIntegrate(x)` sends a sphere class to the class of $b$ in degree $q-n+1$ and twist $\alpha\mathbin{\mathrm{xor}}\chi$. Fiber extraction and integration require nonnegative fiber degree because the named output types have nonnegative grades.
+
+`eabSphereGysin[I,L,q,alpha];` verifies the three zero composites on the relevant Smith generators, including the zero group in negative fiber degree. For an ordinary class $x$ represented by $b$, `eabSphereEulerBeforeNull[L](x)` gives the cone cochain $(0,b)$ with $D(0,b)=(E\smile b,0)$. For a sphere class $y$ represented by $(a,b)$, `eabSphereEulerAfterNull(y)` gives $-a$ with $d(-a)=E\smile b$. The example shows both nulls, a top integration coefficient of magnitude two for the antipodal $S^3$, and the top groups of the antipodal $S^2$ in the two coefficient systems. [Euler–Gysin sphere example](examples/elementary-abelian-sphere.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

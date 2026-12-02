@@ -478,6 +478,8 @@ pub(crate) enum Kind {
     DicksonMarg(margolis::Grade),
     EAbCochain(eab::Grade),
     EAbH(eab::Grade),
+    EAbSphereH(eab::sphere::Grade),
+    EAbSphereCochain(eab::sphere::Grade),
     EAbMap(eab::maps::Grade),
     BP(bp::Shape),
     BPRel(bp_rel::Shape),
@@ -760,6 +762,8 @@ pub(crate) enum Value {
     Dickson(dickson::Support),
     EAbCochain(eab::Support),
     EAbH(Rc<eab::cohomology::Class>),
+    EAbSphereH(Rc<eab::cohomology::Class>),
+    EAbSphereCochain(Rc<eab::sphere::Cochain>),
     EAbMap(eab::maps::Rows),
     BP(Rc<bp_polynomial::Polynomial>),
     BPRel(Rc<bp_polynomial::Polynomial>),
@@ -2143,6 +2147,8 @@ impl Model {
             Kind::EAbCochain(..) => usize::MAX,
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
             Kind::EAbH(..) => usize::MAX,
+            Kind::EAbSphereCochain(ref grade) if grade.cochain_is_zero() => 1,
+            Kind::EAbSphereH(..) | Kind::EAbSphereCochain(..) => usize::MAX,
             Kind::EAbMap(ref grade) => grade.cardinality_bound(),
             Kind::ParDickson(ref grade) => grade.size_hint(),
             Kind::Dickson(ref grade) => grade.size_hint(),
@@ -2489,6 +2495,8 @@ impl Model {
                 | Kind::RVPoly(..)
                 | Kind::EAbCochain(..)
                 | Kind::EAbH(..)
+                | Kind::EAbSphereH(..)
+                | Kind::EAbSphereCochain(..)
                 | Kind::EAbMap(..)
                 | Kind::BP(..)
                 | Kind::BPRel(..)
@@ -8392,6 +8400,11 @@ impl Model {
         Ok(self.insert(kind, None, None, inhabited, 0))
     }
 
+    pub(crate) fn eab_sphere_type(&mut self, grade: eab::sphere::Grade, class: bool) -> Result<TypeId> {
+        let kind = if class { Kind::EAbSphereH(grade) } else { Kind::EAbSphereCochain(grade) };
+        self.inhabited_type(kind, 0)
+    }
+
     pub(crate) fn eab_h_type(&mut self, grade: eab::Grade) -> Result<TypeId> {
         self.inhabited_type(Kind::EAbH(grade), 0)
     }
@@ -9132,6 +9145,8 @@ impl Model {
             | Kind::RVPoly(..)
             | Kind::EAbCochain(..)
             | Kind::EAbH(..)
+            | Kind::EAbSphereH(..)
+            | Kind::EAbSphereCochain(..)
             | Kind::EAbMap(..)
             | Kind::BP(..)
             | Kind::BPRel(..)
@@ -9533,6 +9548,17 @@ impl Model {
                 out.push(&format!("Dickson({:?}, {})", grade.indices, grade.degree))
             }
             Kind::RVPoly(selected, degree) => out.push(&format!("RVPoly({selected:?}, {degree})")),
+            Kind::EAbSphereH(grade) | Kind::EAbSphereCochain(grade) => {
+                let name = if matches!(self.kind(ty), Kind::EAbSphereH(..)) {
+                    "EAbSphereH"
+                } else {
+                    "EAbSphereCochain"
+                };
+                out.push(&format!(
+                    "{name}({:?}, {:?}, {}, {})", grade.base.indices, grade.characters(),
+                    grade.base.degree, grade.base.twist
+                ))
+            }
             Kind::EAbH(grade) => out.push(&format!(
                 "EAbH({:?}, {}, {})", grade.indices, grade.degree, grade.twist
             )),
@@ -10126,7 +10152,11 @@ impl Model {
                 Ok(Rc::ptr_eq(left, right)
                     || rv_poly::compare(self, left, right)? == Ordering::Equal)
             }
-            (Value::EAbH(left), Value::EAbH(right)) => {
+            (Value::EAbSphereCochain(left), Value::EAbSphereCochain(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
+            }
+            (Value::EAbH(left), Value::EAbH(right))
+            | (Value::EAbSphereH(left), Value::EAbSphereH(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
             (Value::EAbCochain(left), Value::EAbCochain(right)) => {
@@ -10605,7 +10635,11 @@ impl Model {
                     rv_poly::compare(self, left, right)
                 }
             }
-            (Value::EAbH(left), Value::EAbH(right)) => {
+            (Value::EAbSphereCochain(left), Value::EAbSphereCochain(right)) => {
+                if Rc::ptr_eq(left, right) { Ok(Ordering::Equal) } else { left.compare(self, right) }
+            }
+            (Value::EAbH(left), Value::EAbH(right))
+            | (Value::EAbSphereH(left), Value::EAbSphereH(right)) => {
                 if Rc::ptr_eq(left, right) {
                     Ok(Ordering::Equal)
                 } else {
@@ -12014,6 +12048,28 @@ impl Model {
                     let rank = self.rv_tor(ty)?.rank();
                     self.enumerate_supports(0, rank, Value::Class)?
                 }
+                Kind::EAbSphereCochain(ref grade) => {
+                    if !grade.cochain_is_zero() {
+                        return Err(Error::plain("cannot enumerate an integral sphere cochain group"));
+                    }
+                    vec![Value::EAbSphereCochain(Rc::default())]
+                }
+                Kind::EAbSphereH(ref grade) => {
+                    let grade = grade.clone();
+                    let group = eab::sphere::Group::build(self, &grade)?;
+                    if group.free_rank() != 0 {
+                        return Err(Error::plain("cannot enumerate a free integral sphere cohomology group"));
+                    }
+                    let count = group.cardinality();
+                    self.check_element_limit(count)?;
+                    self.allocate(count)?;
+                    let mut values = Vec::with_capacity(count);
+                    for index in 0..count {
+                        let class = group.indexed_class(self, index)?;
+                        values.push(Value::EAbSphereH(eab::cohomology::persist(self, class)?));
+                    }
+                    values
+                }
                 Kind::EAbH(ref grade) => {
                     if grade.degree == 0 && grade.twist == 0 {
                         return Err(Error::plain("cannot enumerate a free elementary abelian cohomology group"));
@@ -13198,7 +13254,22 @@ impl Model {
                 }
                 out.push("}")
             }
-            Value::EAbH(class) => {
+            Value::EAbSphereCochain(pair) => {
+                self.spend(eab::cells(&pair.base) + eab::cells(&pair.fiber))?;
+                self.write_type(out, ty, 0)?;
+                out.push("{base=[")?;
+                for (i, (powers, coefficient)) in pair.base.iter().enumerate() {
+                    if i != 0 { out.push(", ")?; }
+                    out.push(&format!("({coefficient}, {powers:?})"))?;
+                }
+                out.push("], fiber=[")?;
+                for (i, (powers, coefficient)) in pair.fiber.iter().enumerate() {
+                    if i != 0 { out.push(", ")?; }
+                    out.push(&format!("({coefficient}, {powers:?})"))?;
+                }
+                out.push("]}")
+            }
+            Value::EAbH(class) | Value::EAbSphereH(class) => {
                 self.spend(eab::cohomology::class_cells(class))?;
                 self.write_type(out, ty, 0)?;
                 out.push("{")?;

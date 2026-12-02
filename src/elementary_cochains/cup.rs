@@ -88,7 +88,7 @@ fn retained(left: Cochain<'_>, right: Cochain<'_>) -> usize {
     cells(left.1).saturating_add(cells(right.1))
 }
 
-fn accumulate(
+pub(super) fn accumulate(
     model: &mut Model,
     output: &mut CupSum,
     (left, a): Cochain<'_>,

@@ -318,6 +318,7 @@ pub(crate) enum TypeForm {
     DicksonMarg(Vec<usize>, usize, usize),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
+    EAbSphere(ParsedSphereGrade, bool),
     EAbMap(Box<EAbMapSpec>),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
@@ -1298,6 +1299,48 @@ impl ParDicksonOp {
     }
 }
 
+pub(crate) struct ParsedSphereGrade {
+    pub(crate) indices: Vec<usize>,
+    pub(crate) characters: Vec<usize>,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SphereOperation {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Base,
+    Fiber,
+    BaseOnly,
+    Inclusion,
+    Integration,
+    EulerBeforeNull,
+    EulerAfterNull,
+    Negate,
+}
+
+impl SphereOperation {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "eabSphereD",
+            Self::Class => "eabSphereClass",
+            Self::Representative => "eabSphereRep",
+            Self::Primitive => "eabSpherePrimitive",
+            Self::Base => "eabSphereBase",
+            Self::Fiber => "eabSphereFiber",
+            Self::BaseOnly => "eabSphereBaseOnly",
+            Self::Inclusion => "eabSphereInclusion",
+            Self::Integration => "eabSphereIntegrate",
+            Self::EulerBeforeNull => "eabSphereEulerBeforeNull",
+            Self::EulerAfterNull => "eabSphereEulerAfterNull",
+            Self::Negate => "neg",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
@@ -1553,6 +1596,9 @@ pub(crate) enum ExprForm {
     EAbMapAt(Box<EAbMapSpec>, u128),
     EAbMapOperation(EAbMapOp, Box<[ParsedExpr]>),
     EAbCup(EAbCupOp, Box<[ParsedExpr; 2]>),
+    EAbSphereGenerator(ParsedSphereGrade, usize),
+    EAbSpherePack(ParsedSphereGrade, Box<[ParsedExpr; 2]>),
+    EAbSphereOperation(SphereOperation, Option<Vec<usize>>, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -1892,6 +1938,7 @@ pub(crate) enum StatementForm {
     EAbEssentialDims(Vec<usize>, usize, usize),
     EAbEssentialWitness(Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
+    EAbSphereReport(ParsedSphereGrade, bool),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
     PlumbForm(Label),
     PlumbClass(Label, Vec<i128>),
@@ -15908,6 +15955,13 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::EAbEssentialWitness(Box::new(self.paren_expr(0)?))
             }
+            Token::Word(name @ ("eabSphereDims" | "eabSphereGysin")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_sphere_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbSphereReport(spec, name == "eabSphereGysin")
+            }
             Token::Word("eabHDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -20839,6 +20893,13 @@ impl<'src> Parser<'src> {
             let modulus = self.number()?.0;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::CurveDiff(family, cover, modulus), 0);
+        }
+        if matches!(name.text.as_str(), "EAbSphereH" | "EAbSphereCochain")
+            && self.eat(Token::LParen)?
+        {
+            let spec = self.eab_sphere_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbSphere(spec, name.text == "EAbSphereH"), 0);
         }
         if name.text == "EAbH" && self.eat(Token::LParen)? {
             let (indices, degree, twist) = self.eab_h_grade()?;
@@ -27217,6 +27278,16 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabSphereGen" | "eabSpherePack" | "eabSphereBaseOnly"
+                         | "eabSphereInclusion" | "eabSphereEulerBeforeNull", Token::LBracket)
+                    | ("eabSphereD" | "eabSphereClass" | "eabSphereRep" | "eabSpherePrimitive"
+                         | "eabSphereBase" | "eabSphereFiber" | "eabSphereIntegrate"
+                         | "eabSphereEulerAfterNull", Token::LParen)
+                ) {
+                    return self.eab_sphere_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     ("eabZCup" | "eabHCup" | "eabCupSwapNull", Token::LParen)
                 ) {
                     let operation = match name.text.as_str() {
@@ -29079,6 +29150,58 @@ impl<'src> Parser<'src> {
             ExprForm::ParDicksonUnary(operation, Box::new(input)),
             depth,
         )
+    }
+
+    fn eab_sphere_grade(&mut self) -> Result<ParsedSphereGrade> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let characters = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(ParsedSphereGrade { indices, characters, degree, twist })
+    }
+
+    fn eab_sphere_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use SphereOperation as Op;
+        let (operation, characters) = match name {
+            "eabSphereGen" | "eabSpherePack" => {
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_sphere_grade()?;
+                if name == "eabSphereGen" {
+                    self.expect(Token::Comma)?;
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::EAbSphereGenerator(spec, index), 0);
+                }
+                self.expect(Token::RBracket)?;
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::EAbSpherePack(spec, Box::new(operands)), depth);
+            }
+            "eabSphereBaseOnly" | "eabSphereInclusion" | "eabSphereEulerBeforeNull" => {
+                let operation = match name {
+                    "eabSphereBaseOnly" => Op::BaseOnly,
+                    "eabSphereInclusion" => Op::Inclusion,
+                    _ => Op::EulerBeforeNull,
+                };
+                self.expect(Token::LBracket)?;
+                let characters = self.exponents()?;
+                self.expect(Token::RBracket)?;
+                (operation, Some(characters))
+            }
+            "eabSphereD" => (Op::Differential, None),
+            "eabSphereClass" => (Op::Class, None),
+            "eabSphereRep" => (Op::Representative, None),
+            "eabSpherePrimitive" => (Op::Primitive, None),
+            "eabSphereBase" => (Op::Base, None),
+            "eabSphereFiber" => (Op::Fiber, None),
+            "eabSphereIntegrate" => (Op::Integration, None),
+            "eabSphereEulerAfterNull" => (Op::EulerAfterNull, None),
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbSphereOperation(operation, characters, Box::new(input)), depth)
     }
 
     fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {
