@@ -883,6 +883,7 @@ pub(crate) struct Model {
     types: Vec<TypeInfo>,
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
+    eab_tw_multi_regulars: HashMap<Rc<str>, Rc<monomial::external::Regular>>,
     eab_tw_externals: HashMap<Rc<str>, ([Rc<str>; 2], Rc<external::Product>)>,
     eab_tw_perturbations: HashMap<Rc<str>, Rc<Perturbation>>,
     eab_tw_morses: HashMap<Rc<str>, Rc<Morse>>,
@@ -1106,6 +1107,7 @@ impl Model {
             types: Vec::new(),
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
+            eab_tw_multi_regulars: HashMap::new(),
             eab_tw_externals: HashMap::new(),
             eab_tw_perturbations: HashMap::new(),
             eab_tw_morses: HashMap::new(),
@@ -1956,6 +1958,25 @@ impl Model {
     pub(crate) fn eab_tw_external(&self, name: &Label) -> Result<([Rc<str>; 2], Rc<external::Product>)> {
         self.eab_tw_externals.get(name.text.as_str()).cloned().ok_or_else(|| {
             Error::new(name.span, format!("unknown external twisted complex '{}'", name.text))
+        })
+    }
+
+    pub(crate) fn define_eab_tw_multi_regular(
+        &mut self, name: Label, jet: Rc<monomial::Jet>,
+    ) -> Result<()> {
+        self.check_new_eab_twist(&name)?;
+        let key: Rc<str> = name.text.into();
+        let regular = Rc::new(monomial::external::Regular::build(self, key.clone(), jet)
+            .map_err(|error| error.at(name.span))?);
+        self.allocate(3 + regular.complex().cells())?;
+        self.eab_twists.insert(key.clone(), regular.complex().clone());
+        self.eab_tw_multi_regulars.insert(key, regular);
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_multi_regular(&self, name: &Label) -> Result<Rc<monomial::external::Regular>> {
+        self.eab_tw_multi_regulars.get(name.text.as_str()).cloned().ok_or_else(|| {
+            Error::new(name.span, format!("unknown regular monomial realization '{}'", name.text))
         })
     }
 

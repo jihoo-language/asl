@@ -59,7 +59,7 @@ use morphisms::deformation::hom as def_hom;
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
 use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial;
-use monomial::base as tw_base;
+use monomial::{base as tw_base, external as tw_external_jet};
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1132,6 +1132,9 @@ enum TypedForm {
     EAbTwBaseUnary(crate::syntax::EAbTwBaseUnary, Box<TypedExpr>),
     EAbTwBaseBinary(crate::syntax::EAbTwBaseBinary, Box<[TypedExpr; 2]>),
     EAbTwMultiDef(monomial::Grade, Vec<(monomial::Exponent, TypedExpr)>),
+    EAbTwMultiExternal(Box<[Label; 2]>, Box<[TypedExpr; 2]>),
+    EAbTwMultiExternalIso(bool, Box<[Label; 2]>),
+    EAbTwMultiBaseMap(Box<[Label; 2]>, Box<TypedExpr>),
     EAbTwMultiOp(Box<crate::syntax::EAbTwMultiOp>, Box<TypedExpr>),
     EAbTwMultiExtend(Label, Vec<usize>, Box<[TypedExpr; 2]>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
@@ -2632,8 +2635,7 @@ impl Engine {
                 self.model.check_new_eab_twist(&name)?;
                 let (input, _) = self.checker().typed_multi_jet(*input, "eabTwMultiModel")?;
                 let jet = self.eval_multi_jet(&input)?;
-                let complex = jet.materialize(&mut self.model)?;
-                self.model.define_eab_twist(name, complex)?;
+                self.model.define_eab_tw_multi_regular(name, jet)?;
                 return Ok(None);
             }
             StatementForm::EAbTwDefNext(input) => {
@@ -15401,6 +15403,47 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eval_multi_external(&mut self, [name, base]: &[Label; 2], inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let (names, product) = self.model.eab_tw_external(name)?;
+        let shape = self.model.eab_tw_monomial(base)?;
+        let left = self.eval_multi_jet(&inputs[0])?;
+        let right = self.eval_multi_jet(&inputs[1])?;
+        let product = tw_external_jet::NamedProduct {
+            name: &name.text, factors: names.each_ref().map(AsRef::as_ref), product: &product,
+        };
+        let result = tw_external_jet::jet(&mut self.model, product, [&left, &right], shape, base.text.as_str().into())?;
+        Ok(Value::EAbTwMultiDef(tw_external_jet::persist(&mut self.model, result)?))
+    }
+
+    fn eval_multi_external_iso(&mut self, inverse: bool, [grid, target]: &[Label; 2]) -> Result<Value> {
+        let grid_model = self.model.eab_tw_multi_regular(grid)?;
+        let (target_names, target_product) = self.model.eab_tw_external(target)?;
+        let names = target_names.each_ref().map(|name| Label { text: name.to_string(), span: target.span });
+        let left = self.model.eab_tw_multi_regular(&names[0])?;
+        let right = self.model.eab_tw_multi_regular(&names[1])?;
+        let base = Label { text: grid_model.jet().grade().object.to_string(), span: grid.span };
+        let (base_names, base_product) = self.model.eab_tw_external(&base)?;
+        let bases = tw_external_jet::NamedProduct {
+            name: &base.text, factors: base_names.each_ref().map(AsRef::as_ref), product: &base_product,
+        };
+        let product = tw_external_jet::NamedProduct {
+            name: &target.text, factors: target_names.each_ref().map(AsRef::as_ref), product: &target_product,
+        };
+        let [forward, backward] = tw_external_jet::realization_isomorphism(
+            &mut self.model, &grid_model, bases, product, [&left, &right],
+        )?;
+        let selected = if inverse { backward } else { forward };
+        Ok(Value::EAbTwHom(selected.persist(&mut self.model)?))
+    }
+
+    fn eval_multi_base_map(&mut self, [source, target]: &[Label; 2], input: &TypedExpr) -> Result<Value> {
+        let source = self.model.eab_tw_multi_regular(source)?;
+        let target = self.model.eab_tw_multi_regular(target)?;
+        let Value::EAbTwBaseMap(map) = self.eval(input)? else { unreachable!() };
+        let result = tw_external_jet::base_change_map(&mut self.model, &map, &source, &target)?;
+        Ok(Value::EAbTwHom(result.persist(&mut self.model)?))
+    }
+
     fn eval_multi_jet(&mut self, input: &TypedExpr) -> Result<Rc<monomial::Jet>> {
         let Value::EAbTwMultiDef(jet) = self.eval(input)? else {
             unreachable!()
@@ -22124,6 +22167,9 @@ impl Engine {
             TypedForm::EAbTwBaseMap(grade, inputs) => self.eval_eab_tw_base_map(grade, inputs),
             TypedForm::EAbTwBaseUnary(op, input) => self.eval_eab_tw_base_unary(*op, input),
             TypedForm::EAbTwBaseBinary(op, inputs) => self.eval_eab_tw_base_binary(*op, inputs),
+            TypedForm::EAbTwMultiExternal(labels, inputs) => self.eval_multi_external(labels, inputs),
+            TypedForm::EAbTwMultiExternalIso(inverse, labels) => self.eval_multi_external_iso(*inverse, labels),
+            TypedForm::EAbTwMultiBaseMap(labels, input) => self.eval_multi_base_map(labels, input),
             TypedForm::EAbTwMultiDef(grade, inputs) => {
                 let (complex, shape) = self.model.eab_tw_multi_objects(grade);
                 let mut coefficients = Vec::with_capacity(inputs.len());
@@ -24347,6 +24393,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwMultiDef(..)
             | ExprForm::EAbTwMultiOp(..)
             | ExprForm::EAbTwMultiExtend(..)
+            | ExprForm::EAbTwMultiExternal(..) | ExprForm::EAbTwMultiExternalIso(..) | ExprForm::EAbTwMultiBaseMap(..)
             | ExprForm::EAbTwDef(..)
             | ExprForm::EAbTwDefUnary(..)
             | ExprForm::EAbTwDefBinary(..)
@@ -30828,6 +30875,47 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwBaseBinary(op, Box::new([left, right]))))
     }
 
+    fn expr_multi_external(&mut self, labels: Box<[Label; 2]>, [left, right]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        let [name, base] = labels.as_ref();
+        let (factors, _) = self.model.eab_tw_external(name)?;
+        let (left, a) = self.typed_multi_jet(left, "eabTwMultiExternal")?;
+        let (right, b) = self.typed_multi_jet(right, "eabTwMultiExternal")?;
+        for ((input, grade), expected) in [(&left, a), (&right, b)].into_iter().zip(factors) {
+            if grade.object != expected {
+                return Err(Error::new(input.span, format!(
+                    "eabTwMultiExternal expected factor '{expected}', found '{}'", grade.object
+                )));
+            }
+        }
+        let grade = self.model.eab_tw_multi_grade(name, base)?;
+        let ty = self.model.eab_tw_multi_type(grade)?;
+        Ok((ty, TypedForm::EAbTwMultiExternal(labels, Box::new([left, right]))))
+    }
+
+    fn expr_multi_external_iso(&mut self, inverse: bool, labels: Box<[Label; 2]>) -> Result<(TypeId, TypedForm)> {
+        let [grid, target] = labels.as_ref();
+        self.model.eab_tw_multi_regular(grid)?;
+        self.model.eab_tw_external(target)?;
+        let (source, target) = if inverse { (target, grid) } else { (grid, target) };
+        let grade = self.model.eab_tw_hom_grade(source, target, 0, 0)?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMultiExternalIso(inverse, labels)))
+    }
+
+    fn expr_multi_base_map(&mut self, labels: Box<[Label; 2]>, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        let [source, target] = labels.as_ref();
+        let from = self.model.eab_tw_multi_regular(source)?;
+        let to = self.model.eab_tw_multi_regular(target)?;
+        let input = self.expr(input)?;
+        let map = self.base_map_grade(&input, "eabTwMultiBaseMap")?;
+        if map.source != from.jet().grade().base || map.target != to.jet().grade().base {
+            return Err(Error::new(input.span, "eabTwMultiBaseMap requires the declared source and target regular shapes"));
+        }
+        let grade = self.model.eab_tw_hom_grade(source, target, 0, 0)?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwMultiBaseMap(labels, Box::new(input))))
+    }
+
     fn expr_multi_operation(
         &mut self,
         op: Box<crate::syntax::EAbTwMultiOp>,
@@ -31408,6 +31496,9 @@ impl Checker<'_> {
             ExprForm::EAbTwBaseMap(pair, inputs) => self.expr_eab_tw_base_map(*pair, inputs),
             ExprForm::EAbTwBaseUnary(op, input) => self.expr_eab_tw_base_unary(op, *input),
             ExprForm::EAbTwBaseBinary(op, inputs) => self.expr_eab_tw_base_binary(op, *inputs),
+            ExprForm::EAbTwMultiExternal(labels, inputs) => self.expr_multi_external(labels, *inputs),
+            ExprForm::EAbTwMultiExternalIso(inverse, labels) => self.expr_multi_external_iso(inverse, labels),
+            ExprForm::EAbTwMultiBaseMap(labels, input) => self.expr_multi_base_map(labels, *input),
             ExprForm::EAbTwMultiDef(object, base, inputs) => {
                 let grade = self.model.eab_tw_multi_grade(&object, &base)?;
                 let (_, shape) = self.model.eab_tw_multi_objects(&grade);

@@ -2135,6 +2135,9 @@ pub(crate) enum ExprForm {
     EAbTwMultiDef(Label, Label, Vec<(Vec<usize>, ParsedExpr)>),
     EAbTwMultiOp(Box<EAbTwMultiOp>, Box<ParsedExpr>),
     EAbTwMultiExtend(Label, Vec<usize>, Box<[ParsedExpr; 2]>),
+    EAbTwMultiExternal(Box<[Label; 2]>, Box<[ParsedExpr; 2]>),
+    EAbTwMultiExternalIso(bool, Box<[Label; 2]>),
+    EAbTwMultiBaseMap(Box<[Label; 2]>, Box<ParsedExpr>),
     EAbTwDef(Label, usize, Vec<ParsedExpr>),
     EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
     EAbTwDefTransfer(EAbTwDefTransferOp, Label, Box<ParsedExpr>, Option<Box<ParsedExpr>>),
@@ -28445,6 +28448,13 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabTwMultiExternal" | "eabTwMultiExternalIso" | "eabTwMultiExternalInverse"
+                        | "eabTwMultiBaseMap", Token::LBracket)
+                ) {
+                    return self.eab_tw_multi_external_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     (
                         "eabTwMultiDef"
                             | "eabTwMultiRestrict"
@@ -31091,6 +31101,28 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbTwBaseUnary(unary, Box::new(input)), depth)
+    }
+
+    fn eab_tw_multi_external_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        self.expect(Token::LBracket)?;
+        let first = self.label()?;
+        self.expect(Token::Comma)?;
+        let second = self.label()?;
+        self.expect(Token::RBracket)?;
+        let labels = Box::new([first, second]);
+        match name {
+            "eabTwMultiExternal" => {
+                let inputs = self.paren_pair(nest)?;
+                let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                expr(span, ExprForm::EAbTwMultiExternal(labels, Box::new(inputs)), depth)
+            }
+            "eabTwMultiBaseMap" => {
+                let input = self.paren_expr(nest)?;
+                let depth = input.depth + 1;
+                expr(span, ExprForm::EAbTwMultiBaseMap(labels, Box::new(input)), depth)
+            }
+            _ => expr(span, ExprForm::EAbTwMultiExternalIso(name == "eabTwMultiExternalInverse", labels), 0),
+        }
     }
 
     fn eab_tw_multi_expression(

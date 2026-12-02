@@ -4343,9 +4343,9 @@ For a nonempty core, the summary reports the maps on the integral Smith generato
 `EAbCochain(I,d,mask)` is the degree-`d` integral cochain group of the tensor product of the periodic resolutions of the factors of $(C_2)^{|I|}$. The labels in `I` are strictly increasing, as for `RVPoly`. Bit $i$ of the mask specifies the twist $\epsilon_i=(-1)^{\mathrm{bit}_i}$ along the generator at position $i$. The basis is indexed by the weak compositions of $d$ into $|I|$ parts. Cochains support `zero`, `add`, `neg`, and equality, with signed `i128` coefficients. The integral groups with nonempty bases are non-enumerable.
 
 `eabZTerm[I,mask,c]{a0,...}` gives the literal with coefficient `c` on one basis vector. `eabZCoeff{a0,...}(x)` returns its coefficient in `RVCycloQ(1)`. `eabZD(x)` preserves the twist and raises the degree by one. In target coordinate $p$, it sums
-[
+$$
   (-1)^{\sum_{j<i}p_j}\bigl(1+(-1)^{p_i}\epsilon_i\bigr)x_{p-e_i}
-]
+$$
 over the axes $i$ with $p_i>0$. `eabZMod2(x)` returns the actual polynomial in `RVPoly(I,d)` by reducing each coefficient modulo two.
 
 `eabEulerZ[I]{chi1,...,chim}` computes the Euler cochain of the ordered sum of the indicated real character lines. It uses the signed shuffle of their crossed homomorphisms, in the periodic resolution with odd boundary $1-g$. The output has degree $m$ and twist equal to the bitwise XOR of the masks. An empty sum gives the degree-zero unit, and a trivial character line makes the Euler cochain zero.
@@ -4852,6 +4852,16 @@ $$ z=(N/g)x\boxtimes b+(-1)^{p+1}(m/g)a\boxtimes y. $$
 `eabTwTorPrimitive[T,p,q,zeta,i,j]` returns $(-1)^{p-1}x\boxtimes y$. Its differential equals $gz$, and the class of $z$ has exact order $g$ in the tensor quotient. For coprime orders the selected cycle is a boundary. Each of these three expressions also accepts an optional `(x,y)` with supplied cochains of degrees $p-1,q-1$ whose differentials satisfy the indicated equations. Changing the primitives can add a tensor class, so this splitting depends on the choices.
 
 The rank-zero product for multiplications by six and ten has one order-two class in each of degrees one and two. A free summand in one factor lets a changed primitive move the Tor lift by a nonzero tensor class. The example also checks the shuffle sign on interlaced labels. [Signed external product example](examples/elementary-abelian-twisted-external.asl)
+
+#### External jets and maps of regular realizations
+
+For jets `a` and `b`, declare the external product `P` of their underlying complexes using `eabTwExternal`. Declare a monomial base `Q` whose parameters are those of `a` followed by those of `b`. Inflate each parameter character to the sorted union of the group labels and let the surviving monomials be exactly the Cartesian product of the two sets of surviving monomials. Then `eabTwMultiExternal[P,Q](a,b)` returns the signed external jet in `EAbTwMultiDef(P,Q)`. Its pure coefficients use the signed external differential and its mixed coefficients vanish. ASL checks the resulting Maurer–Cartan equations.
+
+Declare `Grid` with `eabTwMultiModel` on the external jet, and `Product` with `eabTwExternal` on the separately declared regular realizations. `eabTwMultiExternalIso[Grid,Product]` and `eabTwMultiExternalInverse[Grid,Product]` return degree-zero, character-zero mapping cochains in opposite directions. Their scalar entries are the slot permutation between the two orders of monomial blocks. ASL verifies both chain equations and both inverse compositions.
+
+Given an augmented monomial base map `f`, declare `Source` from a jet `j` and `Target` from `eabTwMultiBaseChange(f,j)` using `eabTwMultiModel`. The expression `eabTwMultiBaseMap[Source,Target](f)` returns the closed mapping cochain that substitutes each source monomial and keeps its underlying complex slot. The declarations retain the evaluated jets so the operations can check the actual input factors, shapes, and base-changed coefficients. Use `eabTwHomAct` for its cochain action and `eabTwExtAct` on its class for the cohomology action.
+
+In the example, the separate square-zero deformation of the two-term complexes with differentials $6+s$ and $9+t$ has cohomology $\mathbb Z/9$ in degrees one and two. Substituting both parameters by $t$ gives $\mathbb Z/3$ in both degrees, and the degree-one generator maps to twice the displayed target generator. For $2+s$ and $2+t$, both models have $\mathbb Z/4$ in degrees one and two, yet the degree-one generator specializes to the actual boundary $D(1-t)$ while the degree-two class of $1$ survives. [External monomial deformation example](examples/elementary-abelian-external-deformations.asl)
 
 ## Observing a computation
 

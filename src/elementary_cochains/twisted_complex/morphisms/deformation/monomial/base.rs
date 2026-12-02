@@ -478,7 +478,7 @@ impl BaseMap {
         Ok(coefficient)
     }
 
-    fn substitute_retained(
+    pub(super) fn substitute_retained(
         &self,
         model: &mut Model,
         input: &Polynomial,
@@ -611,6 +611,23 @@ impl BaseMap {
     }
 
     pub(crate) fn change_jet(&self, model: &mut Model, jet: &Jet) -> Result<Jet> {
+        let result = self.change_jet_retained(model, jet, 0)?;
+        model.allocate(
+            result
+                .coefficients()
+                .values()
+                .map(|matrix| matrix.cells())
+                .sum(),
+        )?;
+        Ok(result)
+    }
+
+    pub(super) fn change_jet_retained(
+        &self,
+        model: &mut Model,
+        jet: &Jet,
+        retained: usize,
+    ) -> Result<Jet> {
         if jet.grade().base != self.grade.source || !Rc::ptr_eq(jet.shape(), &self.source) {
             return Err(error(
                 "change requires a jet on the map's declared source base",
@@ -625,7 +642,7 @@ impl BaseMap {
             .unwrap_or(1)
             + 128
             + MAX_MONOMIALS.ilog2() as usize;
-        wide!(bits, change_jet, model, self, jet)
+        wide!(bits, change_jet, model, self, jet, retained)
     }
 }
 
@@ -684,8 +701,14 @@ fn substitute<const N: usize>(
     narrow(model, output, live)
 }
 
-fn change_jet<const N: usize>(model: &mut Model, map: &BaseMap, jet: &Jet) -> Result<Jet> {
-    let live = map.cells + jet.cells;
+fn change_jet<const N: usize>(
+    model: &mut Model,
+    map: &BaseMap,
+    jet: &Jet,
+    external: usize,
+) -> Result<Jet> {
+    let live = map.cells + jet.cells + external;
+    check_storage(live)?;
     let mut retained = live;
     let mut sums = BTreeMap::<(usize, usize), Sum<N>>::new();
     for (&input, matrix) in jet.coefficients() {
@@ -726,10 +749,7 @@ fn change_jet<const N: usize>(model: &mut Model, map: &BaseMap, jet: &Jet) -> Re
         retained -= 14 + sum.cells;
         if active != target {
             if !matrix.slots.is_empty() {
-                output.push((
-                    map.target.monomials()[active].clone(),
-                    matrix.persist(model)?,
-                ));
+                output.push((map.target.monomials()[active].clone(), Rc::new(matrix)));
                 matrix = Cochain::default();
             }
             active = target;
@@ -742,21 +762,19 @@ fn change_jet<const N: usize>(model: &mut Model, map: &BaseMap, jet: &Jet) -> Re
         }
     }
     if !matrix.slots.is_empty() {
-        output.push((
-            map.target.monomials()[active].clone(),
-            matrix.persist(model)?,
-        ));
+        output.push((map.target.monomials()[active].clone(), Rc::new(matrix)));
     }
     let grade = super::Grade {
         object: jet.grade().object.clone(),
         base: map.grade.target.clone(),
     };
-    Jet::new(
+    Jet::new_retained(
         model,
         jet.object().clone(),
         map.target.clone(),
         grade,
         output,
+        live,
     )
 }
 

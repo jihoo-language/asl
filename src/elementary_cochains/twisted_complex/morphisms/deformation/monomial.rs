@@ -1,6 +1,7 @@
 //! Monomial thickenings and signed multivariate Maurer–Cartan coefficients.
 
 pub(crate) mod base;
+pub(crate) mod external;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -294,6 +295,17 @@ impl Jet {
         grade: Grade,
         coefficients: Vec<(Exponent, Rc<Cochain>)>,
     ) -> Result<Self> {
+        Self::new_retained(model, complex, shape, grade, coefficients, 0)
+    }
+
+    fn new_retained(
+        model: &mut Model,
+        complex: Rc<Twist>,
+        shape: Rc<Shape>,
+        grade: Grade,
+        coefficients: Vec<(Exponent, Rc<Cochain>)>,
+        retained: usize,
+    ) -> Result<Self> {
         shape.check_object(&complex)?;
         if coefficients.len() >= shape.monomials.len() {
             return Err(Error::plain(
@@ -312,8 +324,14 @@ impl Jet {
         }
         slots.retain(|_, cochain| !cochain.slots.is_empty());
         let jet = Self::from_slots(complex, shape, grade, slots)?;
+        check_storage(retained + jet.cells)?;
         for powers in &jet.shape.monomials[1..] {
-            jet.verify(model, powers, jet.coefficient(powers)?.map(Rc::as_ref))?;
+            jet.verify_retained(
+                model,
+                powers,
+                jet.coefficient(powers)?.map(Rc::as_ref),
+                retained,
+            )?;
         }
         Ok(jet)
     }
@@ -432,10 +450,20 @@ impl Jet {
         powers: &[usize],
         coefficient: Option<&Cochain>,
     ) -> Result<()> {
+        self.verify_retained(model, powers, coefficient, 0)
+    }
+
+    fn verify_retained(
+        &self,
+        model: &mut Model,
+        powers: &[usize],
+        coefficient: Option<&Cochain>,
+        retained: usize,
+    ) -> Result<()> {
         let grade = self.grade.hom_grade(&self.shape, powers, 1)?;
         let output = grade.next()?;
         let output = self.hom(&output)?;
-        let mut sums = Accumulators::new(self.cells)?;
+        let mut sums = Accumulators::new(retained + self.cells)?;
         if let Some(coefficient) = coefficient {
             self.hom(&grade)?
                 .accumulate_differential(model, coefficient, &mut sums)?;
