@@ -1480,6 +1480,29 @@ impl EAbTwTopOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwHiddenOp {
+    Class,
+    Lift,
+    RawLift,
+    LowerLift,
+    CompareNull,
+    OrderNull,
+}
+
+impl EAbTwHiddenOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabTwHiddenExtension",
+            Self::Lift => "eabTwHiddenLift",
+            Self::RawLift => "eabTwHiddenRawLift",
+            Self::LowerLift => "eabTwHiddenLowerLift",
+            Self::CompareNull => "eabTwHiddenCompareNull",
+            Self::OrderNull => "eabTwHiddenOrderNull",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     ParDicksonMonomial(Vec<usize>, usize, Vec<usize>),
     ParDicksonMul(Box<[ParsedExpr; 2]>),
@@ -1728,6 +1751,7 @@ pub(crate) enum ExprForm {
     EAbEssentialGenerator(Vec<usize>, usize, usize, usize),
     EAbEssential(EAbEssentialOp, Box<ParsedExpr>),
     EAbTwPageGenerator(Box<EAbTwPageSpec>, usize),
+    EAbTwHidden(EAbTwHiddenOp, Box<ParsedExpr>),
     EAbTwPageOperation(EAbTwPageOp, Option<Box<(Label, i128, i128)>>, Box<ParsedExpr>),
     EAbTwObstructionLift(Label, usize, Box<ParsedExpr>),
     EAbHGenerator(Vec<usize>, usize, usize, usize),
@@ -2098,6 +2122,8 @@ pub(crate) enum StatementForm {
     EAbBiWitness(Box<EAbBiSpec>, usize),
     EAbBiTransgression(Label, Box<ParsedExpr>),
     EAbTwPageDims(Box<EAbTwPageSpec>),
+    EAbTwAbutment(Box<EAbTwSpec>),
+    EAbTwHiddenReport(Box<ParsedExpr>),
     EAbTwPageWitness(Box<ParsedExpr>),
     EAbTwObstruction(Label, usize, Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
@@ -16154,6 +16180,17 @@ impl<'src> Parser<'src> {
                 let (pair, input) = self.eab_bi_transgression_input(0)?;
                 StatementForm::EAbBiTransgression(pair, Box::new(input))
             }
+            Token::Word("eabTwAbutment") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = self.eab_tw_spec()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwAbutment(Box::new(spec))
+            }
+            Token::Word("eabTwHiddenExtension") => {
+                self.advance()?;
+                StatementForm::EAbTwHiddenReport(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwPageDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27542,6 +27579,23 @@ impl<'src> Parser<'src> {
                         | ("eabIsEssential" | "eabDicksonQuotient", Token::LParen)
                 ) {
                     return self.eab_essential_expression(&name.text, span, nest);
+                }
+                if self.token() == Token::LParen {
+                    use EAbTwHiddenOp as Hidden;
+                    let operation = match name.text.as_str() {
+                        "eabTwHiddenExtension" => Some(Hidden::Class),
+                        "eabTwHiddenLift" => Some(Hidden::Lift),
+                        "eabTwHiddenRawLift" => Some(Hidden::RawLift),
+                        "eabTwHiddenLowerLift" => Some(Hidden::LowerLift),
+                        "eabTwHiddenCompareNull" => Some(Hidden::CompareNull),
+                        "eabTwHiddenOrderNull" => Some(Hidden::OrderNull),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(span, ExprForm::EAbTwHidden(operation, Box::new(input)), depth);
+                    }
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),

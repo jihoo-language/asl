@@ -1092,6 +1092,7 @@ enum TypedForm {
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
     EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
+    EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     EAbPullback(eab::pullback::Map, Box<TypedExpr>),
@@ -2499,6 +2500,24 @@ impl Engine {
                 } else {
                     format!("eabTwDims[{name}, {q}, {alpha}] = {}", group.summary()?)
                 }
+            }
+            StatementForm::EAbTwAbutment(spec) => {
+                use eab::twisted_complex::filtration::abutment;
+                let filtration = self.model.eab_tw_filtration(&spec.name)?;
+                let (name, degree, twist) = (spec.name.text, spec.degree, spec.twist);
+                let result = abutment::report(
+                    &mut self.model, filtration, name.as_str().into(), degree, twist,
+                )?;
+                format!("eabTwAbutment[{name}, {degree}, {twist}] = {result}")
+            }
+            StatementForm::EAbTwHiddenReport(input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabTwHiddenExtension requires an EAbTwPage class"));
+                };
+                let grade = grade.clone();
+                let certificate = self.eab_tw_hidden_certificate(&grade, &input)?;
+                format!("eabTwHiddenExtension = {}", certificate.report()?)
             }
             StatementForm::EAbTwPageDims(spec) => {
                 let grade = self.model.eab_tw_page_grade(
@@ -15102,6 +15121,34 @@ impl Engine {
         self.model.define_eab_twist(name, complex)
     }
 
+    fn eab_tw_hidden_certificate(
+        &mut self, grade: &tw_page::Grade, input: &TypedExpr,
+    ) -> Result<eab::twisted_complex::filtration::abutment::Certificate> {
+        use eab::twisted_complex::filtration::abutment;
+        let filtration = self.model.eab_tw_page_filtration(grade);
+        let Value::EAbTwH(value) = self.eval(input)? else { unreachable!() };
+        abutment::extension(&mut self.model, filtration, grade, &value)
+    }
+
+    fn eval_eab_tw_hidden(
+        &mut self, operation: crate::syntax::EAbTwHiddenOp, grade: &tw_page::Grade, input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwHiddenOp as Hidden;
+        let certificate = self.eab_tw_hidden_certificate(grade, input)?;
+        let lift = match operation {
+            Hidden::Class => {
+                let class = eab::cohomology::persist(&mut self.model, certificate.into_class())?;
+                return Ok(Value::EAbTwH(class));
+            }
+            Hidden::Lift => certificate.into_lift(),
+            Hidden::RawLift => certificate.into_raw_lift(),
+            Hidden::LowerLift => certificate.into_lower()?,
+            Hidden::CompareNull => certificate.into_comparison_null()?,
+            Hidden::OrderNull => certificate.into_order_null()?,
+        };
+        Ok(Value::EAbTwCochain(lift.persist(&mut self.model)?))
+    }
+
     fn eval_eab_tw_page(
         &mut self,
         operation: crate::syntax::EAbTwPageOp,
@@ -20841,6 +20888,9 @@ impl Engine {
             TypedForm::EAbEssential(operation, grade, input) => {
                 self.eval_eab_essential(*operation, grade, input)
             }
+            TypedForm::EAbTwHidden(operation, grade, input) => {
+                self.eval_eab_tw_hidden(*operation, grade, input)
+            }
             TypedForm::EAbTwPageOperation(operation, grade, input) => self.eval_eab_tw_page(*operation, grade, input),
             TypedForm::EAbTwObstructionLift(grade, input) => {
                 self.eval_tw_obstruction_lift(grade, input)
@@ -23011,6 +23061,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwTop(..)
             | ExprForm::EAbTwPageGenerator(..)
             | ExprForm::EAbTwPageOperation(..)
+            | ExprForm::EAbTwHidden(..)
     };
 }
 
@@ -29203,6 +29254,23 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwTop(operation, grade, Box::new(input))))
     }
 
+    fn expr_eab_tw_hidden(
+        &mut self, operation: crate::syntax::EAbTwHiddenOp, input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwHiddenOp as Hidden;
+        let input = self.expr(input)?;
+        let Kind::EAbTwPage(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, operation.name(), "an EAbTwPage class"));
+        };
+        let grade = grade.clone();
+        let mut ambient = self.model.eab_tw_page_total_grade(&grade);
+        if matches!(operation, Hidden::CompareNull | Hidden::OrderNull) {
+            ambient.degree = eab::twisted_complex::previous_degree(ambient.degree)?;
+        }
+        let ty = self.model.eab_tw_type(ambient, matches!(operation, Hidden::Class))?;
+        Ok((ty, TypedForm::EAbTwHidden(operation, grade, Box::new(input))))
+    }
+
     fn expr_eab_tw_page_operation(
         &mut self,
         operation: crate::syntax::EAbTwPageOp,
@@ -29255,6 +29323,7 @@ impl Checker<'_> {
                 let class = eab::cohomology::persist(self.model, page.generator(index)?)?;
                 Ok((self.model.eab_tw_page_type(grade)?, TypedForm::Constant(Value::EAbTwH(class))))
             }
+            ExprForm::EAbTwHidden(operation, input) => self.expr_eab_tw_hidden(operation, *input),
             ExprForm::EAbTwPageOperation(operation, address, input) => {
                 self.expr_eab_tw_page_operation(operation, address, *input)
             }

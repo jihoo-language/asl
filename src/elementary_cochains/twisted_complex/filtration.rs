@@ -2,6 +2,7 @@
 
 pub(crate) mod obstruction;
 pub(crate) mod pages;
+pub(crate) mod abutment;
 
 use std::collections::BTreeSet;
 use std::fmt::Write;

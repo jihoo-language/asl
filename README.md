@@ -4613,6 +4613,16 @@ The kernels use tracked unimodular Smith coordinates. The denominator is reduced
 
 The rank-zero complex with levels `0,1,2` and entries `6,2` has a bottom `Z/6` on `E_2`. The top class maps to `2` modulo `6`, so the next bottom group is `Z/2`. The signed Euler cube exhibits three successive nonzero differentials and a stable top lift whose top coefficient has absolute value 8. [Integral filtration page example](examples/elementary-abelian-filtration-pages.asl)
 
+#### Integral abutment and hidden extensions
+
+`eabTwAbutment[F,q,alpha];` computes the total group $H^q(C)$ and the filtered images $L_p=\operatorname{im}(H^q(F_pC)\to H^q(C))$ of a twisted filtration `F`. It inserts actual filtered cocycles in the full complex and projects them into total Smith coordinates. The relation lattice for the image of a matrix $M$ in the ambient group $\mathbb Z^a/R$ consists of the first coordinates of the integral kernel of $[M\mid-R]$. ASL computes these lattices and verifies the natural identifications $L_p/L_{p-1}\cong E_\infty^{p,q}$ on generators in both directions. The uniform page bound is one more than the difference between the largest and smallest filtration labels.
+
+`eabTwHiddenExtension(x);` analyzes a class on a stabilized `EAbTwPage`. It displays the unadjusted total cocycle $z$ and its order, distinguishing zero, finite order, and infinite order. If the graded class has nonzero finite order $m$, ASL lifts $m[z]$ into $B=L_{p-1}$. It reports the lower class $\beta$, the residue $\beta\bmod mB$, and a full cochain $h$ satisfying $Dh=mz-b$ for the displayed lower cocycle $b$. The residue coordinates have moduli $m$ on free factors and $\gcd(m,t)$ on a torsion factor of order $t$, with free coordinates first. The residue is independent of the lift because adding a lower class changes the multiple by an element of $mB$.
+
+A nonzero residue obstructs a lift of order $m$. When the residue is zero, ASL solves $mw=\beta$ in the lower Smith group, subtracts an actual lower representative, and returns a corrected lift of exact order $m$ with a checked primitive for its $m$-fold multiple. The original and corrected cocycles have the same stable graded class.
+
+The expression `eabTwHiddenExtension(x)` returns the corrected total `EAbTwH` class when a correction exists and the unadjusted total class otherwise. `eabTwHiddenLift(x)` returns the corresponding total cochain, and `eabTwHiddenRawLift(x)` returns the original $z$. For a nonzero torsion input, `eabTwHiddenLowerLift(x)` and `eabTwHiddenCompareNull(x)` give $b$ and $h$. `eabTwHiddenOrderNull(x)` gives the primitive for the corrected order relation when the residue is zero. The example has two order-two graded pieces that abut to either $\mathbb Z/2\oplus\mathbb Z/2$ or $\mathbb Z/4$. It also shows an infinite-order raw lift corrected to order two, and an order-twenty-four raw lift corrected to order eight. [Integral abutment example](examples/elementary-abelian-filtration-abutment.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

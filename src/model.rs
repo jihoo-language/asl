@@ -1849,6 +1849,10 @@ impl Model {
         tw_page::Grade::new(name.text.as_str().into(), r, p, degree, twist)
     }
 
+    pub(crate) fn eab_tw_page_filtration(&self, grade: &tw_page::Grade) -> Rc<filtration::Filtration> {
+        self.eab_tw_filtrations[grade.name.as_ref()].1.clone()
+    }
+
     pub(crate) fn eab_tw_page_total_grade(&self, grade: &tw_page::Grade) -> twisted::Grade {
         let name = self.eab_tw_filtrations[grade.name.as_ref()].0.clone();
         twisted::Grade { name, degree: grade.degree, twist: grade.twist }
@@ -1862,7 +1866,7 @@ impl Model {
         if let Some(page) = self.eab_tw_pages.get(grade) {
             return Ok(page.clone());
         }
-        let filtration = self.eab_tw_filtrations[grade.name.as_ref()].1.clone();
+        let filtration = self.eab_tw_page_filtration(grade);
         let page = Rc::new(tw_page::Page::build(self, filtration, grade.clone())?);
         self.allocate(page.cells())?;
         self.eab_tw_pages.insert(grade.clone(), page.clone());
