@@ -37,6 +37,7 @@ use crate::elliptic::{
 };
 use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
+use crate::elementary_cochains::sphere::bicone;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
@@ -481,6 +482,8 @@ pub(crate) enum Kind {
     EAbSphereH(eab::sphere::Grade),
     EAbSphereCochain(eab::sphere::Grade),
     EAbMap(eab::maps::Grade),
+    EAbBiCochain(bicone::Grade),
+    EAbBiH(bicone::Grade),
     BP(bp::Shape),
     BPRel(bp_rel::Shape),
     BPRelExt(bp_rel::Grade),
@@ -765,6 +768,8 @@ pub(crate) enum Value {
     EAbSphereH(Rc<eab::cohomology::Class>),
     EAbSphereCochain(Rc<eab::sphere::Cochain>),
     EAbMap(eab::maps::Rows),
+    EAbBiCochain(Rc<bicone::Cochain>),
+    EAbBiH(Rc<eab::cohomology::Class>),
     BP(Rc<bp_polynomial::Polynomial>),
     BPRel(Rc<bp_polynomial::Polynomial>),
     BPExt(bp_classes::Support),
@@ -853,6 +858,8 @@ pub(crate) struct Model {
     double_tubes: HashMap<Rc<str>, Rc<dd::defects::relative::tube::Tube>>,
     postnikov_systems: HashMap<Rc<str>, Rc<postnikov::Postnikov>>,
     plumbings: HashMap<Rc<str>, Rc<crate::plumbing::Plumbing>>,
+    eab_bi_pairs: HashMap<Rc<str>, Rc<bicone::Pair>>,
+    eab_bi_groups: HashMap<bicone::Grade, Rc<bicone::Group>>,
     set_families: HashMap<Rc<str>, Rc<set_family::Diagram>>,
     set_origins: HashMap<Rc<str>, dependent_sets::Origin>,
     set_recollements: HashMap<Rc<str>, Rc<crate::set_gluing::Recollement>>,
@@ -1053,6 +1060,8 @@ impl Model {
             crossed_modules: HashMap::new(),
             postnikov_systems: HashMap::new(),
             plumbings: HashMap::new(),
+            eab_bi_pairs: HashMap::new(),
+            eab_bi_groups: HashMap::new(),
             flat_backgrounds: HashMap::new(),
             homotopy_integrals: HashMap::new(),
             dw_integrals: HashMap::new(),
@@ -1644,6 +1653,70 @@ impl Model {
             .ok_or_else(|| Error::new(name.span, format!("unknown plumbing '{}'", name.text)))
     }
 
+    pub(crate) fn check_new_eab_bi_pair(&self, name: &Label) -> Result<()> {
+        if self.eab_bi_pairs.contains_key(name.text.as_str()) {
+            return Err(Error::new(
+                name.span,
+                format!("Euler–Koszul pair '{}' is already defined", name.text),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn define_eab_bi_pair(&mut self, name: Label, pair: bicone::Pair) -> Result<()> {
+        self.check_new_eab_bi_pair(&name)?;
+        self.allocate(1 + pair.cells())?;
+        self.eab_bi_pairs.insert(name.text.into(), Rc::new(pair));
+        Ok(())
+    }
+
+    pub(crate) fn eab_bi_pair(&self, name: &Label) -> Result<Rc<bicone::Pair>> {
+        self.eab_bi_pairs
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(name.span, format!("unknown Euler–Koszul pair '{}'", name.text))
+            })
+    }
+
+    pub(crate) fn eab_bi_pair_for(&self, grade: &bicone::Grade) -> Rc<bicone::Pair> {
+        self.eab_bi_pairs[grade.pair.as_ref()].clone()
+    }
+
+    pub(crate) fn eab_bi_grade(
+        &self,
+        name: &Label,
+        degree: usize,
+        twist: usize,
+    ) -> Result<bicone::Grade> {
+        self.eab_bi_pair(name)?.check_twist(twist)?;
+        Ok(bicone::Grade {
+            pair: name.text.as_str().into(),
+            degree,
+            twist,
+        })
+    }
+
+    pub(crate) fn eab_bi_type(&mut self, grade: bicone::Grade, cohomology: bool) -> Result<TypeId> {
+        let kind = if cohomology {
+            Kind::EAbBiH(grade)
+        } else {
+            Kind::EAbBiCochain(grade)
+        };
+        self.inhabited_type(kind, 0)
+    }
+
+    pub(crate) fn eab_bi_group(&mut self, grade: &bicone::Grade) -> Result<Rc<bicone::Group>> {
+        if let Some(group) = self.eab_bi_groups.get(grade) {
+            return Ok(group.clone());
+        }
+        let pair = self.eab_bi_pair_for(grade);
+        let group = Rc::new(bicone::Group::build(self, pair, grade.degree, grade.twist)?);
+        self.allocate(group.cells())?;
+        self.eab_bi_groups.insert(grade.clone(), group.clone());
+        Ok(group)
+    }
+
     pub(crate) fn spend(&mut self, amount: usize) -> Result<()> {
         self.work = self
             .work
@@ -2155,6 +2228,12 @@ impl Model {
             Kind::DicksonMarg(ref grade) => {
                 support_space_size(self.dickson_margolis_groups[grade].dimensions().homology)
             }
+            Kind::EAbBiCochain(ref grade)
+                if self.eab_bi_pair_for(grade).is_zero_cochain(grade.degree, grade.twist) =>
+            {
+                1
+            }
+            Kind::EAbBiCochain(..) | Kind::EAbBiH(..) => usize::MAX,
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2498,6 +2577,8 @@ impl Model {
                 | Kind::EAbSphereH(..)
                 | Kind::EAbSphereCochain(..)
                 | Kind::EAbMap(..)
+                | Kind::EAbBiCochain(..)
+                | Kind::EAbBiH(..)
                 | Kind::BP(..)
                 | Kind::BPRel(..)
                 | Kind::BPExt(..)
@@ -9148,6 +9229,8 @@ impl Model {
             | Kind::EAbSphereH(..)
             | Kind::EAbSphereCochain(..)
             | Kind::EAbMap(..)
+            | Kind::EAbBiCochain(..)
+            | Kind::EAbBiH(..)
             | Kind::BP(..)
             | Kind::BPRel(..)
             | Kind::BPExt(..)
@@ -9569,6 +9652,14 @@ impl Model {
             Kind::EAbCochain(grade) => out.push(&format!(
                 "EAbCochain({:?}, {}, {})", grade.indices, grade.degree, grade.twist
             )),
+            Kind::EAbBiH(grade) | Kind::EAbBiCochain(grade) => {
+                let name = if matches!(self.kind(ty), Kind::EAbBiH(..)) {
+                    "EAbBiH"
+                } else {
+                    "EAbBiCochain"
+                };
+                out.push(&format!("{name}({}, {}, {})", grade.pair, grade.degree, grade.twist))
+            }
             Kind::BP(shape) => out.push(&shape.to_string()),
             Kind::BPHeight(grade) => out.push(&format!(
                 "BPHeight({}, {}, {}, {}, {}, {})",
@@ -10156,7 +10247,8 @@ impl Model {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
             (Value::EAbH(left), Value::EAbH(right))
-            | (Value::EAbSphereH(left), Value::EAbSphereH(right)) => {
+            | (Value::EAbSphereH(left), Value::EAbSphereH(right))
+            | (Value::EAbBiH(left), Value::EAbBiH(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
             (Value::EAbCochain(left), Value::EAbCochain(right)) => {
@@ -10165,6 +10257,9 @@ impl Model {
             (Value::EAbMap(left), Value::EAbMap(right)) => {
                 self.spend(left.len().min(right.len()))?;
                 Ok(left == right)
+            }
+            (Value::EAbBiCochain(left), Value::EAbBiCochain(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
             (Value::RVHive(left), Value::RVHive(right)) => {
                 if Rc::ptr_eq(left, right) {
@@ -10639,7 +10734,8 @@ impl Model {
                 if Rc::ptr_eq(left, right) { Ok(Ordering::Equal) } else { left.compare(self, right) }
             }
             (Value::EAbH(left), Value::EAbH(right))
-            | (Value::EAbSphereH(left), Value::EAbSphereH(right)) => {
+            | (Value::EAbSphereH(left), Value::EAbSphereH(right))
+            | (Value::EAbBiH(left), Value::EAbBiH(right)) => {
                 if Rc::ptr_eq(left, right) {
                     Ok(Ordering::Equal)
                 } else {
@@ -10656,6 +10752,13 @@ impl Model {
             (Value::EAbMap(left), Value::EAbMap(right)) => {
                 self.spend(left.len().min(right.len()))?;
                 Ok(left.cmp(right))
+            }
+            (Value::EAbBiCochain(left), Value::EAbBiCochain(right)) => {
+                if Rc::ptr_eq(left, right) {
+                    Ok(Ordering::Equal)
+                } else {
+                    left.compare(self, right)
+                }
             }
             (Value::RVHive(left), Value::RVHive(right)) => {
                 if Rc::ptr_eq(left, right) {
@@ -12060,15 +12163,11 @@ impl Model {
                     if group.free_rank() != 0 {
                         return Err(Error::plain("cannot enumerate a free integral sphere cohomology group"));
                     }
-                    let count = group.cardinality();
-                    self.check_element_limit(count)?;
-                    self.allocate(count)?;
-                    let mut values = Vec::with_capacity(count);
-                    for index in 0..count {
-                        let class = group.indexed_class(self, index)?;
-                        values.push(Value::EAbSphereH(eab::cohomology::persist(self, class)?));
-                    }
-                    values
+                    self.eab_smith_elements(
+                        group.cardinality(),
+                        |model, index| group.indexed_class(model, index),
+                        Value::EAbSphereH,
+                    )?
                 }
                 Kind::EAbH(ref grade) => {
                     if grade.degree == 0 && grade.twist == 0 {
@@ -12122,6 +12221,28 @@ impl Model {
                     self.enumerate_supports(0, basis.len(), |support| {
                         Value::Dickson(support.iter().map(|&index| basis[index].clone()).collect())
                     })?
+                }
+                Kind::EAbBiCochain(ref grade) => {
+                    if !self.eab_bi_pair_for(grade).is_zero_cochain(grade.degree, grade.twist) {
+                        return Err(Error::plain(
+                            "cannot enumerate a secondary Euler–Koszul cochain group",
+                        ));
+                    }
+                    vec![Value::EAbBiCochain(Rc::default())]
+                }
+                Kind::EAbBiH(ref grade) => {
+                    let grade = grade.clone();
+                    let group = self.eab_bi_group(&grade)?;
+                    if group.free_rank() != 0 {
+                        return Err(Error::plain(
+                            "cannot enumerate a secondary Euler–Koszul cohomology group with a free part",
+                        ));
+                    }
+                    self.eab_smith_elements(
+                        group.cardinality(),
+                        |model, index| group.indexed_class(model, index),
+                        Value::EAbBiH,
+                    )?
                 }
                 Kind::RVPoly(ref selected, degree) => {
                     let basis = rv_poly::basis(
@@ -12382,6 +12503,22 @@ impl Model {
         let elements: Rc<[Value]> = elements.into();
         self.types[ty.0].elements = Some(elements.clone());
         Ok(elements)
+    }
+
+    fn eab_smith_elements(
+        &mut self,
+        count: usize,
+        mut indexed_class: impl FnMut(&mut Model, usize) -> Result<eab::cohomology::Class>,
+        value: fn(Rc<eab::cohomology::Class>) -> Value,
+    ) -> Result<Vec<Value>> {
+        self.check_element_limit(count)?;
+        self.allocate(count)?;
+        let mut values = Vec::with_capacity(count);
+        for index in 0..count {
+            let class = indexed_class(self, index)?;
+            values.push(value(eab::cohomology::persist(self, class)?));
+        }
+        Ok(values)
     }
 
     fn check_element_limit(&self, size: usize) -> Result<()> {
@@ -13269,7 +13406,7 @@ impl Model {
                 }
                 out.push("]}")
             }
-            Value::EAbH(class) | Value::EAbSphereH(class) => {
+            Value::EAbH(class) | Value::EAbSphereH(class) | Value::EAbBiH(class) => {
                 self.spend(eab::cohomology::class_cells(class))?;
                 self.write_type(out, ty, 0)?;
                 out.push("{")?;
@@ -13331,6 +13468,25 @@ impl Model {
                 self.write_type(out, ty, 0)?;
                 out.push("{")?;
                 write_index_polynomial(out, 0..grade.width(), |axis| format!("Q{axis}"), support)?;
+                out.push("}")
+            }
+            Value::EAbBiCochain(cochain) => {
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                for (i, support) in cochain.slots.iter().enumerate() {
+                    self.spend(eab::cells(support))?;
+                    if i != 0 {
+                        out.push(", ")?;
+                    }
+                    out.push("[")?;
+                    for (j, (powers, coefficient)) in support.iter().enumerate() {
+                        if j != 0 {
+                            out.push(", ")?;
+                        }
+                        out.push(&format!("({coefficient}, {powers:?})"))?;
+                    }
+                    out.push("]")?;
+                }
                 out.push("}")
             }
             Value::RVPoly(polynomial) => {

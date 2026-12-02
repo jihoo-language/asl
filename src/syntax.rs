@@ -320,6 +320,7 @@ pub(crate) enum TypeForm {
     EAbH(Vec<usize>, usize, usize),
     EAbSphere(ParsedSphereGrade, bool),
     EAbMap(Box<EAbMapSpec>),
+    EAbBi(Box<EAbBiSpec>, bool),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
     RVNegativeCyclic(RvNCSpec, bool),
@@ -1299,6 +1300,31 @@ impl ParDicksonOp {
     }
 }
 
+pub(crate) struct EAbBiSpec {
+    pub(crate) name: Label,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbBiOp {
+    Class,
+    Representative,
+    Differential,
+    Negate,
+}
+
+impl EAbBiOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabBiClass",
+            Self::Representative => "eabBiRep",
+            Self::Differential => "eabBiD",
+            Self::Negate => "neg",
+        }
+    }
+}
+
 pub(crate) struct ParsedSphereGrade {
     pub(crate) indices: Vec<usize>,
     pub(crate) characters: Vec<usize>,
@@ -1599,6 +1625,10 @@ pub(crate) enum ExprForm {
     EAbSphereGenerator(ParsedSphereGrade, usize),
     EAbSpherePack(ParsedSphereGrade, Box<[ParsedExpr; 2]>),
     EAbSphereOperation(SphereOperation, Option<Vec<usize>>, Box<ParsedExpr>),
+    EAbBiGenerator(Box<EAbBiSpec>, usize),
+    EAbBiTerm(Box<EAbBiSpec>, usize, i128, Vec<usize>),
+    EAbBiOperation(EAbBiOp, Box<ParsedExpr>),
+    EAbBiGauge(Label, Box<[ParsedExpr; 2]>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -1937,6 +1967,9 @@ pub(crate) enum StatementForm {
     EAbParabolicWitness(Box<ParsedExpr>),
     EAbEssentialDims(Vec<usize>, usize, usize),
     EAbEssentialWitness(Box<ParsedExpr>),
+    EAbKoszulPair(Label, Box<[Vec<usize>; 3]>, Box<ParsedExpr>),
+    EAbBiDims(Box<EAbBiSpec>),
+    EAbBiWitness(Box<EAbBiSpec>, usize),
     EAbHDims(Vec<usize>, usize, usize),
     EAbSphereReport(ParsedSphereGrade, bool),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
@@ -15962,6 +15995,30 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbSphereReport(spec, name == "eabSphereGysin")
             }
+            Token::Word("eabKoszulPair") => {
+                self.advance()?;
+                let name = self.label()?;
+                let labels = self.exponents()?;
+                self.expect(Token::LBrace)?;
+                let left = self.unsigned_list(Token::RBrace)?;
+                self.expect(Token::LBrace)?;
+                let right = self.unsigned_list(Token::RBrace)?;
+                let filler = Box::new(self.paren_expr(0)?);
+                StatementForm::EAbKoszulPair(name, Box::new([labels, left, right]), filler)
+            }
+            Token::Word(command @ ("eabBiDims" | "eabBiWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_bi_spec()?);
+                let form = if command == "eabBiWitness" {
+                    self.expect(Token::Comma)?;
+                    StatementForm::EAbBiWitness(spec, self.number()?.0)
+                } else {
+                    StatementForm::EAbBiDims(spec)
+                };
+                self.expect(Token::RBracket)?;
+                form
+            }
             Token::Word("eabHDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -20910,6 +20967,11 @@ impl<'src> Parser<'src> {
             let spec = self.eab_map_spec()?;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbMap(Box::new(spec)), 0);
+        }
+        if matches!(name.text.as_str(), "EAbBiH" | "EAbBiCochain") && self.eat(Token::LParen)? {
+            let spec = Box::new(self.eab_bi_spec()?);
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbBi(spec, name.text == "EAbBiH"), 0);
         }
         if name.text == "EAbCochain" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
@@ -27320,6 +27382,13 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_map_operation(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabBiGen" | "eabBiTerm" | "eabBiGauge", Token::LBracket)
+                        | ("eabBiClass" | "eabBiRep" | "eabBiD", Token::LParen)
+                ) {
+                    return self.eab_bi_expression(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -29202,6 +29271,58 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbSphereOperation(operation, characters, Box::new(input)), depth)
+    }
+
+    fn eab_bi_spec(&mut self) -> Result<EAbBiSpec> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbBiSpec {
+            name,
+            degree,
+            twist,
+        })
+    }
+
+    fn eab_bi_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabBiGen" | "eabBiTerm" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_bi_spec()?);
+                self.expect(Token::Comma)?;
+                let index = self.number()?.0;
+                let form = if name == "eabBiGen" {
+                    self.expect(Token::RBracket)?;
+                    ExprForm::EAbBiGenerator(spec, index)
+                } else {
+                    self.expect(Token::Comma)?;
+                    let coefficient = self.signed_wide(
+                        "a signed secondary Euler–Koszul coefficient",
+                        "secondary Euler–Koszul coefficient",
+                    )?;
+                    self.expect(Token::RBracket)?;
+                    self.expect(Token::LBrace)?;
+                    let powers = self.unsigned_list(Token::RBrace)?;
+                    ExprForm::EAbBiTerm(spec, index, coefficient, powers)
+                };
+                return expr(span, form, 0);
+            }
+            "eabBiGauge" => {
+                self.expect(Token::LBracket)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                let operands = self.paren_pair(nest)?;
+                let depth = operands[0].depth.max(operands[1].depth) + 1;
+                return expr(span, ExprForm::EAbBiGauge(target, Box::new(operands)), depth);
+            }
+            "eabBiClass" => EAbBiOp::Class,
+            "eabBiRep" => EAbBiOp::Representative,
+            "eabBiD" => EAbBiOp::Differential,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbBiOperation(operation, Box::new(input)), depth)
     }
 
     fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {

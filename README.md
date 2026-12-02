@@ -4502,6 +4502,22 @@ Here $A$ is the signed periodic cochain complex and $E$ is the integral Euler co
 
 `eabSphereGysin[I,L,q,alpha];` verifies the three zero composites on the relevant Smith generators, including the zero group in negative fiber degree. For an ordinary class $x$ represented by $b$, `eabSphereEulerBeforeNull[L](x)` gives the cone cochain $(0,b)$ with $D(0,b)=(E\smile b,0)$. For a sphere class $y$ represented by $(a,b)$, `eabSphereEulerAfterNull(y)` gives $-a$ with $d(-a)=E\smile b$. The example shows both nulls, a top integration coefficient of magnitude two for the antipodal $S^3$, and the top groups of the antipodal $S^2$ in the two coefficient systems. [Euler–Gysin sphere example](examples/elementary-abelian-sphere.asl)
 
+#### Secondary Euler–Koszul complexes
+
+`eabKoszulPair K[I]{L}{M}(P);` declares an algebraic secondary Euler–Koszul complex on the selected elementary abelian labels `I`. The ordered character lists `L` and `M` have positive lengths $n,m$, Euler cochains $E,F$, and orientation characters $X,Y$. The evaluated integral cochain $P$ has degree $n+m-1$ and twist $X+Y$. ASL checks the actual signed identity $dP=F\smile E-(-1)^{mn}E\smile F$. The expression `eabCupSwapNull(F,E)` gives one choice of filler.
+
+In total degree $q$ and twist $\alpha$, the four components $(a,b,c,h)$ have base degrees $q,q-n+1,q-m+1,q-n-m+2$ and twists $\alpha,\alpha+X,\alpha+Y,\alpha+X+Y$. Negative base degrees contribute zero. With signed left cup products, the differential is
+
+$$
+D(a,b,c,h)=\left(da+E b+F c+(-1)^mP h,
+(-1)^{n+1}db+(-1)^{m(n+1)}F h,
+(-1)^{m+1}(dc+E h),(-1)^{n+m}dh\right).
+$$
+
+`EAbBiCochain(K,q,alpha)` and `EAbBiH(K,q,alpha)` are the named cochain and cohomology types. `eabBiTerm[K,q,alpha,slot,c]{powers}` puts coefficient `c` at the specified exponent vector in slot 0, 1, 2, or 3. `eabBiD(x)` applies the signed differential and `eabBiClass(x)` checks closure and projects to integral Smith coordinates. `eabBiDims[K,q,alpha];` reports the free rank and torsion orders. `eabBiGen[K,q,alpha,i]` returns a Smith generator, with free generators first. `eabBiRep(x)` returns its chosen cocycle, and `eabBiWitness[K,q,alpha,i];` checks that the torsion generator's cocycle is nonzero in cohomology and prints an explicit primitive for its exact order times the cocycle.
+
+For another declaration with the same labels and ordered character lists, `eabBiGauge[New](x,w)` verifies $P'=P+dW$ with the evaluated cochain $W$ and applies $(a,b,c,h)\mapsto(a+(-1)^{m+1}W\smile h,b,c,h)$ from the source of `x` to `New`. It verifies the chain map on the mixed summands in the adjoining degrees and checks the reversed coordinate change on the representative. The choice of a filler can change cohomology. The example gives two valid fillers producing $(\mathbb Z/2)^2$ and $\mathbb Z/2$ in the same degree and twist, and an exact filler change giving an explicit isomorphism. [Secondary Euler–Koszul example](examples/elementary-abelian-euler-koszul.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

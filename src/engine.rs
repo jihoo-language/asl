@@ -51,6 +51,7 @@ use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
+use crate::elementary_cochains::sphere::bicone;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
@@ -1092,6 +1093,8 @@ enum TypedForm {
     EAbCup(crate::syntax::EAbCupOp, Box<[(TypedExpr, eab::Grade); 2]>),
     EAbSphereOperation(crate::syntax::SphereOperation, eab::sphere::Grade, Box<TypedExpr>),
     EAbSpherePack(Box<[TypedExpr; 2]>),
+    EAbBiOperation(crate::syntax::EAbBiOp, bicone::Grade, Box<TypedExpr>),
+    EAbBiGauge(Box<[bicone::Grade; 2]>, Box<[TypedExpr; 2]>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -2466,6 +2469,29 @@ impl Engine {
                 format!(
                     "eabMapData[{:?}, {:?}, {}, {}] = {}",
                     grade.source, grade.target, grade.alpha, grade.beta, grade.report()
+                )
+            }
+            StatementForm::EAbKoszulPair(name, data, input) => {
+                self.define_eab_bi_pair(name, *data, *input)?;
+                return Ok(None);
+            }
+            StatementForm::EAbBiDims(spec) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                format!(
+                    "eabBiDims[{}, {}, {}] = {}",
+                    grade.pair,
+                    grade.degree,
+                    grade.twist,
+                    self.model.eab_bi_group(&grade)?.summary()?
+                )
+            }
+            StatementForm::EAbBiWitness(spec, index) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let witness = group.witness(&mut self.model, index)?.report()?;
+                format!(
+                    "eabBiWitness[{}, {}, {}, {index}] = {witness}",
+                    grade.pair, grade.degree, grade.twist
                 )
             }
             StatementForm::PlumbForm(name) => {
@@ -14764,6 +14790,91 @@ impl Engine {
         }
     }
 
+    fn define_eab_bi_pair(
+        &mut self,
+        name: Label,
+        [labels, left, right]: [Vec<usize>; 3],
+        input: ParsedExpr,
+    ) -> Result<()> {
+        self.model.check_new_eab_bi_pair(&name)?;
+        let input = self.checker().expr(input)?;
+        let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+            return Err(Error::new(input.span, "eabKoszulPair filler must be an EAbCochain cochain"));
+        };
+        let grade = grade.clone();
+        let Value::EAbCochain(filler) = self.eval(&input)? else { unreachable!() };
+        let labels = q_koszul::indices(&mut self.model, labels)?;
+        let pair = bicone::Pair::build(&mut self.model, labels, [left.into(), right.into()], &grade, filler)?;
+        self.model.define_eab_bi_pair(name, pair)
+    }
+
+    fn eval_eab_bi_operation(
+        &mut self,
+        operation: crate::syntax::EAbBiOp,
+        grade: &bicone::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbBiOp::{Class, Differential, Negate, Representative};
+        use eab::cohomology as h;
+
+        match (operation, self.eval(input)?) {
+            (Differential, Value::EAbBiCochain(value)) => {
+                let pair = self.model.eab_bi_pair_for(grade);
+                let result = pair.differential(&mut self.model, grade.degree, grade.twist, &value)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbBiCochain(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.project(&mut self.model, &value)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            (Representative, Value::EAbBiH(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.representative(&mut self.model, &value)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbBiCochain(value)) => {
+                let result = value.scale(&mut self.model, -1)?;
+                Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbBiH(value)) => {
+                let group = self.model.eab_bi_group(grade)?;
+                let result = group.negate(&mut self.model, &value)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_bi_gauge(
+        &mut self,
+        [source, target]: &[bicone::Grade; 2],
+        [input, filler]: &[TypedExpr; 2],
+    ) -> Result<Value> {
+        let Kind::EAbCochain(filler_grade) = self.model.kind(filler.ty) else { unreachable!() };
+        let filler_grade = filler_grade.clone();
+        let (Value::EAbBiH(class), Value::EAbCochain(filler)) = (self.eval(input)?, self.eval(filler)?) else {
+            unreachable!()
+        };
+        let source = self.model.eab_bi_group(source)?;
+        let target = self.model.eab_bi_group(target)?;
+        let result = source.gauge(&mut self.model, &target, &class, (&filler_grade, &filler))?;
+        Ok(Value::EAbBiH(eab::cohomology::persist(&mut self.model, result)?))
+    }
+
+    fn eval_eab_bi_add(
+        &mut self,
+        ty: TypeId,
+        left: &eab::cohomology::Class,
+        right: &eab::cohomology::Class,
+    ) -> Result<Value> {
+        let Kind::EAbBiH(grade) = self.model.kind(ty) else { unreachable!() };
+        let grade = grade.clone();
+        let group = self.model.eab_bi_group(&grade)?;
+        let result = group.add(&mut self.model, left, right)?;
+        Ok(Value::EAbBiH(eab::cohomology::persist(&mut self.model, result)?))
+    }
+
     fn eval_eab_h(
         &mut self,
         op: crate::syntax::EAbHUnary,
@@ -15363,6 +15474,13 @@ impl Engine {
                     (BinaryOp::Add, Value::Dickson(a), Value::Dickson(b)) => {
                         let value = rv_poly::add(&mut self.model, &a, &b)?;
                         Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+                    }
+                    (BinaryOp::Add, Value::EAbBiH(a), Value::EAbBiH(b)) => {
+                        self.eval_eab_bi_add(expr.ty, &a, &b)
+                    }
+                    (BinaryOp::Add, Value::EAbBiCochain(a), Value::EAbBiCochain(b)) => {
+                        let result = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbBiCochain(result.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::RVPoly(a), Value::RVPoly(b)) => {
                         let polynomial = rv_poly::add(&mut self.model, &a, &b)?;
@@ -20379,6 +20497,8 @@ impl Engine {
                 self.eval_sphere(*operation, grade, input)
             }
             TypedForm::EAbSpherePack(inputs) => self.eval_sphere_pack(inputs),
+            TypedForm::EAbBiOperation(operation, grade, input) => self.eval_eab_bi_operation(*operation, grade, input),
+            TypedForm::EAbBiGauge(grades, inputs) => self.eval_eab_bi_gauge(grades, inputs),
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
             TypedForm::EAbIsParabolic(grade, input) => {
                 let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
@@ -22524,6 +22644,10 @@ macro_rules! eab_expression {
             | ExprForm::EAbSphereGenerator(..)
             | ExprForm::EAbSpherePack(..)
             | ExprForm::EAbSphereOperation(..)
+            | ExprForm::EAbBiGenerator(..)
+            | ExprForm::EAbBiTerm(..)
+            | ExprForm::EAbBiOperation(..)
+            | ExprForm::EAbBiGauge(..)
     };
 }
 
@@ -23335,6 +23459,10 @@ impl Checker<'_> {
             TypeForm::EAbMap(spec) => {
                 let grade = eab_map_grade(self.model, *spec)?;
                 self.model.eab_map_type(grade)
+            }
+            TypeForm::EAbBi(spec, cohomology) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                self.model.eab_bi_type(grade, cohomology)
             }
             TypeForm::EAbCochain(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -24244,6 +24372,8 @@ impl Checker<'_> {
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
                     Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
                     Kind::EAbSphereCochain(..) => Value::EAbSphereCochain(Rc::default()),
+                    Kind::EAbBiCochain(..) => Value::EAbBiCochain(Rc::default()),
+                    Kind::EAbBiH(..) => Value::EAbBiH(Rc::default()),
                     Kind::ASDeRham(..) => Value::ASDeRham([].into()),
                     Kind::BinaryScalar(..) => Value::BinaryScalar(0),
                     Kind::Convolution(..) | Kind::Parabolic(..) | Kind::DiskHom(..) => odd_ext::zero(),
@@ -28045,6 +28175,9 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Constant(Value::EAbSphereH(value))))
             }
             ExprForm::EAbSpherePack(spec, inputs) => self.expr_sphere_pack(spec, *inputs),
+            form @ (ExprForm::EAbBiGenerator(..) | ExprForm::EAbBiTerm(..)) => self.expr_eab_bi_constant(form),
+            ExprForm::EAbBiOperation(operation, input) => self.expr_eab_bi_operation(operation, *input),
+            ExprForm::EAbBiGauge(target, inputs) => self.expr_eab_bi_gauge(target, *inputs),
             ExprForm::EAbSphereOperation(operation, characters, input) => {
                 self.expr_sphere_operation(operation, characters, *input)
             }
@@ -28157,6 +28290,68 @@ impl Checker<'_> {
             Op::Negate => unreachable!(),
         };
         Ok((ty, TypedForm::EAbSphereOperation(operation, grade, Box::new(input))))
+    }
+
+    fn expr_eab_bi_constant(&mut self, form: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match form {
+            ExprForm::EAbBiGenerator(spec, index) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let generator = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                let ty = self.model.eab_bi_type(grade, true)?;
+                Ok((ty, TypedForm::Constant(Value::EAbBiH(generator))))
+            }
+            ExprForm::EAbBiTerm(spec, slot, coefficient, powers) => {
+                let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
+                let pair = self.model.eab_bi_pair_for(&grade);
+                let cochain = pair.term(self.model, grade.degree, grade.twist, slot, powers, coefficient)?;
+                let cochain = cochain.persist(self.model)?;
+                let ty = self.model.eab_bi_type(grade, false)?;
+                Ok((ty, TypedForm::Constant(Value::EAbBiCochain(cochain))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_eab_bi_operation(
+        &mut self,
+        operation: crate::syntax::EAbBiOp,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbBiOp::{Class, Differential, Negate, Representative};
+        let input = self.expr(input)?;
+        let grade = match (operation, self.model.kind(input.ty)) {
+            (Class | Differential, Kind::EAbBiCochain(grade)) | (Representative, Kind::EAbBiH(grade)) => grade.clone(),
+            (Class | Differential, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbBiCochain cochain")),
+            (Representative, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbBiH class")),
+            (Negate, _) => unreachable!(),
+        };
+        let target = match operation {
+            Differential => grade.next()?,
+            _ => grade.clone(),
+        };
+        let ty = self.model.eab_bi_type(target, matches!(operation, Class))?;
+        Ok((ty, TypedForm::EAbBiOperation(operation, grade, Box::new(input))))
+    }
+
+    fn expr_eab_bi_gauge(
+        &mut self,
+        name: Label,
+        [input, filler]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let input = self.expr(input)?;
+        let Kind::EAbBiH(source) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(&input, "eabBiGauge", "an EAbBiH class"));
+        };
+        let source = source.clone();
+        let target = self.model.eab_bi_grade(&name, source.degree, source.twist)?;
+        let from = self.model.eab_bi_pair_for(&source);
+        let to = self.model.eab_bi_pair_for(&target);
+        let filler_type = self.model.eab_cochain_type(from.gauge_grade(&to)?)?;
+        let filler = self.expr(filler)?;
+        self.require_type(filler_type, &filler, "eabBiGauge cochain W")?;
+        let ty = self.model.eab_bi_type(target.clone(), true)?;
+        Ok((ty, TypedForm::EAbBiGauge(Box::new([source, target]), Box::new([input, filler]))))
     }
 
     fn expr_eab_cup(
@@ -28584,6 +28779,14 @@ impl Checker<'_> {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbOperation(
                         crate::syntax::EAbUnary::Negate, grade, Box::new(input)
+                    )));
+                }
+                if let Kind::EAbBiCochain(grade) | Kind::EAbBiH(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbBiOperation(
+                        crate::syntax::EAbBiOp::Negate,
+                        grade,
+                        Box::new(input),
                     )));
                 }
                 if matches!(
@@ -33154,6 +33357,8 @@ impl Checker<'_> {
                         | Kind::EAbH(..)
                         | Kind::EAbSphereH(..)
                         | Kind::EAbSphereCochain(..)
+                        | Kind::EAbBiCochain(..)
+                        | Kind::EAbBiH(..)
                         | Kind::CurveDiff(..)
                         | Kind::Convolution(..)
                         | Kind::Parabolic(..)

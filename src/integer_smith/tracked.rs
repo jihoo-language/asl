@@ -95,6 +95,99 @@ impl TrackedHomology {
         &self.incoming.factors[self.first_torsion..]
     }
 
+    pub(crate) fn cardinality(&self) -> usize {
+        if self.free_rank() != 0 {
+            return usize::MAX;
+        }
+        self.torsion().iter().fold(1usize, |size, &factor| {
+            size.saturating_mul(usize::try_from(factor).unwrap_or(usize::MAX))
+        })
+    }
+
+    pub(crate) fn indexed_class(&self, model: &mut Model, mut index: usize) -> Result<Class> {
+        if self.free_rank() != 0 || index >= self.cardinality() {
+            return Err(Error::plain(format!(
+                "{} class index is out of range",
+                self.name
+            )));
+        }
+        model.spend(self.torsion().len())?;
+        let mut class = Class::default();
+        for (i, &factor) in self.torsion().iter().enumerate() {
+            let coefficient = (index as i128).rem_euclid(factor);
+            if coefficient != 0 {
+                class.torsion.insert(i, coefficient);
+            }
+            index = (index as i128 / factor) as usize;
+        }
+        Ok(class)
+    }
+
+    pub(crate) fn generator(&self, index: usize) -> Result<Class> {
+        let free = self.free_rank();
+        let width = free + self.torsion().len();
+        if index >= width {
+            return Err(Error::plain(format!(
+                "{} generator {index} is outside 0..{width}",
+                self.name
+            )));
+        }
+        let mut class = Class::default();
+        if index < free {
+            class.free.insert(index, 1);
+        } else {
+            class.torsion.insert(index - free, 1);
+        }
+        Ok(class)
+    }
+
+    pub(crate) fn add_classes(
+        &self,
+        model: &mut Model,
+        left: &Class,
+        right: &Class,
+    ) -> Result<Class> {
+        self.combine_classes(model, Some(left), right)
+    }
+
+    pub(crate) fn negate_class(&self, model: &mut Model, class: &Class) -> Result<Class> {
+        self.combine_classes(model, None, class)
+    }
+
+    fn combine_classes(
+        &self,
+        model: &mut Model,
+        left: Option<&Class>,
+        right: &Class,
+    ) -> Result<Class> {
+        let cells = |class: &Class| 1 + 6 * (class.free.len() + class.torsion.len());
+        let retained = left.map_or(0, cells) + cells(right);
+        storage(self.cells + 2 * retained)?;
+        model.spend(retained)?;
+        let negative = left.is_none();
+        let sign = if negative { -1 } else { 1 };
+        let mut free = left.map_or_else(Vector::new, |class| class.free.clone());
+        super::add_scaled(model, &mut free, &right.free, sign)?;
+        let mut torsion = left.map_or_else(Vector::new, |class| class.torsion.clone());
+        for (&index, &coefficient) in &right.torsion {
+            let order = self.torsion_order(index)?;
+            let old = torsion.get(&index).copied().unwrap_or(0).rem_euclid(order);
+            let coefficient = coefficient.rem_euclid(order);
+            let adjust = if negative {
+                order - coefficient
+            } else {
+                coefficient
+            };
+            let updated = (old as u128 + adjust as u128) % order as u128;
+            if updated == 0 {
+                torsion.remove(&index);
+            } else {
+                torsion.insert(index, updated as i128);
+            }
+        }
+        Ok(Class { free, torsion })
+    }
+
     pub(crate) fn torsion_order(&self, index: usize) -> Result<i128> {
         self.torsion().get(index).copied().ok_or_else(|| {
             Error::plain(format!(

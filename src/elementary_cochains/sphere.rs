@@ -1,5 +1,7 @@
 //! Integral Euler–Gysin cochain cones for sums of real character lines.
 
+pub(crate) mod bicone;
+
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -10,7 +12,7 @@ use super::{
 use crate::complex::MAX_PIVOT_CELLS;
 use crate::error::{Error, Result};
 use crate::integer_smith::tracked::{Adjacent, TrackedHomology};
-use crate::integer_smith::{self, Vector};
+use crate::integer_smith::Vector;
 use crate::model::{Model, MAX_SHOWN_BYTES};
 use crate::rv_poly::Monomial;
 use crate::rv_qp_quad::Wide;
@@ -408,30 +410,11 @@ impl Group {
     }
 
     pub(crate) fn cardinality(&self) -> usize {
-        if self.free_rank() != 0 {
-            return usize::MAX;
-        }
-        self.torsion().iter().fold(1usize, |size, &factor| {
-            size.saturating_mul(usize::try_from(factor).unwrap_or(usize::MAX))
-        })
+        self.smith.cardinality()
     }
 
-    pub(crate) fn indexed_class(&self, model: &mut Model, mut index: usize) -> Result<Class> {
-        if self.free_rank() != 0 || index >= self.cardinality() {
-            return Err(Error::plain(
-                "elementary abelian sphere cohomology class index is out of range",
-            ));
-        }
-        let mut class = Class::default();
-        model.spend(self.torsion().len())?;
-        for (i, &factor) in self.torsion().iter().enumerate() {
-            let coefficient = (index as i128).rem_euclid(factor);
-            if coefficient != 0 {
-                class.torsion.insert(i, coefficient);
-            }
-            index = (index as i128 / factor) as usize;
-        }
-        Ok(class)
+    pub(crate) fn indexed_class(&self, model: &mut Model, index: usize) -> Result<Class> {
+        self.smith.indexed_class(model, index)
     }
 
     pub(crate) fn summary(&self) -> Result<String> {
@@ -448,61 +431,18 @@ impl Group {
     }
 
     pub(crate) fn generator(&self, index: usize) -> Result<Class> {
-        let free = self.free_rank();
-        let width = free + self.torsion().len();
-        if index >= width {
-            return Err(Error::plain(format!(
-                "{NAME} generator {index} is outside 0..{width}"
-            )));
-        }
-        Ok(if index < free {
-            Class {
-                free: unit(index),
-                ..Class::default()
-            }
-        } else {
-            Class {
-                torsion: unit(index - free),
-                ..Class::default()
-            }
-        })
+        self.smith.generator(index)
     }
 
     pub(crate) fn add(&self, model: &mut Model, left: &Class, right: &Class) -> Result<Class> {
-        check_storage(
-            self.smith.cells + 2 * (cohomology::class_cells(left) + cohomology::class_cells(right)),
-        )?;
-        model.spend(cohomology::class_cells(left) + cohomology::class_cells(right))?;
-        let mut free = left.free.clone();
-        integer_smith::add_scaled(model, &mut free, &right.free, 1)?;
-        let mut torsion = left.torsion.clone();
-        for (&row, &value) in &right.torsion {
-            let factor = self.smith.torsion_order(row)?;
-            let old = torsion.get(&row).copied().unwrap_or(0).rem_euclid(factor) as u128;
-            let value = (old + value.rem_euclid(factor) as u128) % factor as u128;
-            if value == 0 {
-                torsion.remove(&row);
-            } else {
-                torsion.insert(row, value as i128);
-            }
-        }
-        Ok(Class { free, torsion })
+        let cells = cohomology::class_cells(left) + cohomology::class_cells(right);
+        check_storage(self.smith.cells + 2 * cells)?;
+        self.smith.add_classes(model, left, right)
     }
 
     pub(crate) fn negate(&self, model: &mut Model, input: &Class) -> Result<Class> {
         check_storage(self.smith.cells + 2 * cohomology::class_cells(input))?;
-        model.spend(cohomology::class_cells(input))?;
-        let mut free = Vector::new();
-        integer_smith::add_scaled(model, &mut free, &input.free, -1)?;
-        let mut torsion = Vector::new();
-        for (&row, &value) in &input.torsion {
-            let factor = self.smith.torsion_order(row)?;
-            let value = (factor - value.rem_euclid(factor)).rem_euclid(factor);
-            if value != 0 {
-                torsion.insert(row, value);
-            }
-        }
-        Ok(Class { free, torsion })
+        self.smith.negate_class(model, input)
     }
 
     pub(crate) fn project(&self, model: &mut Model, value: &Cochain) -> Result<Class> {
