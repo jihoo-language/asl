@@ -1793,6 +1793,7 @@ pub(crate) enum StatementForm {
     BpTripleSize(ParsedExpr),
     ExtDimension(usize, usize),
     SingerGauge(usize, usize, bool),
+    SingerJointGauge(usize, usize, bool),
     MExtDimension(MotivicGrade),
     RMExtDimension(MotivicGrade),
     RealRhoDimension(real_rho::Grade),
@@ -18337,6 +18338,13 @@ impl<'src> Parser<'src> {
                 let (rank, degree) = self.bidegree()?;
                 self.expect(Token::RBracket)?;
                 StatementForm::SingerGauge(rank, degree, command == "singerGaugeWitness")
+            }
+            Token::Word(command @ ("singerJointGauge" | "singerJointWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (rank, degree) = self.bidegree()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerJointGauge(rank, degree, command == "singerJointWitness")
             }
             Token::Word("extandim") => {
                 self.advance()?;

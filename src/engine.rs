@@ -5446,6 +5446,15 @@ impl Engine {
                 };
                 format!("{name}[{rank},{degree}] = {report}")
             }
+            StatementForm::SingerJointGauge(rank, degree, witness) => {
+                let gauge = singer::coherence::gauge::joint::compute(&mut self.model, rank, degree)?;
+                let (name, report) = if witness {
+                    ("singerJointWitness", gauge.witness())
+                } else {
+                    ("singerJointGauge", gauge.summary())
+                };
+                format!("{name}[{rank},{degree}] = {report}")
+            }
             StatementForm::ExtAnDimension(n, s, t) => {
                 let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
                 let rank = self.model.adams(ty)?.rank();

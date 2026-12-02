@@ -11,6 +11,8 @@ use crate::error::{Error, Result};
 use crate::linear::{xor, Basis};
 use crate::model::{Model, Value};
 
+pub(crate) mod joint;
+
 type Generator = (usize, usize, usize);
 type Pair = [Generator; 2];
 type Triple = [Generator; 3];
@@ -64,7 +66,7 @@ pub(crate) fn compute(model: &mut Model, rank: usize, degree: usize) -> Result<G
         ));
     }
     let grade = Grade::new(rank, degree)?;
-    let triples = triples(model, grade)?;
+    let triples = triples(model, grade, 0)?;
     if triples.is_empty() {
         return Ok(Gauge {
             triples: 0,
@@ -76,40 +78,36 @@ pub(crate) fn compute(model: &mut Model, rank: usize, degree: usize) -> Result<G
         });
     }
 
-    let slice = Slice::build(model, grade, triples)?;
+    let slice = Slice::build(model, grade, triples, 0)?;
     let mut actions = Actions::default();
     let mut span = Basis::default();
     let parameters = slice.parameters;
     for (index, parameter) in slice.parameters().enumerate() {
         let retained = slice.cells + span.cells();
         let column = actions.column(model, &slice, parameter, retained)?;
-        let retained = retained + actions.cells;
-        span.insert_traced(model, column, vec![index], |_, column, lift| {
-            check_storage(retained + 1 + column.len() + lift.len())
-        })?;
+        insert_column(
+            model,
+            &mut span,
+            column,
+            Some(index),
+            slice.cells + actions.cells,
+        )?;
     }
 
-    check_storage(slice.cells + actions.cells + span.cells() + slice.obstruction.len())?;
-    let (residual, correction) =
-        span.reduce_with_witness(model, slice.obstruction.clone(), Vec::new())?;
-    check_storage(slice.cells + actions.cells + span.cells() + residual.len() + correction.len())?;
     let rank = span.rank();
-    let witness = if let Some(&free) = residual.last() {
-        let retained =
-            slice.cells + actions.cells + span.cells() + residual.len() + correction.len();
-        let detector = detector(model, &span, free, retained)?;
-        drop(span);
-        drop(correction);
-        Witness::Detector(verify_detector(
+    let (residual, certificate) =
+        solve(model, span, &slice.obstruction, slice.cells + actions.cells)?;
+    let witness = match certificate {
+        Certificate::Detector(detector) => Witness::Detector(verify_detector(
             model,
             &slice,
             &mut actions,
             &residual,
             detector,
-        )?)
-    } else {
-        drop(span);
-        Witness::Correction(verify_correction(model, &slice, &mut actions, &correction)?)
+        )?),
+        Certificate::Correction(correction) => {
+            Witness::Correction(verify_correction(model, &slice, &mut actions, &correction)?)
+        }
     };
     let witness_cells = match &witness {
         Witness::Correction(support) => CHANGE_CELLS * support.len(),
@@ -127,7 +125,7 @@ pub(crate) fn compute(model: &mut Model, rank: usize, degree: usize) -> Result<G
     })
 }
 
-fn triples(model: &mut Model, total: Grade) -> Result<Vec<Triple>> {
+fn triples(model: &mut Model, total: Grade, external: usize) -> Result<Vec<Triple>> {
     let mut triples = Vec::new();
     for x in 1..total.rank - 1 {
         for y in 1..total.rank - x {
@@ -149,10 +147,12 @@ fn triples(model: &mut Model, total: Grade) -> Result<Vec<Triple>> {
                     }
                     let count = dx.saturating_mul(dy).saturating_mul(dz);
                     check_storage(
-                        triples
-                            .len()
-                            .saturating_add(count)
-                            .saturating_mul(TRIPLE_CELLS),
+                        external.saturating_add(
+                            triples
+                                .len()
+                                .saturating_add(count)
+                                .saturating_mul(TRIPLE_CELLS),
+                        ),
                     )?;
                     model.spend(TRIPLE_CELLS * count)?;
                     for i in 0..dx {
@@ -211,7 +211,13 @@ struct Slice {
 }
 
 impl Slice {
-    fn build(model: &mut Model, grade: Grade, triples: Vec<Triple>) -> Result<Self> {
+    fn build(
+        model: &mut Model,
+        grade: Grade,
+        triples: Vec<Triple>,
+        external: usize,
+    ) -> Result<Self> {
+        check_storage(external + TRIPLE_CELLS * triples.len())?;
         let (rank, total) = grade.ext_bidegree()?;
         let target = group(model, (rank - 1, total))?;
         let mut slice = Self {
@@ -230,8 +236,14 @@ impl Slice {
         let mut product_cells = 0;
         for index in 0..slice.triples.len() {
             let [x, y, z] = slice.triples[index];
-            slice.record(model, [y, z], index, Action::Left, product_cells)?;
-            slice.record(model, [x, y], index, Action::Right, product_cells)?;
+            slice.record(model, [y, z], index, Action::Left, external + product_cells)?;
+            slice.record(
+                model,
+                [x, y],
+                index,
+                Action::Right,
+                external + product_cells,
+            )?;
             // Both internal terms land in the target Ext bidegree. If it
             // vanishes, the proposed internal slots have no parameters.
             if slice.target.rank() == 0 {
@@ -244,22 +256,34 @@ impl Slice {
                 let product_grade = input(&pair[0]).0.product(input(&pair[1]).0)?;
                 let support = multiply(model, input(&pair[0]), input(&pair[1]), product_grade)?;
                 product_cells += 8 + support.len();
-                check_storage(slice.cells + product_cells)?;
+                check_storage(external + slice.cells + product_cells)?;
                 products.insert(pair, support.into());
             }
             for &i in products[&[x, y]].iter() {
                 let xy = (x.0 + y.0, x.1 + y.1, i);
-                slice.record(model, [xy, z], index, Action::Internal, product_cells)?;
+                slice.record(
+                    model,
+                    [xy, z],
+                    index,
+                    Action::Internal,
+                    external + product_cells,
+                )?;
             }
             for &i in products[&[y, z]].iter() {
                 let yz = (y.0 + z.0, y.1 + z.1, i);
-                slice.record(model, [x, yz], index, Action::Internal, product_cells)?;
+                slice.record(
+                    model,
+                    [x, yz],
+                    index,
+                    Action::Internal,
+                    external + product_cells,
+                )?;
             }
 
             let Value::Class(class) = secondary(model, [input(&x), input(&y), input(&z)])? else {
                 unreachable!("Singer associator defines an Ext class")
             };
-            check_storage(slice.cells + product_cells + class.len())?;
+            check_storage(external + slice.cells + product_cells + class.len())?;
             slice.cells += class.len();
             let base = index * slice.target.rank();
             slice.obstruction.extend(class.iter().map(|&i| base + i));
@@ -275,11 +299,18 @@ impl Slice {
         action: Action,
         external: usize,
     ) -> Result<()> {
-        model.spend(1 + self.slots.len().max(1).ilog2() as usize)?;
-        if let Some(existing) = self.slots.get_mut(&pair) {
+        self.ensure_slot(model, pair, external)?;
+        if let Some(slot) = self.slots.get_mut(&pair) {
             check_storage(self.cells + external + 2)?;
             self.cells += 2;
-            existing.events.push(Event { triple, action });
+            slot.events.push(Event { triple, action });
+        }
+        Ok(())
+    }
+
+    fn ensure_slot(&mut self, model: &mut Model, pair: Pair, external: usize) -> Result<()> {
+        model.spend(1 + self.slots.len().max(1).ilog2() as usize)?;
+        if self.slots.contains_key(&pair) {
             return Ok(());
         }
         let grade = input(&pair[0]).0.product(input(&pair[1]).0)?;
@@ -287,8 +318,8 @@ impl Slice {
         let degree = (rank - 1, total);
         let dimension = group(model, degree)?.rank();
         if dimension != 0 {
-            check_storage(self.cells + external + 14)?;
-            self.cells += 14;
+            check_storage(self.cells + external + 12)?;
+            self.cells += 12;
             self.parameters = self
                 .parameters
                 .checked_add(dimension)
@@ -298,7 +329,7 @@ impl Slice {
                 Slot {
                     degree,
                     dimension,
-                    events: vec![Event { triple, action }],
+                    events: Vec::new(),
                 },
             );
         }
@@ -477,6 +508,47 @@ pub(super) fn detector(
     Ok(detector)
 }
 
+enum Certificate {
+    Correction(Vec<usize>),
+    Detector(Vec<usize>),
+}
+
+fn insert_column(
+    model: &mut Model,
+    span: &mut Basis,
+    column: Vec<usize>,
+    parameter: Option<usize>,
+    retained: usize,
+) -> Result<()> {
+    let retained = retained + span.cells();
+    span.insert_traced(
+        model,
+        column,
+        parameter.into_iter().collect(),
+        |_, column, lift| check_storage(retained + 1 + column.len() + lift.len()),
+    )?;
+    Ok(())
+}
+
+fn solve(
+    model: &mut Model,
+    span: Basis,
+    target: &[usize],
+    retained: usize,
+) -> Result<(Vec<usize>, Certificate)> {
+    let retained = retained + span.cells();
+    check_storage(retained + target.len())?;
+    let (residual, correction) = span.reduce_with_witness(model, target.to_vec(), Vec::new())?;
+    let retained = retained + residual.len() + correction.len();
+    check_storage(retained)?;
+    let certificate = if let Some(&free) = residual.last() {
+        Certificate::Detector(detector(model, &span, free, retained)?)
+    } else {
+        Certificate::Correction(correction)
+    };
+    Ok((residual, certificate))
+}
+
 fn verify_detector(
     model: &mut Model,
     slice: &Slice,
@@ -630,8 +702,8 @@ mod tests {
 
         model.reset_work();
         let grade = success(Grade::new(4, 6));
-        let triples = success(triples(&mut model, grade));
-        let slice = success(Slice::build(&mut model, grade, triples));
+        let triples = success(triples(&mut model, grade, 0));
+        let slice = success(Slice::build(&mut model, grade, triples, 0));
         assert_eq!(slice.obstruction, [1, 3, 7, 9]);
         let mut actions = Actions::default();
         let mut supported = [false; 18];
