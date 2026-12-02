@@ -37,6 +37,7 @@ use crate::elliptic::{
 };
 use crate::elliptic_end_order::level as ec_level;
 use crate::elementary_cochains::{self as eab, dickson};
+use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
 use crate::hw_closed;
@@ -473,6 +474,7 @@ pub(crate) enum Kind {
     RVTor(RvGrade),
     RVPoly(q_koszul::Indices, usize),
     Dickson(dickson::Grade),
+    DicksonMarg(margolis::Grade),
     EAbCochain(eab::Grade),
     EAbH(eab::Grade),
     EAbMap(eab::maps::Grade),
@@ -1017,6 +1019,7 @@ pub(crate) struct Model {
     singer_hoch_spaces: HashMap<singer_hoch::Grade, Rc<singer_hoch::Space>>,
     singer_hoch_differentials: HashMap<singer_hoch::Grade, Rc<singer_hoch::Differential>>,
     singer_hoch_classes: HashMap<singer_hoch::Grade, Rc<singer_hoch::Cohomology>>,
+    dickson_margolis_groups: HashMap<margolis::Grade, Rc<margolis::Group>>,
     singer_hoch_pages: HashMap<hoch_page::Grade, Rc<hoch_page::Page>>,
     singer_domains: HashMap<singer::Grade, Rc<singer::Domain>>,
     rv_bar_paths: Vec<(String, Rc<rv_bar::Path>)>,
@@ -1208,6 +1211,7 @@ impl Model {
             singer_hoch_spaces: HashMap::new(),
             singer_hoch_differentials: HashMap::new(),
             singer_hoch_classes: HashMap::new(),
+            dickson_margolis_groups: HashMap::new(),
             singer_hoch_pages: HashMap::new(),
             singer_domains: HashMap::new(),
             rv_bar_paths: Vec::new(),
@@ -2139,6 +2143,9 @@ impl Model {
             Kind::EAbH(..) => usize::MAX,
             Kind::EAbMap(ref grade) => grade.cardinality_bound(),
             Kind::Dickson(ref grade) => grade.size_hint(),
+            Kind::DicksonMarg(ref grade) => {
+                support_space_size(self.dickson_margolis_groups[grade].dimensions().homology)
+            }
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2474,6 +2481,7 @@ impl Model {
                 | Kind::RVKoszul(..)
                 | Kind::RVTor(..)
                 | Kind::Dickson(..)
+                | Kind::DicksonMarg(..)
                 | Kind::RVPoly(..)
                 | Kind::EAbCochain(..)
                 | Kind::EAbH(..)
@@ -8388,6 +8396,21 @@ impl Model {
         self.inhabited_type(Kind::EAbCochain(grade), 0)
     }
 
+    pub(crate) fn dickson_margolis_type(&mut self, grade: margolis::Grade) -> Result<TypeId> {
+        self.dickson_margolis_group(&grade)?;
+        self.inhabited_type(Kind::DicksonMarg(grade), 0)
+    }
+
+    pub(crate) fn dickson_margolis_group(&mut self, grade: &margolis::Grade) -> Result<Rc<margolis::Group>> {
+        if let Some(group) = self.dickson_margolis_groups.get(grade) {
+            return Ok(group.clone());
+        }
+        let group = Rc::new(margolis::Group::build(self, grade)?);
+        self.allocate(4)?;
+        self.dickson_margolis_groups.insert(grade.clone(), group.clone());
+        Ok(group)
+    }
+
     pub(crate) fn dickson_type(&mut self, grade: dickson::Grade) -> Result<TypeId> {
         self.inhabited_type(Kind::Dickson(grade), 0)
     }
@@ -9096,6 +9119,7 @@ impl Model {
             | Kind::RVKoszul(..)
             | Kind::RVTor(..)
             | Kind::Dickson(..)
+            | Kind::DicksonMarg(..)
             | Kind::RVPoly(..)
             | Kind::EAbCochain(..)
             | Kind::EAbH(..)
@@ -9488,6 +9512,9 @@ impl Model {
                 "{}({name}, {})",
                 family.type_name(),
                 field.modulus()
+            )),
+            Kind::DicksonMarg(grade) => out.push(&format!(
+                "DicksonMarg({:?}, {}, {})", grade.chain.indices, grade.k, grade.chain.degree
             )),
             Kind::Dickson(grade) => {
                 out.push(&format!("Dickson({:?}, {})", grade.indices, grade.degree))
@@ -12002,6 +12029,10 @@ impl Model {
                     .into_iter()
                     .map(Value::EAbMap)
                     .collect(),
+                Kind::DicksonMarg(ref grade) => {
+                    let rank = self.dickson_margolis_groups[grade].dimensions().homology;
+                    self.enumerate_supports(0, rank, Value::Class)?
+                }
                 Kind::Dickson(ref grade) => {
                     let grade = grade.clone();
                     let basis = dickson::basis(self, &grade, MAX_ELEMENTS.ilog2() as usize)?;

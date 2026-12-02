@@ -313,6 +313,7 @@ pub(crate) enum TypeForm {
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
     Dickson(Vec<usize>, usize),
+    DicksonMarg(Vec<usize>, usize, usize),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
     EAbMap(Box<EAbMapSpec>),
@@ -1253,10 +1254,31 @@ impl DicksonUnary {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DicksonMargOp {
+    Milnor(usize),
+    Class(usize),
+    Primitive(usize),
+    Representative,
+}
+
+impl DicksonMargOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Milnor(_) => "dicksonMilnor",
+            Self::Class(_) => "dicksonMargolisClass",
+            Self::Primitive(_) => "dicksonMargolisPrimitive",
+            Self::Representative => "dicksonMargolisRep",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     DicksonMonomial(Vec<usize>, Vec<usize>),
     DicksonMul(Box<[ParsedExpr; 2]>),
     DicksonUnary(DicksonUnary, Box<ParsedExpr>),
+    DicksonMargGen(Vec<usize>, usize, usize, usize, Span),
+    DicksonMargOp(DicksonMargOp, Box<ParsedExpr>),
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
         bool,
@@ -1834,6 +1856,8 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    DicksonMargDims(Vec<usize>, usize, usize),
+    DicksonMargWitness(usize, Box<ParsedExpr>),
     EAbMapData(Box<EAbMapSpec>),
     EAbParabolic(Vec<usize>, usize, usize),
     EAbParabolicWitness(Box<ParsedExpr>),
@@ -15820,6 +15844,20 @@ impl<'src> Parser<'src> {
                 let weights = self.plumbing_vector("vertex weight")?;
                 StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
             }
+            Token::Word("dicksonMargolis") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, k, degree) = self.dickson_margolis_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::DicksonMargDims(indices, k, degree)
+            }
+            Token::Word("dicksonMargolisWitness") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let k = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                StatementForm::DicksonMargWitness(k, Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabParabolic") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -20791,6 +20829,11 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbCochain(indices, degree, twist), 0);
         }
+        if name.text == "DicksonMarg" && self.eat(Token::LParen)? {
+            let (indices, k, degree) = self.dickson_margolis_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::DicksonMarg(indices, k, degree), 0);
+        }
         if name.text == "Dickson" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
             self.expect(Token::Comma)?;
@@ -22740,6 +22783,12 @@ impl<'src> Parser<'src> {
                     let (index, at) = self.number()?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::RvTorGenerator(grade, index, at), 0);
+                }
+                if matches!((name.text.as_str(), self.token()),
+                    ("dicksonMilnor" | "dicksonMargolisGen" | "dicksonMargolisClass" | "dicksonMargolisPrimitive", Token::LBracket)
+                        | ("dicksonMargolisRep", Token::LParen)
+                ) {
+                    return self.dickson_margolis_expression(&name.text, span, nest);
                 }
                 if name.text == "dicksonMon" && self.eat(Token::LBracket)? {
                     let indices = self.exponents()?;
@@ -29125,6 +29174,43 @@ impl<'src> Parser<'src> {
         let input = self.paren_expr(nest)?;
         let depth = input.depth + 1;
         expr(span, ExprForm::EAbOperation(op, Box::new(input)), depth)
+    }
+
+    fn dickson_margolis_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (k, degree) = self.bidegree()?;
+        Ok((indices, k, degree))
+    }
+
+    fn dickson_margolis_expression(
+        &mut self,
+        name: &str,
+        span: Span,
+        nest: usize,
+    ) -> Result<ParsedExpr> {
+        let operation = if name == "dicksonMargolisRep" {
+            DicksonMargOp::Representative
+        } else {
+            self.expect(Token::LBracket)?;
+            if name == "dicksonMargolisGen" {
+                let (indices, k, degree) = self.dickson_margolis_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, at) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::DicksonMargGen(indices, k, degree, index, at), 0);
+            }
+            let k = self.number()?.0;
+            self.expect(Token::RBracket)?;
+            match name {
+                "dicksonMilnor" => DicksonMargOp::Milnor(k),
+                "dicksonMargolisClass" => DicksonMargOp::Class(k),
+                _ => DicksonMargOp::Primitive(k),
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::DicksonMargOp(operation, Box::new(input)), depth)
     }
 
     fn paren_arguments<const N: usize>(&mut self, nest: usize) -> Result<[ParsedExpr; N]> {

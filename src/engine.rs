@@ -51,6 +51,7 @@ use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
+use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1073,6 +1074,7 @@ enum PostnikovAction {
 enum TypedForm {
     DicksonMul(Box<[TypedExpr; 2]>),
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
+    DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
@@ -2371,6 +2373,23 @@ impl Engine {
             StatementForm::DeclarePlumbing(name, weights, edges) => {
                 self.model.define_plumbing(name, &weights, &edges)?;
                 return Ok(None);
+            }
+            StatementForm::DicksonMargDims(indices, k, degree) => {
+                let grade = self.checker().dickson_margolis_grade(indices, k, degree)?;
+                let group = self.model.dickson_margolis_group(&grade)?;
+                let result = group.dimensions();
+                format!(
+                    "dicksonMargolis[{:?},{k},{degree}] = ambient {}, outgoing {}, incoming {}, homology {}",
+                    grade.chain.indices, result.ambient, result.outgoing, result.incoming, result.homology
+                )
+            }
+            StatementForm::DicksonMargWitness(k, input) => {
+                let input = self.checker().expr(*input)?;
+                let chain = self.checker().dickson_grade(&input, "dicksonMargolisWitness")?.clone();
+                let grade = margolis::Grade::new(chain, k)?;
+                let Value::Dickson(support) = self.eval(&input)? else { unreachable!() };
+                let witness = margolis::witness(&mut self.model, &grade, &support)?;
+                format!("dicksonMargolisWitness[{k}] = {}", witness.report(&mut self.model)?)
             }
             StatementForm::EAbParabolic(indices, degree, twist) => {
                 let indices = q_koszul::indices(&mut self.model, indices)?;
@@ -14499,6 +14518,37 @@ impl Engine {
         Ok(Value::EAbMap(maps::persist(&mut self.model, output)?))
     }
 
+    fn eval_dickson_margolis(
+        &mut self,
+        operation: crate::syntax::DicksonMargOp,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::DicksonMargOp::{Class, Milnor, Primitive, Representative};
+        let value = self.eval(input)?;
+        let support = match (operation, self.model.kind(input.ty), value) {
+            (Representative, Kind::DicksonMarg(grade), Value::Class(class)) => {
+                let grade = grade.clone();
+                self.model.dickson_margolis_group(&grade)?.representative(&mut self.model, &class)?
+            }
+            (Milnor(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                margolis::action(&mut self.model, &grade, k, &support)?
+            }
+            (Primitive(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = margolis::Grade::new(grade.clone(), k)?;
+                margolis::primitive(&mut self.model, &grade, &support)?
+            }
+            (Class(k), Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = margolis::Grade::new(grade.clone(), k)?;
+                let class = self.model.dickson_margolis_group(&grade)?.project(&mut self.model, &support)?;
+                self.model.allocate(class.len())?;
+                return Ok(Value::Class(class.into()));
+            }
+            _ => unreachable!(),
+        };
+        Ok(Value::Dickson(rv_poly::persist(&mut self.model, support)?))
+    }
+
     fn eval_dickson_unary(
         &mut self,
         operation: crate::syntax::DicksonUnary,
@@ -20190,6 +20240,7 @@ impl Engine {
                 let value = rv_poly::multiply(&mut self.model, &left, &right)?;
                 Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
             }
+            TypedForm::DicksonMargOp(operation, input) => self.eval_dickson_margolis(*operation, input),
             TypedForm::DicksonUnary(operation, input) => self.eval_dickson_unary(*operation, input),
             TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
             TypedForm::EAbMapOperation(operation, inputs) => {
@@ -22299,6 +22350,7 @@ macro_rules! eab_expression {
 macro_rules! dickson_expression {
     () => {
         ExprForm::DicksonMonomial(..) | ExprForm::DicksonMul(..) | ExprForm::DicksonUnary(..)
+            | ExprForm::DicksonMargGen(..) | ExprForm::DicksonMargOp(..)
     };
 }
 
@@ -23097,6 +23149,10 @@ impl Checker<'_> {
             TypeForm::EAbCochain(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.eab_cochain_type(eab::Grade::new(indices, degree, twist)?)
+            }
+            TypeForm::DicksonMarg(indices, k, degree) => {
+                let grade = self.dickson_margolis_grade(indices, k, degree)?;
+                self.model.dickson_margolis_type(grade)
             }
             TypeForm::Dickson(indices, degree) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -23986,6 +24042,7 @@ impl Checker<'_> {
                     Kind::RVKoszul(..) => Value::RVKoszul([].into()),
                     Kind::RVTor(..) => cohomology::zero(),
                     Kind::Dickson(..) => Value::Dickson([].into()),
+                    Kind::DicksonMarg(..) => Value::Class([].into()),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
@@ -28040,6 +28097,41 @@ impl Checker<'_> {
     fn expr_dickson(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::DicksonUnary::{Decompose, Expand, Integral, OfClass};
         match expr {
+            ExprForm::DicksonMargGen(indices, k, degree, index, at) => {
+                let grade = self.dickson_margolis_grade(indices, k, degree)?;
+                let ty = self.model.dickson_margolis_type(grade.clone())?;
+                let dimension = self.model.dickson_margolis_group(&grade)?.dimensions().homology;
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::DicksonMargOp(operation, input) => {
+                use crate::syntax::DicksonMargOp::{Class, Milnor, Primitive, Representative};
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let ty = match operation {
+                    Milnor(k) => {
+                        let grade = margolis::image_grade(self.dickson_grade(&input, name)?, k)?;
+                        self.model.dickson_type(grade)?
+                    }
+                    Primitive(k) => {
+                        let chain = self.dickson_grade(&input, name)?;
+                        let grade = margolis::preimage_grade(chain, k)?;
+                        margolis::image_grade(chain, k)?;
+                        self.model.dickson_type(grade)?
+                    }
+                    Class(k) => {
+                        let grade = margolis::Grade::new(self.dickson_grade(&input, name)?.clone(), k)?;
+                        self.model.dickson_margolis_type(grade)?
+                    }
+                    Representative => {
+                        let Kind::DicksonMarg(grade) = self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(&input, name, "a DicksonMarg class"));
+                        };
+                        self.model.dickson_type(grade.chain.clone())?
+                    }
+                };
+                Ok((ty, TypedForm::DicksonMargOp(operation, Box::new(input))))
+            }
             ExprForm::DicksonMonomial(indices, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 let (grade, support) = dickson::monomial(self.model, indices, powers)?;
@@ -28086,6 +28178,13 @@ impl Checker<'_> {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn dickson_margolis_grade(
+        &mut self, indices: Vec<usize>, k: usize, degree: usize
+    ) -> Result<margolis::Grade> {
+        let indices = q_koszul::indices(self.model, indices)?;
+        margolis::Grade::new(dickson::Grade::new(indices, degree)?, k)
     }
 
     fn dickson_grade(&self, input: &TypedExpr, operation: &str) -> Result<&dickson::Grade> {
@@ -32686,6 +32785,7 @@ impl Checker<'_> {
                         | Kind::RVTor(..)
                         | Kind::JetPage(..)
                         | Kind::Dickson(..)
+                        | Kind::DicksonMarg(..)
                         | Kind::RVPoly(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)

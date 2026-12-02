@@ -1,5 +1,7 @@
 //! Weighted Dickson coordinates and the positive integral lift.
 
+pub(crate) mod margolis;
+
 use std::collections::BTreeSet;
 
 use super::cohomology::{self, Class, Group};

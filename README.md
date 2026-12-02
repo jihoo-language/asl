@@ -4457,6 +4457,14 @@ Dickson class. [Stabilizer-fixed essential classes example](examples/elementary-
 
 In rank three, $Q_{3,2}$ in degree 4 lifts, $Sq^1Q_{3,1}=Q_{3,0}$ in degree 7, and $Q_{3,1}^2$ in degree 12 lifts. The example identifies the lift of $Q_{3,0}$ with the seven-line Euler class and verifies multiplication with the untwisted cup product. It also enumerates a degree-12 predicate on the four Dickson values. [Dickson normal form and integral lift example](examples/elementary-abelian-dickson.asl)
 
+### Milnor primitives and Dickson Margolis homology
+
+`dicksonMilnor[k](u)` applies the Milnor primitive $Q_k$ to weighted Dickson coordinates. It raises the degree by $2^{k+1}-1$. In the ordinary polynomial variables this is the derivation $\sum_j x_j^{2^{k+1}}\partial_{x_j}$. In Dickson variables $c_i=Q_{s,i}$, its value on $c_i$ is $c_0$ times the coefficient of $T^{2^i}$ in the remainder of $T^{2^{k+1}}$ modulo the linearized Dickson polynomial. ASL computes the remainders by successive Frobenius squaring and reduction. A derivation step on a formal monomial uses the parity of each exponent.
+
+`dicksonMargolis[I,k,d];` reports the weighted dimension in degree $d$, the outgoing and incoming ranks, and the dimension of $\ker Q_k/\operatorname{im}Q_k$ there. `DicksonMarg(I,k,d)` is the resulting mod-two class type with zero-based generators `dicksonMargolisGen[I,k,d,b]`. Use `dicksonMargolisClass[k](u)` on a cycle and `dicksonMargolisRep(x)` to recover the chosen Dickson representative.
+
+`dicksonMargolisPrimitive[k](u)` recovers a preimage of a boundary, with degree $d-(2^{k+1}-1)$. `dicksonMargolisWitness[k](u);` prints a verified preimage or a dual coefficient support that vanishes on the incoming image and pairs to one with the cycle. Both use bounded homogeneous bases and sparse elimination. In three variables at $k=1$, the preimage of $c_0^2$ is $c_0c_2$, and $c_1c_2^2$ gives the surviving class in degree 14. [Dickson Margolis example](examples/dickson-margolis.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
