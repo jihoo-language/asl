@@ -244,7 +244,7 @@ use crate::syntax::{
 };
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
-use crate::syntax::{SingerCoherence, SingerUnary, TlOp, WzwOp};
+use crate::syntax::{SingerCoherence, SingerHigher, SingerUnary, TlOp, WzwOp};
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
 use crate::v_bars;
@@ -1070,6 +1070,7 @@ enum TypedForm {
     Constant(Value),
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
+    SingerHigher(SingerHigher, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
@@ -14153,6 +14154,31 @@ impl Engine {
                     .allocate(words.iter().map(cobar::word_cells).sum())?;
                 Ok(Value::Cobar(words.into()))
             }
+            TypedForm::SingerHigher(operation, operands) => {
+                use singer::coherence::higher;
+                let mut values = Vec::with_capacity(operands.len());
+                for operand in operands {
+                    let Kind::Singer(grade) = *self.model.kind(operand.ty) else {
+                        unreachable!()
+                    };
+                    let Value::Class(value) = self.eval(operand)? else {
+                        unreachable!()
+                    };
+                    values.push((grade, value));
+                }
+                let inputs: Vec<_> = values
+                    .iter()
+                    .map(|(grade, value)| (*grade, value.as_ref()))
+                    .collect();
+                let words = match operation {
+                    SingerHigher::Cobar => higher::obstruction(&mut self.model, &inputs)?,
+                    SingerHigher::Class => return higher::class(&mut self.model, &inputs),
+                    SingerHigher::Null => higher::null(&mut self.model, &inputs)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
             TypedForm::SetReflectExtend {
                 reflection,
                 source,
@@ -24543,6 +24569,28 @@ impl Checker<'_> {
                 Ok((
                     ty,
                     TypedForm::SingerCoherence(operation, Box::new(operands)),
+                ))
+            }
+            ExprForm::SingerHigher(operation, operands) => {
+                use singer::coherence::higher;
+                let mut typed = Vec::with_capacity(operands.len());
+                let mut grades = Vec::with_capacity(operands.len());
+                for operand in operands.into_vec() {
+                    let operand = self.expr(operand)?;
+                    grades.push(self.singer_operand(&operand, operation.name())?);
+                    typed.push(operand);
+                }
+                let (s, t) = match operation {
+                    SingerHigher::Cobar | SingerHigher::Class => higher::bidegree(&grades)?,
+                    SingerHigher::Null => higher::null_bidegree(&grades)?,
+                };
+                let ty = match operation {
+                    SingerHigher::Cobar | SingerHigher::Null => self.model.cobar_type(s, t)?,
+                    SingerHigher::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHigher(operation, typed.into_boxed_slice()),
                 ))
             }
             ExprForm::SingerProduct(operands) => {

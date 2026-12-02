@@ -6,6 +6,8 @@ use crate::cobar::{self, Word};
 use crate::error::{Error, Result};
 use crate::model::{Model, Value};
 
+pub(crate) mod higher;
+
 pub(crate) type Input<'a> = (Grade, &'a [usize]);
 
 struct Layout {

@@ -865,10 +865,28 @@ impl SingerCoherence {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHigher {
+    Cobar,
+    Class,
+    Null,
+}
+
+impl SingerHigher {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerHigherCobar",
+            Self::Class => "singerHigherClass",
+            Self::Null => "singerHigherNull",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
+    SingerHigher(SingerHigher, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
@@ -25632,6 +25650,48 @@ impl<'src> Parser<'src> {
                     return expr(
                         span,
                         ExprForm::SingerCoherence(operation, Box::new(arguments)),
+                        depth,
+                    );
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerHigherCobar" | "singerHigherClass" | "singerHigherNull"
+                ) && self.eat(Token::LParen)?
+                {
+                    use crate::rv_poly::hit::transfer::domain::coherence::higher;
+                    let operation = match name.text.as_str() {
+                        "singerHigherCobar" => SingerHigher::Cobar,
+                        "singerHigherClass" => SingerHigher::Class,
+                        _ => SingerHigher::Null,
+                    };
+                    let mut arguments = Vec::new();
+                    while self.token() != Token::RParen {
+                        if arguments.len() == higher::MAX_ARITY {
+                            return Err(Error::new(
+                                span,
+                                format!(
+                                    "{} accepts at most {} inputs",
+                                    operation.name(),
+                                    higher::MAX_ARITY
+                                ),
+                            ));
+                        }
+                        arguments.push(self.expr(nest + 1)?);
+                        if !self.eat(Token::Comma)? {
+                            break;
+                        }
+                    }
+                    self.expect(Token::RParen)?;
+                    higher::check_arity(arguments.len()).map_err(|error| error.at(span))?;
+                    let depth = arguments
+                        .iter()
+                        .map(|argument| argument.depth)
+                        .max()
+                        .unwrap_or(0)
+                        + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerHigher(operation, arguments.into_boxed_slice()),
                         depth,
                     );
                 }
