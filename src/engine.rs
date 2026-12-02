@@ -2308,6 +2308,18 @@ impl Engine {
                     plumbing.determinant()
                 )
             }
+            StatementForm::PlumbSublevel(name, level, k) => {
+                use crate::plumbing::sublevel;
+                let plumbing = self.model.plumbing(&name)?;
+                let vertices = sublevel::vertices(&mut self.model, &plumbing, &k, level)?;
+                let (minimum, minimizers) = sublevel::extrema(&vertices)
+                    .map_or_else(|| ("none".into(), 0), |(w, n)| (w.to_string(), n));
+                format!(
+                    "plumbSublevel[{},{level}] = vertices {}, min {minimum}, minimizers {minimizers}",
+                    name.text,
+                    vertices.len()
+                )
+            }
             StatementForm::Lee(command) => self.lee_command(command)?,
             StatementForm::LeeDt(command) => self.lee_dt_command(*command)?,
             StatementForm::Khovanov(command) => match *command {
@@ -20959,6 +20971,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::WzwTv(..)
             | ExprForm::PlumbWeight(..)
             | ExprForm::PlumbSquare(..)
+            | ExprForm::PlumbCorrection(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26587,7 +26600,8 @@ impl Checker<'_> {
                 self.model.spend(13 * plumbing.rank() * plumbing.rank())?;
                 let weight = plumbing.weight(&k, &x)?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
-                let value = rv_lens::rational_value(self.model, rv_lens::Rational::integer(weight))?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(weight))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::PlumbSquare(name, k) => {
@@ -26595,6 +26609,13 @@ impl Checker<'_> {
                 let square = plumbing.square(self.model, &k)?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value = rv_lens::rational_value(self.model, square)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbCorrection(name, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let correction = crate::plumbing::sublevel::correction(self.model, &plumbing, &k)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value = rv_lens::rational_value(self.model, correction)?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::TlPath(level, path) => {

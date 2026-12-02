@@ -4022,6 +4022,17 @@ Vary the attaching word and the ordered inputs with `awk -v word=aaaa -v queries
 
 `plumbWeight[P]{k}{x}` evaluates the integer $(x^\mathsf{T}Ax-k^\mathsf{T}x)/2$. `plumbSquare[P]{k}` evaluates $k^\mathsf{T}Q^{-1}k$. Both are exact values of type `RVCycloQ(1)` and can be stored with `let`, printed with `show`, or used in assertions and rational operations. The $(-2,-2)$ chain has determinant 3 and gives square $-8/3$ at $k=(2,0)$. [Plumbing forms example](examples/plumbing-forms.asl)
 
+### Lattice sublevels and correction
+
+Write $w_k(x)=(x^\mathsf{T}Ax-k^\mathsf{T}x)/2$. `plumbSublevel[P,h]{k};` counts all integer vertices with $w_k(x)\le h$ and reports the minimum weight and how many vertices attain it. An empty sublevel reports `min none`. ASL slices the positive-definite ellipsoid with exact integer bounds. If the complete search exceeds a work, vertex storage, or arithmetic limit, ASL reports a diagnostic.
+
+`plumbCorrection[P]{k}` returns the exact `RVCycloQ(1)` value
+
+$$\max_{x\in\mathbb Z^n}\frac{(k+2Qx)^\mathsf{T}Q^{-1}(k+2Qx)+n}{4}
+=\frac{n-k^\mathsf{T}A^{-1}k}{4}-2\min_{x\in\mathbb Z^n}w_k(x).$$
+
+The lattice correction depends only on the Spin$^c$ class of $k$. Identifying it with a Heegaard Floer correction term requires further hypotheses on the plumbing. [Lattice sublevels example](examples/plumbing-sublevels.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
