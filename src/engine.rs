@@ -52,6 +52,7 @@ use crate::elliptic_modular;
 use crate::eo;
 use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
+use crate::elementary_cochains::twisted_complex as twisted;
 use dickson::margolis;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
@@ -1084,6 +1085,7 @@ enum TypedForm {
     DicksonMul(Box<[TypedExpr; 2]>),
     DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     DicksonMargOp(crate::syntax::DicksonMargOp, Box<TypedExpr>),
+    EAbTwOperation(crate::syntax::EAbTwOp, twisted::Grade, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
@@ -2457,6 +2459,21 @@ impl Engine {
                     format!("eabSphereGysin[{parameters}] = fiber degree {fiber_degree}, Euler-inclusion checks {before}, inclusion-integration checks {between}, integration-Euler checks {after}, verified = yes")
                 } else {
                     format!("eabSphereDims[{parameters}] = {}", group.summary()?)
+                }
+            }
+            StatementForm::EAbTwDefine(definition) => {
+                self.define_eab_twist(*definition)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwDims(spec, witness) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_group(&grade)?;
+                let (name, q, alpha) = (&grade.name, grade.degree, grade.twist);
+                if let Some(index) = witness {
+                    let report = group.witness(&mut self.model, index)?.report()?;
+                    format!("eabTwWitness[{name}, {q}, {alpha}, {index}] = {report}")
+                } else {
+                    format!("eabTwDims[{name}, {q}, {alpha}] = {}", group.summary()?)
                 }
             }
             StatementForm::EAbHDims(indices, degree, twist) => {
@@ -14968,6 +14985,85 @@ impl Engine {
         }
     }
 
+    fn define_eab_twist(&mut self, definition: crate::syntax::EAbTwDeclaration) -> Result<()> {
+        let crate::syntax::EAbTwDeclaration { name, indices, summands, entries } = definition;
+        self.model.check_new_eab_twist(&name)?;
+        let indices = q_koszul::indices(&mut self.model, indices)?;
+        let complex = twisted::Twist::layout(indices, summands)?;
+        let mut locations = std::collections::BTreeSet::new();
+        for (row, column, input) in &entries {
+            complex.entry_grade(*row, *column).map_err(|error| error.at(input.span))?;
+            if !locations.insert((*row, *column)) {
+                return Err(Error::new(input.span, format!("repeated twisted entry ({row}, {column})")));
+            }
+        }
+        let mut coefficients = Vec::with_capacity(entries.len());
+        let mut storage = complex.cells();
+        for (row, column, input) in entries {
+            let grade = complex.entry_grade(row, column)?;
+            let input = self.checker().expr(input)?;
+            if !matches!(self.model.kind(input.ty), Kind::EAbCochain(actual) if actual == &grade) {
+                return Err(Error::new(input.span, format!(
+                    "twisted entry ({row}, {column}) requires EAbCochain({:?}, {}, {})",
+                    grade.indices, grade.degree, grade.twist,
+                )));
+            }
+            let Value::EAbCochain(cochain) = self.eval(&input)? else { unreachable!() };
+            storage += 8 + eab::cells(&cochain);
+            crate::integer_smith::storage(storage)?;
+            coefficients.push(twisted::Entry { row, column, grade, cochain });
+        }
+        let complex = complex.with_entries(&mut self.model, coefficients).map_err(|error| error.at(name.span))?;
+        self.model.define_eab_twist(name, complex)
+    }
+
+    fn eval_eab_tw(
+        &mut self,
+        operation: crate::syntax::EAbTwOp,
+        grade: &twisted::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
+        use eab::cohomology as h;
+        let value = self.eval(input)?;
+        match (operation, value) {
+            (Embed(slot), Value::EAbCochain(support)) => {
+                Ok(Value::EAbTwCochain(twisted::Cochain::in_slot(slot, support).persist(&mut self.model)?))
+            }
+            (Component(slot), Value::EAbTwCochain(cochain)) => Ok(Value::EAbCochain(cochain.component(slot))),
+            (Differential, Value::EAbTwCochain(cochain)) => {
+                let complex = self.model.eab_tw_for(grade);
+                let cochain = complex.differential(&mut self.model, grade.degree, grade.twist, &cochain)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Class, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbTwCochain(cochain.persist(&mut self.model)?))
+            }
+            (Primitive, Value::EAbTwCochain(cochain)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let primitive = group.primitive(&mut self.model, &cochain)?;
+                Ok(Value::EAbTwCochain(primitive.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwCochain(cochain)) => {
+                let result = cochain.scale(&mut self.model, -1)?;
+                Ok(Value::EAbTwCochain(result.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwH(class)) => {
+                let group = self.model.eab_tw_group(grade)?;
+                let result = group.negate_class(&mut self.model, &class)?;
+                Ok(Value::EAbTwH(h::persist(&mut self.model, result)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval(&mut self, expr: &TypedExpr) -> Result<Value> {
         self.eval_inner(expr).map_err(|error| error.at(expr.span))
     }
@@ -15508,6 +15604,17 @@ impl Engine {
                         use eab::cohomology as h;
                         let class = h::add(&mut self.model, &a, &b)?;
                         Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwH(a), Value::EAbTwH(b)) => {
+                        let Kind::EAbTwH(grade) = self.model.kind(expr.ty) else { unreachable!() };
+                        let grade = grade.clone();
+                        let group = self.model.eab_tw_group(&grade)?;
+                        let value = group.add_classes(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, value)?))
                     }
                     (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
                         let support = eab::add(&mut self.model, &a, &b)?;
@@ -20595,6 +20702,7 @@ impl Engine {
             TypedForm::EAbMapOperation(operation, inputs) => {
                 self.eval_eab_map_operation(*operation, inputs)
             }
+            TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -22717,6 +22825,12 @@ macro_rules! dickson_expression {
     };
 }
 
+macro_rules! eab_tw_expression {
+    () => {
+        ExprForm::EAbTwGenerator(..) | ExprForm::EAbTwEmbed(..) | ExprForm::EAbTwOperation(..)
+    };
+}
+
 macro_rules! rank_arithmetic_expression {
     () => {
         ExprForm::HeckeBasis(..)
@@ -23517,6 +23631,10 @@ impl Checker<'_> {
                 let grade = self.model.eab_bi_grade(&spec.name, spec.degree, spec.twist)?;
                 self.model.eab_bi_type(grade, cohomology)
             }
+            TypeForm::EAbTw(spec, cohomology) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                self.model.eab_tw_type(grade, cohomology)
+            }
             TypeForm::EAbCochain(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.eab_cochain_type(eab::Grade::new(indices, degree, twist)?)
@@ -24131,6 +24249,7 @@ impl Checker<'_> {
         match expr {
             eab_expression!() => self.expr_eab(expr),
             dickson_expression!() => self.expr_dickson(expr),
+            eab_tw_expression!() => self.expr_eab_tw(expr),
             rank_arithmetic_expression!() => self.expr_rank_arithmetic(expr),
             bp_expression!() => self.expr_bp(expr, span),
             adams_expression!() => self.expr_adams(expr, span),
@@ -24421,6 +24540,8 @@ impl Checker<'_> {
                     Kind::Dickson(..) => Value::Dickson([].into()),
                     Kind::DicksonMarg(..) => Value::Class([].into()),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
+                    Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
+                    Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
                     Kind::EAbSphereH(..) => Value::EAbSphereH(Rc::default()),
@@ -27139,7 +27260,8 @@ impl Checker<'_> {
                 let ty = self.model.arrow(domain, range)?;
                 Ok((ty, TypedForm::Sew(charts)))
             }
-            rank_arithmetic_expression!()
+            eab_tw_expression!()
+            | rank_arithmetic_expression!()
             | eab_expression!()
             | bp_expression!()
             | adams_expression!()
@@ -28823,6 +28945,58 @@ impl Checker<'_> {
         }
     }
 
+    fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
+        match expr {
+            ExprForm::EAbTwGenerator(spec, index, witness) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let group = self.model.eab_tw_group(&grade)?;
+                if witness {
+                    let output = grade.previous()?;
+                    let proof = group.witness(self.model, index)?;
+                    let cochain = Value::EAbTwCochain(proof.primitive.persist(self.model)?);
+                    Ok((self.model.eab_tw_type(output, false)?, TypedForm::Constant(cochain)))
+                } else {
+                    let class = Value::EAbTwH(eab::cohomology::persist(self.model, group.generator(index)?)?);
+                    Ok((self.model.eab_tw_type(grade, true)?, TypedForm::Constant(class)))
+                }
+            }
+            ExprForm::EAbTwEmbed(spec, slot, input) => {
+                let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
+                let complex = self.model.eab_tw_for(&grade);
+                let expected = complex.required_component(grade.degree, grade.twist, slot)?;
+                let input = self.expr(*input)?;
+                let type_id = self.model.eab_cochain_type(expected)?;
+                self.require_type(type_id, &input, "eabTwEmbed")?;
+                let ty = self.model.eab_tw_type(grade.clone(), false)?;
+                Ok((ty, TypedForm::EAbTwOperation(Embed(slot), grade, Box::new(input))))
+            }
+            ExprForm::EAbTwOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (Representative, Kind::EAbTwH(grade)) => grade.clone(),
+                    (Differential | Class | Primitive | Component(_), Kind::EAbTwCochain(grade)) => grade.clone(),
+                    (Representative, _) => return Err(self.invalid_operand(&input, operation.name(), "an EAbTwH class")),
+                    _ => return Err(self.invalid_operand(&input, operation.name(), "an EAbTwCochain cochain")),
+                };
+                let ty = match operation {
+                    Class => self.model.eab_tw_type(grade.clone(), true)?,
+                    Representative => self.model.eab_tw_type(grade.clone(), false)?,
+                    Differential => self.model.eab_tw_type(grade.next()?, false)?,
+                    Primitive => self.model.eab_tw_type(grade.previous()?, false)?,
+                    Component(slot) => {
+                        let complex = self.model.eab_tw_for(&grade);
+                        let component = complex.required_component(grade.degree, grade.twist, slot)?;
+                        self.model.eab_cochain_type(component)?
+                    }
+                    Negate | Embed(_) => unreachable!(),
+                };
+                Ok((ty, TypedForm::EAbTwOperation(operation, grade, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn expr_rank_arithmetic(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
             ExprForm::HeckeBasis(canonical, window) => {
@@ -28851,6 +29025,11 @@ impl Checker<'_> {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbHOperation(
                         crate::syntax::EAbHUnary::Scale(-1), grade, Box::new(input),
+                    )));
+                }
+                if let Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) = self.model.kind(input.ty) {
+                    return Ok((input.ty, TypedForm::EAbTwOperation(
+                        crate::syntax::EAbTwOp::Negate, grade.clone(), Box::new(input),
                     )));
                 }
                 if let Kind::EAbCochain(grade) = self.model.kind(input.ty) {
@@ -33431,6 +33610,8 @@ impl Checker<'_> {
                         | Kind::Dickson(..)
                         | Kind::DicksonMarg(..)
                         | Kind::RVPoly(..)
+                        | Kind::EAbTwCochain(..)
+                        | Kind::EAbTwH(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)
                         | Kind::EAbSphereH(..)

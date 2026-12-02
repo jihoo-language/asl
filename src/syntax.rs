@@ -316,6 +316,7 @@ pub(crate) enum TypeForm {
     ParDickson(Vec<usize>, usize, usize),
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
+    EAbTw(Box<EAbTwSpec>, bool),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
     EAbSphere(ParsedSphereGrade, bool),
@@ -1096,6 +1097,44 @@ impl SingerHochTowerOp {
     }
 }
 
+pub(crate) struct EAbTwSpec {
+    pub(crate) name: Label,
+    pub(crate) degree: usize,
+    pub(crate) twist: usize,
+}
+
+pub(crate) struct EAbTwDeclaration {
+    pub(crate) name: Label,
+    pub(crate) indices: Vec<usize>,
+    pub(crate) summands: Vec<(usize, usize)>,
+    pub(crate) entries: Vec<(usize, usize, ParsedExpr)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwOp {
+    Differential,
+    Class,
+    Representative,
+    Primitive,
+    Component(usize),
+    Embed(usize),
+    Negate,
+}
+
+impl EAbTwOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Differential => "eabTwD",
+            Self::Class => "eabTwClass",
+            Self::Representative => "eabTwRep",
+            Self::Primitive => "eabTwPrimitive",
+            Self::Component(_) => "eabTwComponent",
+            Self::Embed(_) => "eabTwEmbed",
+            Self::Negate => "neg",
+        }
+    }
+}
+
 pub(crate) enum EAbUnary {
     Differential,
     ModTwo,
@@ -1649,6 +1688,9 @@ pub(crate) enum ExprForm {
     EAbBiOperation(EAbBiOp, Box<ParsedExpr>),
     EAbBiGauge(Label, Box<[ParsedExpr; 2]>),
     EAbBiTransgression(EAbBiTransgressionOp, Label, Box<ParsedExpr>),
+    EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
+    EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
+    EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -1980,6 +2022,8 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwDims(Box<EAbTwSpec>, Option<usize>),
     DicksonMargDims(Vec<usize>, usize, usize),
     DicksonMargWitness(usize, Box<ParsedExpr>),
     EAbMapData(Box<EAbMapSpec>),
@@ -16059,6 +16103,23 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbMapData(Box::new(spec))
             }
+            Token::Word("eabTwisted") => {
+                self.advance()?;
+                StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
+            }
+            Token::Word(name @ ("eabTwDims" | "eabTwWitness")) => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                let index = if name == "eabTwWitness" {
+                    self.expect(Token::Comma)?;
+                    Some(self.number()?.0)
+                } else {
+                    None
+                };
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwDims(spec, index)
+            }
             Token::Word("plumbForm") => {
                 self.advance()?;
                 StatementForm::PlumbForm(self.plumbing_name()?)
@@ -20998,6 +21059,11 @@ impl<'src> Parser<'src> {
             let spec = Box::new(self.eab_bi_spec()?);
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbBi(spec, name.text == "EAbBiH"), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwH" | "EAbTwCochain") && self.eat(Token::LParen)? {
+            let spec = Box::new(self.eab_tw_spec()?);
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTw(spec, name.text == "EAbTwH"), 0);
         }
         if name.text == "EAbCochain" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
@@ -27433,6 +27499,13 @@ impl<'src> Parser<'src> {
                         );
                     }
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabTwGen" | "eabTwWitness" | "eabTwEmbed" | "eabTwComponent", Token::LBracket)
+                        | ("eabTwD" | "eabTwClass" | "eabTwRep" | "eabTwPrimitive", Token::LParen)
+                ) {
+                    return self.eab_tw_expression(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -29540,6 +29613,83 @@ impl<'src> Parser<'src> {
             ExprForm::EAbMapOperation(operation, inputs.into_boxed_slice()),
             depth,
         )
+    }
+
+    fn eab_tw_spec(&mut self) -> Result<EAbTwSpec> {
+        let name = self.label()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok(EAbTwSpec { name, degree, twist })
+    }
+
+    fn eab_tw_definition(&mut self) -> Result<EAbTwDeclaration> {
+        use crate::elementary_cochains::twisted_complex::{MAX_ENTRIES, MAX_SUMMANDS};
+        let name = self.label()?;
+        let indices = self.exponents()?;
+        self.expect(Token::LBrace)?;
+        let mut summands = Vec::new();
+        while self.token() != Token::RBrace {
+            if summands.len() == MAX_SUMMANDS {
+                return Err(Error::new(self.span(), format!("twisted complex allows at most {MAX_SUMMANDS} summands")));
+            }
+            self.expect(Token::LParen)?;
+            summands.push(self.bidegree()?);
+            self.expect(Token::RParen)?;
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        self.expect(Token::LBrace)?;
+        let mut entries = Vec::new();
+        while self.token() != Token::RBrace {
+            if entries.len() == MAX_ENTRIES {
+                return Err(Error::new(self.span(), format!("twisted complex allows at most {MAX_ENTRIES} entries")));
+            }
+            self.expect(Token::LParen)?;
+            let (row, column) = self.bidegree()?;
+            self.expect(Token::Comma)?;
+            let input = self.expr(0)?;
+            self.expect(Token::RParen)?;
+            entries.push((row, column, input));
+            if !self.eat(Token::Comma)? {
+                break;
+            }
+        }
+        self.expect(Token::RBrace)?;
+        Ok(EAbTwDeclaration { name, indices, summands, entries })
+    }
+
+    fn eab_tw_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let op = match name {
+            "eabTwGen" | "eabTwWitness" | "eabTwEmbed" => {
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::Comma)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                if name == "eabTwEmbed" {
+                    let input = self.paren_expr(nest)?;
+                    let depth = input.depth + 1;
+                    return expr(span, ExprForm::EAbTwEmbed(spec, index, Box::new(input)), depth);
+                }
+                return expr(span, ExprForm::EAbTwGenerator(spec, index, name == "eabTwWitness"), 0);
+            }
+            "eabTwComponent" => {
+                self.expect(Token::LBracket)?;
+                let slot = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwOp::Component(slot)
+            }
+            "eabTwD" => EAbTwOp::Differential,
+            "eabTwClass" => EAbTwOp::Class,
+            "eabTwRep" => EAbTwOp::Representative,
+            "eabTwPrimitive" => EAbTwOp::Primitive,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwOperation(op, Box::new(input)), depth)
     }
 
     fn eab_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

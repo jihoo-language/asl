@@ -4528,6 +4528,51 @@ Let a declared Euler–Koszul pair `K` have cocycles $E,F$ in degrees $n,m$ with
 
 For two independent sign lines, the example blocks mixed value $1$ at the primary stage and mixed value $2$ at the secondary stage. It constructs the lift $(1,2,2,4)$ for mixed value $4$. It also exhibits a filler-only obstruction and a nonzero indeterminacy image that is removed by quotient projection. These computations use the specified algebraic Euler–Koszul pair, including the declared filler. [Secondary Gysin example](examples/elementary-abelian-secondary-gysin.asl)
 
+### User-defined integral twisted complexes
+
+Declare a finite complex with
+`eabTwisted T[I]{(s0,eta0),(s1,eta1),...}{(row,col,cochain),...};`.
+The positions in the first list are the summand indices. Each shift `s` is nonnegative and each
+`eta` is a character mask in the ordered labels `I`. An entry `a_ij` has `i<j` and its
+expression must have type `EAbCochain(I,s_j-s_i+1,eta_i xor eta_j)`. Missing entries are zero.
+An explicit entry needs a nonnegative degree, even if its expression evaluates to zero.
+The declaration accepts up to 64 summands within the interpreter work and storage limits.
+
+In `EAbTwCochain(T,q,alpha)` summand `i` is in internal degree `q-s_i` and twist
+`alpha xor eta_i`. A negative internal degree contributes no cochains.
+In that summand the differential is
+$$
+ (D x)_i=(-1)^{s_i}d x_i + \sum_{j>i}a_{ij}\smile x_j.
+$$
+A declaration checks every upper-triangular curvature entry, including those with a missing
+direct entry. The equation is
+$$
+ (-1)^{s_i}d a_{ij}+\sum_{i<k<j} a_{ik}\smile a_{kj}=0.
+$$
+A failure identifies the matrix row, column and exponent of a nonzero coefficient. Summation
+uses wide signed integers so cancelling terms need not fit in signed `i128` individually.
+The signed Leibniz rule makes these curvature entries the coefficients of $D^2$. The Smith
+calculation also checks each incoming column against the outgoing differential.
+
+`eabTwEmbed[T,q,alpha,i](v)` embeds an ordinary cochain in summand `i`.
+`eabTwComponent[i](x)` projects back onto a summand of nonnegative internal degree.
+`eabTwD(x)` raises total degree by one. Both `EAbTwCochain(T,q,alpha)` and
+`EAbTwH(T,q,alpha)` have nominal types tied to the declaration `T` and support `zero`, `add`,
+`neg` and equality. Finite cohomology types enumerate within the ordinary ASL limit.
+A cochain type with no basis elements enumerates its single zero value.
+
+`eabTwDims[T,q,alpha];` reports the free rank and Smith torsion of the cohomology of this
+differential. `eabTwGen[T,q,alpha,i]` selects a zero-based generator, with the free generators
+first. `eabTwRep(x)` gives its canonical representative, and `eabTwClass(c)` projects an actual
+cocycle to its class. `eabTwPrimitive(c)` solves for a primitive of a boundary in positive total
+degree. For a torsion generator, `eabTwWitness[T,q,alpha,i]` returns a primitive whose differential
+is its exact order times its canonical representative. Used as a statement it reports the order
+and both cochains.
+
+The eight-summand example computes the mixed coefficient `8` on the rank-three cube,
+uses a nonclosed higher entry to fill repeated-sign curvature, and verifies a torsion witness of
+order three in a complex with different shifts. [Twisted complexes example](examples/elementary-abelian-twisted-complex.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
