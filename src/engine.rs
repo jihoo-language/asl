@@ -1077,6 +1077,7 @@ enum TypedForm {
     SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
+    SingerSymmetry(crate::syntax::SingerSymmetry, Box<[TypedExpr; 2]>),
     Binary(BinaryOp, Box<TypedExpr>, Box<TypedExpr>),
     Cobar(CobarOp, Box<TypedExpr>),
     RestrictAlgebra(Profile, Box<TypedExpr>),
@@ -14193,6 +14194,33 @@ impl Engine {
                 self.model.allocate(product.len())?;
                 Ok(Value::Class(product.into()))
             }
+            TypedForm::SingerSymmetry(operation, operands) => {
+                use crate::syntax::SingerSymmetry;
+                use singer::coherence::symmetry;
+
+                let [left, right] = operands.as_ref();
+                let [Kind::Singer(a), Kind::Singer(b)] =
+                    [self.model.kind(left.ty), self.model.kind(right.ty)]
+                else {
+                    unreachable!()
+                };
+                let (a, b) = (*a, *b);
+                let (Value::Class(x), Value::Class(y)) = (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!()
+                };
+                let left = (a, x.as_ref());
+                let right = (b, y.as_ref());
+                let words = match operation {
+                    SingerSymmetry::Cobar => symmetry::obstruction(&mut self.model, left, right)?,
+                    SingerSymmetry::Class => return symmetry::class(&mut self.model, left, right),
+                    SingerSymmetry::Null => symmetry::null(&mut self.model, left, right)?,
+                    SingerSymmetry::Swap => symmetry::swap(&mut self.model, left, right)?,
+                };
+                self.model
+                    .allocate(words.iter().map(cobar::word_cells).sum())?;
+                Ok(Value::Cobar(words.into()))
+            }
             TypedForm::SingerProductNull(operands) => {
                 let [left, right] = operands.as_ref();
                 let [Kind::Singer(left_grade), Kind::Singer(right_grade)] =
@@ -21508,6 +21536,7 @@ macro_rules! singer_expression {
             | ExprForm::SingerHigher(..)
             | ExprForm::SingerProduct(..)
             | ExprForm::SingerProductNull(..)
+            | ExprForm::SingerSymmetry(..)
             | ExprForm::RvSinger(..)
     };
 }
@@ -26585,6 +26614,9 @@ impl Checker<'_> {
                 let ty = self.model.singer_type(grade)?;
                 Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
             }
+            ExprForm::SingerSymmetry(operation, operands) => {
+                self.singer_symmetry(operation, operands)
+            }
             ExprForm::SingerProductNull(operands) => {
                 let [left, right] = *operands;
                 let left = self.expr(left)?;
@@ -30673,6 +30705,38 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Lee(operation, Box::new(input))))
             }
         }
+    }
+
+    fn singer_symmetry(
+        &mut self,
+        operation: crate::syntax::SingerSymmetry,
+        operands: Box<[ParsedExpr; 2]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerSymmetry;
+        use singer::coherence::symmetry;
+
+        let [left, right] = *operands;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        let left_grade = self.singer_operand(&left, operation.name())?;
+        let right_grade = self.singer_operand(&right, operation.name())?;
+        let (s, t) = match operation {
+            SingerSymmetry::Cobar | SingerSymmetry::Class => {
+                symmetry::bidegree(left_grade, right_grade)?
+            }
+            SingerSymmetry::Null | SingerSymmetry::Swap => {
+                symmetry::witness_bidegree(left_grade, right_grade)?
+            }
+        };
+        let ty = if matches!(operation, SingerSymmetry::Class) {
+            self.model.ext_type(s, t)?
+        } else {
+            self.model.cobar_type(s, t)?
+        };
+        Ok((
+            ty,
+            TypedForm::SingerSymmetry(operation, Box::new([left, right])),
+        ))
     }
 
     fn khovanov_expression(&mut self, query: khovanov::Query) -> Result<(TypeId, TypedForm)> {

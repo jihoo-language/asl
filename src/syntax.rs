@@ -897,6 +897,25 @@ impl SingerHigher {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerSymmetry {
+    Cobar,
+    Class,
+    Null,
+    Swap,
+}
+
+impl SingerSymmetry {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cobar => "singerCommutator",
+            Self::Class => "singerSymmetryClass",
+            Self::Null => "singerSymmetryNull",
+            Self::Swap => "singerSwapHomotopy",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
@@ -908,6 +927,7 @@ pub(crate) enum ExprForm {
     SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
+    SingerSymmetry(SingerSymmetry, Box<[ParsedExpr; 2]>),
     Crossed(Box<crate::rv_crossed::Expression>),
     Postnikov(Box<crate::rv_crossed::postnikov::Expression>),
     DrinfeldDouble(Box<crate::rv_crossed::drinfeld_double::Expression>),
@@ -25812,6 +25832,28 @@ impl<'src> Parser<'src> {
                     return expr(
                         span,
                         ExprForm::SingerQuarticSelect(null, index, Box::new(operands)),
+                        depth,
+                    );
+                }
+                if matches!(
+                    name.text.as_str(),
+                    "singerCommutator"
+                        | "singerSymmetryClass"
+                        | "singerSymmetryNull"
+                        | "singerSwapHomotopy"
+                ) && self.token() == Token::LParen
+                {
+                    let operation = match name.text.as_str() {
+                        "singerCommutator" => SingerSymmetry::Cobar,
+                        "singerSymmetryClass" => SingerSymmetry::Class,
+                        "singerSymmetryNull" => SingerSymmetry::Null,
+                        _ => SingerSymmetry::Swap,
+                    };
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(
+                        span,
+                        ExprForm::SingerSymmetry(operation, Box::new(operands)),
                         depth,
                     );
                 }

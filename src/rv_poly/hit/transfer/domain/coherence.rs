@@ -9,6 +9,7 @@ use crate::model::{Model, Value};
 pub(crate) mod gauge;
 pub(crate) mod higher;
 pub(crate) mod repair;
+pub(crate) mod symmetry;
 
 pub(crate) type Input<'a> = (Grade, &'a [usize]);
 
