@@ -21409,6 +21409,81 @@ struct Checker<'a> {
     locals: Vec<(String, TypeId)>,
 }
 
+macro_rules! adams_expression {
+    () => {
+        ExprForm::CobarWord(..)
+            | ExprForm::MCobarWord(..)
+            | ExprForm::RMCobarWord(..)
+            | ExprForm::RhoLocWord(..)
+            | ExprForm::RhoLocOperation(..)
+            | ExprForm::RhoGenerator(..)
+            | ExprForm::RhoOperation(..)
+            | ExprForm::RhoMinOperation(..)
+            | ExprForm::RhoShift(..)
+            | ExprForm::RealComplex(..)
+            | ExprForm::RealRhoOperation(..)
+            | ExprForm::RhoNull(..)
+            | ExprForm::RealMassey(..)
+            | ExprForm::RealMasseyNull(..)
+            | ExprForm::RealTripleClass(..)
+            | ExprForm::TauShift(..)
+            | ExprForm::Realize(..)
+            | ExprForm::PCobarWord(..)
+            | ExprForm::PScale(..)
+            | ExprForm::PExtGenerator(..)
+            | ExprForm::PExtAnGenerator(..)
+            | ExprForm::PMayGenerator(..)
+            | ExprForm::PMayAnGenerator(..)
+            | ExprForm::PCeAnGenerator(..)
+            | ExprForm::RealBarTerm(..)
+            | ExprForm::RealExtension(..)
+            | ExprForm::RhoProductNull(..)
+            | ExprForm::RealBar(..)
+            | ExprForm::RMExtGenerator(..)
+            | ExprForm::RealRhoGenerator(..)
+            | ExprForm::MExtGenerator(..)
+            | ExprForm::ExtGenerator(..)
+            | ExprForm::ExtAnGenerator(..)
+            | ExprForm::RestrictAlgebra(..)
+            | ExprForm::CobarCup(..)
+            | ExprForm::ExtSquare(..)
+            | ExprForm::Nakamura(..)
+            | ExprForm::MayLiftTo(..)
+            | ExprForm::XExtGenerator(..)
+            | ExprForm::MapExtGenerator(..)
+            | ExprForm::MapExtIdentity(..)
+            | ExprForm::MapWord(..)
+    };
+}
+
+macro_rules! singer_expression {
+    () => {
+        ExprForm::SingerGenerator(..)
+            | ExprForm::SingerUnary(..)
+            | ExprForm::SingerCoherence(..)
+            | ExprForm::SingerHigherContains(..)
+            | ExprForm::SingerRepaired(..)
+            | ExprForm::SingerQuarticCount(..)
+            | ExprForm::SingerHigher(..)
+            | ExprForm::SingerProduct(..)
+            | ExprForm::SingerProductNull(..)
+            | ExprForm::RvSinger(..)
+    };
+}
+
+macro_rules! local_arithmetic_expression {
+    () => {
+        ExprForm::QpQuadElement(..)
+            | ExprForm::QpQuadUnary(..)
+            | ExprForm::QpQuadSpecialize(..)
+            | ExprForm::CMPi(..)
+            | ExprForm::CMTerm(..)
+            | ExprForm::CMUnary(..)
+            | ExprForm::UnramElement(..)
+            | ExprForm::UnramUnary(..)
+    };
+}
+
 macro_rules! rank_arithmetic_expression {
     () => {
         ExprForm::HeckeBasis(..)
@@ -22781,6 +22856,9 @@ impl Checker<'_> {
         match expr {
             rank_arithmetic_expression!() => self.expr_rank_arithmetic(expr),
             bp_expression!() => self.expr_bp(expr, span),
+            adams_expression!() => self.expr_adams(expr, span),
+            singer_expression!() => self.expr_singer(expr),
+            local_arithmetic_expression!() => self.expr_local_arithmetic(expr, span),
             expr => self.expr_regular(expr, span),
         }
     }
@@ -23284,295 +23362,6 @@ impl Checker<'_> {
                     .map_err(|error| error.at(at))?;
                 let ty = self.model.cobar_type(s, t)?;
                 Ok((ty, TypedForm::Coact(n, index, Box::new(input))))
-            }
-            ExprForm::CobarWord(factors) => {
-                let ((s, t), value) = cobar::literal(self.model, factors)?;
-                let ty = self.model.cobar_type(s, t)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MCobarWord(coefficient, factors) => {
-                let (grade, value) = motivic::literal(self.model, coefficient, factors)?;
-                let ty = self.model.mcobar_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RMCobarWord(rho, tau, factors) => {
-                let (grade, value) = real_motivic::literal(self.model, rho, tau, factors)?;
-                let ty = self.model.real_cobar_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoLocWord(t, vertex, factors) => {
-                let (grade, value) = rho_localized::literal(self.model, t, vertex, factors)?;
-                let ty = self.model.rho_loc_type(grade)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoLocOperation(operation, input) => {
-                let input = self.expr(*input)?;
-                let ty = match operation {
-                    RhoLocOp::Localize => {
-                        let Kind::RMCobar(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "an RMCobar cochain",
-                            ));
-                        };
-                        self.model.rho_loc_type(grade)?
-                    }
-                    RhoLocOp::Section(t) => {
-                        let Kind::Cobar(s, k) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a classical Cobar cochain",
-                            ));
-                        };
-                        self.model
-                            .rho_loc_type(rho_localized::section_grade(s, t, k)?)?
-                    }
-                    RhoLocOp::Project => match *self.model.kind(input.ty) {
-                        Kind::RhoLoc(grade) => self
-                            .model
-                            .cobar_type(grade.s, rho_localized::classical_degree(grade)?)?,
-                        Kind::RMExt(grade) => self
-                            .model
-                            .ext_type(grade.s, rho_localized::classical_degree(grade)?)?,
-                        _ => {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoLoc cochain or RMExt class",
-                            ))
-                        }
-                    },
-                    RhoLocOp::Homotopy => {
-                        let Kind::RhoLoc(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoLoc cochain",
-                            ));
-                        };
-                        let previous = grade.previous().ok_or_else(|| {
-                            Error::plain("rhoHomotopy requires positive cobar length")
-                        })?;
-                        self.model.rho_loc_type(previous)?
-                    }
-                };
-                Ok((ty, TypedForm::RhoLocOperation(operation, Box::new(input))))
-            }
-            ExprForm::RhoGenerator(grade, index, at) => {
-                let ty = self.model.rho_page_type(grade)?;
-                let rank = self.model.rho_page(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RhoOperation(operation, input) => {
-                let input = self.expr(*input)?;
-                let ty = match operation {
-                    RhoOp::Class(r, f) => {
-                        let Kind::RMCobar(chain) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "an RMCobar cochain",
-                            ));
-                        };
-                        self.model.rho_page_type(rho_bock::Grade { chain, r, f })?
-                    }
-                    _ => {
-                        let Kind::RhoBock(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                operation.name(),
-                                "a RhoBock class",
-                            ));
-                        };
-                        match operation {
-                            RhoOp::Representative => self.model.real_cobar_type(grade.chain)?,
-                            RhoOp::Differential => {
-                                self.model.rho_page_type(grade.differential()?)?
-                            }
-                            RhoOp::Next => self.model.rho_page_type(grade.next()?)?,
-                            RhoOp::Previous => self.model.rho_page_type(grade.previous()?)?,
-                            RhoOp::Class(..) => unreachable!(),
-                        }
-                    }
-                };
-                Ok((ty, TypedForm::RhoOperation(operation, Box::new(input))))
-            }
-            ExprForm::RhoMinOperation(op, input) => {
-                let input = self.expr(*input)?;
-                let (grade, ty) = self.rho_min_result(op, &input)?;
-                Ok((ty, TypedForm::RhoMinOperation(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoShift(power, input) => {
-                let input = self.expr(*input)?;
-                if let Kind::RhoLoc(grade) = *self.model.kind(input.ty) {
-                    let ty = self
-                        .model
-                        .rho_loc_type(rho_localized::shift(grade, power)?)?;
-                    return Ok((ty, TypedForm::MotivicCast(Box::new(input))));
-                }
-                if let Kind::RhoMin(grade) = *self.model.kind(input.ty) {
-                    let power = usize::try_from(power).map_err(|_| {
-                        Error::plain("rhoShift on RhoMin requires an unsigned exponent")
-                    })?;
-                    let ty = self
-                        .model
-                        .rho_min_type(real_motivic::shifted(grade, power)?)?;
-                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
-                }
-                let truncated = match *self.model.kind(input.ty) {
-                    Kind::RMRhoExt(grade) => Some((true, grade)),
-                    Kind::RMRhoCobar(grade) => Some((false, grade)),
-                    _ => None,
-                };
-                if let Some((is_class, grade)) = truncated {
-                    let power = usize::try_from(power).map_err(|_| {
-                        Error::plain("rhoShift on a rho truncation requires an unsigned exponent")
-                    })?;
-                    let shifted = real_rho::Grade {
-                        chain: real_motivic::shifted(grade.chain, power)?,
-                        ..grade
-                    };
-                    let ty = if is_class {
-                        self.model.real_rho_ext_type(shifted)?
-                    } else {
-                        self.model.real_rho_cobar_type(shifted)?
-                    };
-                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
-                }
-                let grade = self.real_grade(&input, "rhoShift")?;
-                let power = usize::try_from(power).map_err(|_| {
-                    let label = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
-                        "RMExt"
-                    } else {
-                        "RMCobar"
-                    };
-                    Error::plain(format!("rhoShift on {label} requires an unsigned exponent"))
-                })?;
-                let shifted = real_motivic::shifted(grade, power)?;
-                let ty = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
-                    self.model.rmext_type(shifted)?
-                } else {
-                    self.model.real_cobar_type(shifted)?
-                };
-                Ok((ty, TypedForm::RhoShift(power, Box::new(input))))
-            }
-            ExprForm::RealComplex(input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::RMCobar(grade) => self.model.mcobar_type(grade)?,
-                    Kind::RMExt(grade) => self.model.mext_type(grade)?,
-                    Kind::RMRhoCobar(grade) => self.model.mcobar_type(grade.chain)?,
-                    Kind::RMRhoExt(grade) => self.model.mext_type(grade.chain)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "realComplex",
-                            "an RMCobar cochain or RMExt class, or a rho truncation of either",
-                        ))
-                    }
-                };
-                Ok((ty, TypedForm::RealComplex(Box::new(input))))
-            }
-            ExprForm::RealRhoOperation(op, input) => {
-                let input = self.expr(*input)?;
-                let (ty, grade) = self.real_rho_result(op, &input)?;
-                Ok((ty, TypedForm::RealRhoOperation(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoNull(power, input) => {
-                let input = self.expr(*input)?;
-                let grade = self.real_grade(&input, "rhoNull")?;
-                let previous = grade
-                    .previous()
-                    .ok_or_else(|| Error::plain("rhoNull requires positive cobar length"))?;
-                let ty = self
-                    .model
-                    .real_cobar_type(real_motivic::shifted(previous, power)?)?;
-                Ok((ty, TypedForm::RhoNull(power, Box::new(input))))
-            }
-            ExprForm::RealMassey(coset, inputs) => {
-                let name = if coset { "rmTriple" } else { "rmMassey" };
-                let [a, b, c] = *inputs;
-                let inputs = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
-                let [a, b, c] = inputs.each_ref();
-                let layout = real_massey::Layout::new([
-                    self.real_grade(a, name)?,
-                    self.real_grade(b, name)?,
-                    self.real_grade(c, name)?,
-                ])?;
-                let ty = if coset {
-                    self.model.rm_triple_type(layout.target)?
-                } else {
-                    self.model.real_cobar_type(layout.target)?
-                };
-                Ok((ty, TypedForm::RealMassey(coset, layout, Box::new(inputs))))
-            }
-            ExprForm::RealMasseyNull(inputs) => {
-                let [left, right] = *inputs;
-                let left = self.expr(left)?;
-                let right = self.expr(right)?;
-                let grade = self
-                    .real_grade(&left, "rmMasseyNull")?
-                    .product(self.real_grade(&right, "rmMasseyNull")?)?;
-                let previous = grade.previous().ok_or_else(|| {
-                    Error::new(span, "rmMasseyNull requires positive total cobar length")
-                })?;
-                let ty = self.model.real_cobar_type(previous)?;
-                Ok((
-                    ty,
-                    TypedForm::RealMasseyNull(grade, Box::new([left, right])),
-                ))
-            }
-            ExprForm::RealTripleClass(index, input) => {
-                let input = self.expr(*input)?;
-                let name = if index.is_some() {
-                    "rmTripleDir"
-                } else {
-                    "rmTripleBase"
-                };
-                let grade = self.rm_triple_grade(&input, name)?;
-                let ty = self.model.rmext_type(grade)?;
-                Ok((ty, TypedForm::RealTripleClass(index, Box::new(input))))
-            }
-            ExprForm::TauShift(power, input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::MCobar(grade) => self.model.mcobar_type(grade.shift(power)?)?,
-                    Kind::MExt(grade) => self.model.mext_type(grade.shift(power)?)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "tauShift",
-                            "an MCobar cochain or MExt class",
-                        ));
-                    }
-                };
-                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
-            }
-            ExprForm::Realize(input) => {
-                let input = self.expr(*input)?;
-                let ty = match *self.model.kind(input.ty) {
-                    Kind::MCobar(grade) => {
-                        self.model.cobar_type(grade.s, grade.classical_degree()?)?
-                    }
-                    Kind::MExt(grade) => self.model.ext_type(grade.s, grade.classical_degree()?)?,
-                    _ => {
-                        return Err(self.invalid_operand(
-                            &input,
-                            "realize",
-                            "an MCobar cochain or MExt class",
-                        ));
-                    }
-                };
-                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
-            }
-            ExprForm::PCobarWord(p, factors) => {
-                let prime = Prime::new(self.model, p)?;
-                let ((s, t), value) = odd_cobar::literal(self.model, prime, factors)?;
-                let ty = self.model.pcobar_type(prime, s, t)?;
-                Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::RvHHToMixed(name, f, input) => {
                 let input = self.expr(*input)?;
@@ -24491,385 +24280,6 @@ impl Checker<'_> {
                     TypedForm::SheafOperation(operation, data, degree, Box::new(input)),
                 ))
             }
-            ExprForm::PScale(scalar, expression) => {
-                let value = self.expr(*expression)?;
-                let p = match *self.model.kind(value.ty) {
-                    Kind::PCobar(p, ..)
-                    | Kind::PCobarAn(p, ..)
-                    | Kind::PExt(p, ..)
-                    | Kind::PExtAn(p, ..)
-                    | Kind::PMay(p, ..)
-                    | Kind::PMayAn(p, ..)
-                    | Kind::PCeAn(p, ..)
-                    | Kind::ASOddDiff(_, p)
-                    | Kind::ASTwoDiff(_, p)
-                    | Kind::ASOddDeRham(_, p)
-                    | Kind::ASOddTate(_, p, _) | Kind::DiskHom(_,_,p) | Kind::Parabolic(_,_,p) | Kind::Convolution(_,_,p) => p,
-                    Kind::MixedChain(grade, _) | Kind::MixedHomology(grade) => self.model.mixed_complex(grade.complex).prime,
-                    Kind::MixedMinimum(grade,_) => self.model.mixed_minimal(grade.minimal).prime(),
-                    Kind::MixedPage(grade) => self.model.mixed_complex(grade.chain.complex).prime,
-                    Kind::BPPage(grade) => Prime::validated(grade.shape.prime),
-                    Kind::BPVPage(grade) => grade.prime(),
-                    Kind::BPModExt(grade) => grade.prime(),
-                    _ => return Err(self.invalid_operand(
-                        &value,
-                        "pscale",
-                        "a PCobar cochain, PExt class, PMay class, PCEAn class, BP page class, mod-p BP Ext class, or mixed complex chain or page class",
-                    )),
-                };
-                Ok((value.ty, TypedForm::PScale(p, scalar, Box::new(value))))
-            }
-            ExprForm::PExtGenerator(p, s, t, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.odd_ext_type(prime, s, t)?;
-                let rank = self.model.odd_ext(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PExtAnGenerator(p, n, s, t, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self
-                    .model
-                    .profile_odd_ext_type(prime, Profile::An(n), s, t)?;
-                let rank = self.model.odd_ext(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PMayGenerator(p, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.pmay_type(prime, r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PMayAnGenerator(p, n, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self
-                    .model
-                    .profile_pmay_type(prime, Profile::An(n), r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::PCeAnGenerator(p, n, r, s, t, f, index, at) => {
-                let prime = Prime::new(self.model, p)?;
-                let ty = self.model.pce_type(prime, n, r, s, t, f)?;
-                let rank = self.model.odd_page(ty)?.rank();
-                let value = self.prime_generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RealBarTerm(grade, index, at) => {
-                let group = real_extensions::bars(self.model, grade)?;
-                group
-                    .get(index)
-                    .and_then(|bar| bar.exponent_at(grade.t))
-                    .map_err(|error| error.at(at))?;
-                let ty = self.model.rmbar_type(grade)?;
-                self.model.allocate(1)?;
-                Ok((ty, TypedForm::Constant(Value::Class([index].into()))))
-            }
-            ExprForm::RealExtension(op, input) => {
-                let input = self.expr(*input)?;
-                let grade = match op {
-                    RealExtOp::Class | RealExtOp::Lift => {
-                        let Kind::RMBar(grade) = *self.model.kind(input.ty) else {
-                            return Err(self.invalid_operand(
-                                &input,
-                                op.name(),
-                                "RMBar coordinates",
-                            ));
-                        };
-                        grade
-                    }
-                    _ => self.rmext_grade(&input, op.name())?,
-                };
-                let ty = match op {
-                    RealExtOp::Coordinates => self.model.rmbar_type(grade)?,
-                    RealExtOp::Class => self.model.rmext_type(grade)?,
-                    RealExtOp::Lift => self.model.real_cobar_type(grade)?,
-                    RealExtOp::Divide(power) => self
-                        .model
-                        .rmext_type(real_extensions::quotient_grade(grade, power)?)?,
-                    RealExtOp::Edge(r, f) => self
-                        .model
-                        .rho_page_type(real_extensions::edge_grade(grade, r, f)?)?,
-                };
-                Ok((ty, TypedForm::RealExtension(op, grade, Box::new(input))))
-            }
-            ExprForm::RhoProductNull(power, inputs) => {
-                let [a, b] = *inputs;
-                let a = self.expr(a)?;
-                let b = self.expr(b)?;
-                let grade = self
-                    .rmext_grade(&a, "rhoProductNull")?
-                    .product(self.rmext_grade(&b, "rhoProductNull")?)?;
-                real_extensions::quotient_grade(grade, power)?;
-                let previous = grade.previous().ok_or_else(|| {
-                    Error::new(span, "rhoProductNull requires positive total cobar length")
-                })?;
-                let ty = self.model.real_cobar_type(previous)?;
-                Ok((ty, TypedForm::RhoProductNull(power, Box::new([a, b]))))
-            }
-            ExprForm::RealBar(op, s, k, index, at) => {
-                let group = self.model.real_bars(s, k)?;
-                let bar = group.get(index).map_err(|error| error.at(at))?;
-                let ty = match op {
-                    RealBarOp::Generator => self.model.rmext_type(bar.grade(s, k)?)?,
-                    RealBarOp::Representative => self.model.real_cobar_type(bar.grade(s, k)?)?,
-                    RealBarOp::Witness => self.model.real_cobar_type(bar.witness_grade(s, k)?)?,
-                };
-                Ok((ty, TypedForm::RealBar(op, s, k, index)))
-            }
-            ExprForm::RMExtGenerator(grade, index, at) => {
-                let ty = self.model.rmext_type(grade)?;
-                let rank = self.model.real_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RealRhoGenerator(grade, index, at) => {
-                let ty = self.model.real_rho_ext_type(grade)?;
-                let rank = self.model.real_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MExtGenerator(grade, index, at) => {
-                let ty = self.model.mext_type(grade)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::ExtGenerator(s, t, index, at) => {
-                let ty = self.model.ext_type(s, t)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::SingerGenerator(rank, degree, index, at) => {
-                let grade = singer::Grade::new(rank, degree)?;
-                let ty = self.model.singer_type(grade)?;
-                let dimension = self.model.singer_domain(grade)?.dimension();
-                let value = self.generator(ty, dimension, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::SingerUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let grade = self.singer_operand(&input, operation.name())?;
-                let (rank, total) = grade.ext_bidegree()?;
-                let ty = match operation {
-                    SingerUnary::Cobar => self.model.cobar_type(rank, total)?,
-                    SingerUnary::Image => self.model.ext_type(rank, total)?,
-                    SingerUnary::Sq0 => self.model.singer_type(grade.sq0()?)?,
-                    SingerUnary::Indecomposable => {
-                        singer::decomposition::require_positive_rank(grade)?;
-                        input.ty
-                    }
-                };
-                Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
-            }
-            ExprForm::SingerCoherence(operation, operands) => {
-                use singer::coherence;
-                let [a, b, c] = *operands;
-                let operands = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
-                let grades = [
-                    self.singer_operand(&operands[0], operation.name())?,
-                    self.singer_operand(&operands[1], operation.name())?,
-                    self.singer_operand(&operands[2], operation.name())?,
-                ];
-                let ty = match operation {
-                    SingerCoherence::Associator => {
-                        let (s, t) = coherence::bidegree(grades)?;
-                        self.model.cobar_type(s, t)?
-                    }
-                    SingerCoherence::Secondary => {
-                        let (s, t) = coherence::bidegree(grades)?;
-                        self.model.ext_type(s, t)?
-                    }
-                    SingerCoherence::Null => {
-                        let (s, t) = coherence::null_bidegree(grades)?;
-                        self.model.cobar_type(s, t)?
-                    }
-                };
-                Ok((
-                    ty,
-                    TypedForm::SingerCoherence(operation, Box::new(operands)),
-                ))
-            }
-            ExprForm::SingerHigherContains(candidate, operands) => {
-                use singer::coherence::higher::locus;
-                let name = "singerHigherContains";
-                let (operands, grades) = self.singer_higher_operands(operands, name)?;
-                let grade = locus::bidegree(&grades)?;
-                let candidate = self.singer_locus_candidate(*candidate, grade, name)?;
-                Ok((
-                    self.model.named("S").unwrap(),
-                    TypedForm::SingerHigherContains(Box::new(candidate), operands),
-                ))
-            }
-            ExprForm::SingerRepaired(operation, operands) => {
-                let (operands, (s, t)) = self.singer_quartet(*operands, operation.name())?;
-                let ty = match operation {
-                    SingerRepaired::Cobar => self.model.cobar_type(s, t)?,
-                    SingerRepaired::Class => self.model.ext_type(s, t)?,
-                };
-                Ok((ty, TypedForm::SingerRepaired(operation, Box::new(operands))))
-            }
-            ExprForm::SingerQuarticCount(arguments) => {
-                let (candidate, operands) =
-                    self.singer_quartic_candidate(*arguments, "singerQuarticCount")?;
-                let ty = self.model.cyclotomic_rational_type(1)?;
-                Ok((ty, TypedForm::SingerQuarticCount(Box::new(candidate), Box::new(operands))))
-            }
-            ExprForm::SingerHigher(operation, operands) => {
-                use singer::coherence::higher;
-                let (typed, grades) = self.singer_higher_operands(operands, operation.name())?;
-                let (s, t) = match operation {
-                    SingerHigher::Cobar | SingerHigher::Class => higher::bidegree(&grades)?,
-                    SingerHigher::Null => higher::null_bidegree(&grades)?,
-                };
-                let ty = match operation {
-                    SingerHigher::Cobar | SingerHigher::Null => self.model.cobar_type(s, t)?,
-                    SingerHigher::Class => self.model.ext_type(s, t)?,
-                };
-                Ok((ty, TypedForm::SingerHigher(operation, typed)))
-            }
-            ExprForm::SingerProduct(operands) => {
-                let [left, right] = *operands;
-                let left = self.expr(left)?;
-                let right = self.expr(right)?;
-                let grade = self
-                    .singer_operand(&left, "singerProduct")?
-                    .product(self.singer_operand(&right, "singerProduct")?)?;
-                let ty = self.model.singer_type(grade)?;
-                Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
-            }
-            ExprForm::SingerProductNull(operands) => {
-                let [left, right] = *operands;
-                let left = self.expr(left)?;
-                let right = self.expr(right)?;
-                let left_grade = self.singer_operand(&left, "singerProductNull")?;
-                let right_grade = self.singer_operand(&right, "singerProductNull")?;
-                let (s, t) = singer::decomposition::null_bidegree(left_grade, right_grade)?;
-                let ty = self.model.cobar_type(s, t)?;
-                Ok((ty, TypedForm::SingerProductNull(Box::new([left, right]))))
-            }
-            ExprForm::ExtAnGenerator(n, s, t, index, at) => {
-                let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
-                let rank = self.model.adams(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::RestrictAlgebra(n, value) => {
-                let value = self.expr(*value)?;
-                let kind = self.model.kind(value.ty);
-                let target = Profile::An(n);
-                let ty = if let Some((source, r, s, t, f)) = kind.may_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_may_type(target, r, s, t, f)?
-                } else if let Some((prime, source, r, s, t, f)) = kind.pmay_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_pmay_type(prime, target, r, s, t, f)?
-                } else if let Some((source, s, t)) = kind.cobar_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_cobar_type(target, s, t)?
-                } else if let Some((source, s, t)) = kind.ext_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_ext_type(target, s, t)?
-                } else if let Some((p, source, s, t)) = kind.pcobar_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_pcobar_type(p, target, s, t)?
-                } else if let Some((p, source, s, t)) = kind.pext_grade() {
-                    require_restriction(source, target, span)?;
-                    self.model.profile_odd_ext_type(p, target, s, t)?
-                } else {
-                    return Err(self.invalid_operand(
-                        &value,
-                        "resA",
-                        "a cobar cochain or Ext class, or a May class",
-                    ));
-                };
-                Ok((ty, TypedForm::RestrictAlgebra(target, Box::new(value))))
-            }
-            ExprForm::CobarCup(i, left, right) => {
-                let left = self.expr(*left)?;
-                let right = self.expr(*right)?;
-                let (profile, s, t) = self.profile_cobar_bidegree(&left, "cCup")?;
-                let (other, u, v) = self.profile_cobar_bidegree(&right, "cCup")?;
-                require_profile(profile, other, "cCup", right.span)?;
-                let (length, degree) = cobar_squares::cup_bidegree(i, (s, t), (u, v))?;
-                let ty = self.model.profile_cobar_type(profile, length, degree)?;
-                Ok((
-                    ty,
-                    TypedForm::CobarCup(profile, i, Box::new(left), Box::new(right)),
-                ))
-            }
-            ExprForm::ExtSquare(k, value) => {
-                let value = self.expr(*value)?;
-                let (profile, s, t) = self
-                    .model
-                    .kind(value.ty)
-                    .ext_grade()
-                    .ok_or_else(|| self.invalid_operand(&value, "extSq", "an Ext class"))?;
-                let (length, degree) = cobar_squares::square_bidegree(k, s, t)?;
-                let ty = self.model.profile_ext_type(profile, length, degree)?;
-                Ok((ty, TypedForm::ExtSquare(k, Box::new(value))))
-            }
-            ExprForm::Nakamura(k, value) => {
-                let value = self.expr(*value)?;
-                let (profile, s, t) = self.profile_cobar_bidegree(&value, "cNakamura")?;
-                let (s, t) = nakamura::bidegree(k, s, t)?;
-                let ty = self.model.profile_cobar_type(profile, s, t)?;
-                Ok((ty, TypedForm::Nakamura(k, Box::new(value))))
-            }
-            ExprForm::MayLiftTo(r, f, value) => {
-                let value = self.expr(*value)?;
-                let kind = self.model.kind(value.ty);
-                if kind.cobar_grade().is_none() && !matches!(kind, Kind::MapCobar(..)) {
-                    return Err(self.invalid_operand(
-                        &value,
-                        "mayLiftTo",
-                        "a mod-two cobar cochain",
-                    ));
-                }
-                Ok((value.ty, TypedForm::MayLiftTo(r, f, Box::new(value))))
-            }
-            ExprForm::XExtGenerator(base, s, t, index, at) => {
-                let base = self.ty(base)?;
-                let ty = self.model.xext_type(base, s, t)?;
-                let rank = self.model.xext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapExtGenerator(endpoints, s, t, index, at) => {
-                let [source, target] = *endpoints;
-                let source = self.ty(source)?;
-                let target = self.ty(target)?;
-                let ty = self.model.map_ext_type(source, target, s, t)?;
-                let rank = self.model.map_ext(ty)?.rank();
-                let value = self.generator(ty, rank, index, at)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapExtIdentity(base) => {
-                let base = self.ty(base)?;
-                let ty = self.model.map_ext_type(base, base, 0, 0)?;
-                let value = map_ext::identity(self.model, ty)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::MapWord(endpoints, input) => {
-                let [source, target] = *endpoints;
-                let source_ty = self.ty(source.base)?;
-                let target_ty = self.ty(target.base)?;
-                let input = self.expr(*input)?;
-                let (s, degree) = self.cobar_bidegree(&input, "mword")?;
-                let t = map_cochain::internal_degree(source.degree, target.degree, degree)?;
-                let source =
-                    map_cochain::generator(self.model, source_ty, source.degree, source.index)
-                        .map_err(|error| error.at(source.span))?;
-                let target =
-                    map_cochain::generator(self.model, target_ty, target.degree, target.index)
-                        .map_err(|error| error.at(target.span))?;
-                let ty = self.model.map_cobar_type(source_ty, target_ty, s, t)?;
-                Ok((ty, TypedForm::MapWord(source, target, Box::new(input))))
-            }
             ExprForm::JetTerm(literal) => {
                 let source = self.q_endpoint(literal.source.base)?;
                 let target = self.q_endpoint(literal.target.base)?;
@@ -25094,32 +24504,6 @@ impl Checker<'_> {
                     ty,
                     TypedForm::RvHitInvariantQ(selected.len(), degree, Box::new(input)),
                 ))
-            }
-            ExprForm::RvSinger(output, selected, degree, index) => {
-                use crate::syntax::SingerOutput;
-                use rv_poly::hit::transfer;
-
-                let width = q_koszul::indices(self.model, selected)?.len();
-                let (s, t) = transfer::bidegree(width, degree)?;
-                let (ty, value) = match output {
-                    SingerOutput::Cobar => (
-                        self.model.cobar_type(s, t)?,
-                        transfer::cobar(self.model, width, degree, index)?,
-                    ),
-                    SingerOutput::Ext => (
-                        self.model.ext_type(s, t)?,
-                        transfer::ext(self.model, width, degree, index)?,
-                    ),
-                    SingerOutput::Sq0Image | SingerOutput::Sq0Null => {
-                        let (s, t) = transfer::frobenius::bidegree(width, degree)?;
-                        let null = matches!(output, SingerOutput::Sq0Null);
-                        (
-                            self.model.cobar_type(s - usize::from(null), t)?,
-                            transfer::frobenius::cochain(self.model, width, degree, index, null)?,
-                        )
-                    }
-                };
-                Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::RvVanish(modulus, point, input) => {
                 let input = self.expr(*input)?;
@@ -25394,87 +24778,6 @@ impl Checker<'_> {
                 let ty = self.model.eo_type(sequence.len())?;
                 let value = eo::persist(self.model, sequence).map_err(|error| error.at(span))?;
                 Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::QpQuadElement(name, a, b, c) => {
-                let ty = self.model.qp_quad_type(&name)?;
-                let value = QuadElement::new(a, b, c).map_err(|error| error.at(span))?;
-                Ok((
-                    ty,
-                    TypedForm::Constant(rv_qp_quad::persist(self.model, value)?),
-                ))
-            }
-            ExprForm::QpQuadUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let field = self.qp_quad_field(&input, operation.name())?;
-                Ok((
-                    input.ty,
-                    TypedForm::QpQuadUnary(field, operation, Box::new(input)),
-                ))
-            }
-            ExprForm::QpQuadSpecialize(name, input) => {
-                let input = self.expr(*input)?;
-                let field = self.qp_quad_field(&input, "rvQpQuadSpecialize")?;
-                let ring = self.model.rv_unram(&name)?;
-                legendre_cm::require_same_prime(field, &ring)?;
-                let ty = self.model.rv_unram_type(&name)?;
-                Ok((
-                    ty,
-                    TypedForm::QpQuadSpecialize(field, ring, Box::new(input)),
-                ))
-            }
-            ExprForm::CMPi(name, exponent) => {
-                let family = self.model.legendre_cm(&name)?;
-                let ty = self.model.qp_quad_type(&name)?;
-                let value = family.pi(self.model, exponent)?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::CMTerm(name, exponent, constant, generator) => {
-                let ty = self.model.cm_order_type(&name, exponent)?;
-                let value = legendre_cm::persist(
-                    self.model,
-                    legendre_cm::Element::new(constant, generator),
-                )?;
-                Ok((ty, TypedForm::Constant(value)))
-            }
-            ExprForm::CMUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let Kind::CMOrder(grade) = self.model.kind(input.ty) else {
-                    return Err(self.invalid_operand(
-                        &input,
-                        operation.name(),
-                        "an integral CM order element",
-                    ));
-                };
-                let name = Label {
-                    text: grade.family.to_string(),
-                    span: input.span,
-                };
-                let ty = match operation {
-                    legendre_cm::Unary::Lift => self.model.qp_quad_type(&name)?,
-                    legendre_cm::Unary::Include(target) => {
-                        legendre_cm::require_inclusion(target, grade.exponent)?;
-                        self.model.cm_order_type(&name, target)?
-                    }
-                    legendre_cm::Unary::Negate => unreachable!(),
-                };
-                Ok((ty, TypedForm::CMUnary(operation, Box::new(input))))
-            }
-            ExprForm::UnramElement(name, coefficients) => {
-                let ring = self.model.rv_unram(&name)?;
-                let ty = self.model.rv_unram_type(&name)?;
-                let value = ring.literal(self.model, coefficients)?;
-                Ok((
-                    ty,
-                    TypedForm::Constant(rv_unram::persist(self.model, value)?),
-                ))
-            }
-            ExprForm::UnramUnary(operation, input) => {
-                let input = self.expr(*input)?;
-                let ring = self.unram_ring(&input, operation.name())?;
-                Ok((
-                    input.ty,
-                    TypedForm::UnramUnary(operation, ring, Box::new(input)),
-                ))
             }
             ExprForm::ECMap(expression) => self.ec_map_expression(*expression),
             ExprForm::Elliptic(expression) => self.ec_expression(*expression),
@@ -26548,7 +25851,804 @@ impl Checker<'_> {
                 let ty = self.model.arrow(domain, range)?;
                 Ok((ty, TypedForm::Sew(charts)))
             }
-            rank_arithmetic_expression!() | bp_expression!() => unreachable!(),
+            rank_arithmetic_expression!()
+            | bp_expression!()
+            | adams_expression!()
+            | singer_expression!()
+            | local_arithmetic_expression!() => unreachable!(),
+        }
+    }
+
+    fn expr_adams(&mut self, expr: ExprForm, span: Span) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::CobarWord(factors) => {
+                let ((s, t), value) = cobar::literal(self.model, factors)?;
+                let ty = self.model.cobar_type(s, t)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MCobarWord(coefficient, factors) => {
+                let (grade, value) = motivic::literal(self.model, coefficient, factors)?;
+                let ty = self.model.mcobar_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RMCobarWord(rho, tau, factors) => {
+                let (grade, value) = real_motivic::literal(self.model, rho, tau, factors)?;
+                let ty = self.model.real_cobar_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoLocWord(t, vertex, factors) => {
+                let (grade, value) = rho_localized::literal(self.model, t, vertex, factors)?;
+                let ty = self.model.rho_loc_type(grade)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoLocOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let ty = match operation {
+                    RhoLocOp::Localize => {
+                        let Kind::RMCobar(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "an RMCobar cochain",
+                            ));
+                        };
+                        self.model.rho_loc_type(grade)?
+                    }
+                    RhoLocOp::Section(t) => {
+                        let Kind::Cobar(s, k) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a classical Cobar cochain",
+                            ));
+                        };
+                        self.model
+                            .rho_loc_type(rho_localized::section_grade(s, t, k)?)?
+                    }
+                    RhoLocOp::Project => match *self.model.kind(input.ty) {
+                        Kind::RhoLoc(grade) => self
+                            .model
+                            .cobar_type(grade.s, rho_localized::classical_degree(grade)?)?,
+                        Kind::RMExt(grade) => self
+                            .model
+                            .ext_type(grade.s, rho_localized::classical_degree(grade)?)?,
+                        _ => {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoLoc cochain or RMExt class",
+                            ))
+                        }
+                    },
+                    RhoLocOp::Homotopy => {
+                        let Kind::RhoLoc(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoLoc cochain",
+                            ));
+                        };
+                        let previous = grade.previous().ok_or_else(|| {
+                            Error::plain("rhoHomotopy requires positive cobar length")
+                        })?;
+                        self.model.rho_loc_type(previous)?
+                    }
+                };
+                Ok((ty, TypedForm::RhoLocOperation(operation, Box::new(input))))
+            }
+            ExprForm::RhoGenerator(grade, index, at) => {
+                let ty = self.model.rho_page_type(grade)?;
+                let rank = self.model.rho_page(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RhoOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let ty = match operation {
+                    RhoOp::Class(r, f) => {
+                        let Kind::RMCobar(chain) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "an RMCobar cochain",
+                            ));
+                        };
+                        self.model.rho_page_type(rho_bock::Grade { chain, r, f })?
+                    }
+                    _ => {
+                        let Kind::RhoBock(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                operation.name(),
+                                "a RhoBock class",
+                            ));
+                        };
+                        match operation {
+                            RhoOp::Representative => self.model.real_cobar_type(grade.chain)?,
+                            RhoOp::Differential => {
+                                self.model.rho_page_type(grade.differential()?)?
+                            }
+                            RhoOp::Next => self.model.rho_page_type(grade.next()?)?,
+                            RhoOp::Previous => self.model.rho_page_type(grade.previous()?)?,
+                            RhoOp::Class(..) => unreachable!(),
+                        }
+                    }
+                };
+                Ok((ty, TypedForm::RhoOperation(operation, Box::new(input))))
+            }
+            ExprForm::RhoMinOperation(op, input) => {
+                let input = self.expr(*input)?;
+                let (grade, ty) = self.rho_min_result(op, &input)?;
+                Ok((ty, TypedForm::RhoMinOperation(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoShift(power, input) => {
+                let input = self.expr(*input)?;
+                if let Kind::RhoLoc(grade) = *self.model.kind(input.ty) {
+                    let ty = self
+                        .model
+                        .rho_loc_type(rho_localized::shift(grade, power)?)?;
+                    return Ok((ty, TypedForm::MotivicCast(Box::new(input))));
+                }
+                if let Kind::RhoMin(grade) = *self.model.kind(input.ty) {
+                    let power = usize::try_from(power).map_err(|_| {
+                        Error::plain("rhoShift on RhoMin requires an unsigned exponent")
+                    })?;
+                    let ty = self
+                        .model
+                        .rho_min_type(real_motivic::shifted(grade, power)?)?;
+                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
+                }
+                let truncated = match *self.model.kind(input.ty) {
+                    Kind::RMRhoExt(grade) => Some((true, grade)),
+                    Kind::RMRhoCobar(grade) => Some((false, grade)),
+                    _ => None,
+                };
+                if let Some((is_class, grade)) = truncated {
+                    let power = usize::try_from(power).map_err(|_| {
+                        Error::plain("rhoShift on a rho truncation requires an unsigned exponent")
+                    })?;
+                    let shifted = real_rho::Grade {
+                        chain: real_motivic::shifted(grade.chain, power)?,
+                        ..grade
+                    };
+                    let ty = if is_class {
+                        self.model.real_rho_ext_type(shifted)?
+                    } else {
+                        self.model.real_rho_cobar_type(shifted)?
+                    };
+                    return Ok((ty, TypedForm::RhoShift(power, Box::new(input))));
+                }
+                let grade = self.real_grade(&input, "rhoShift")?;
+                let power = usize::try_from(power).map_err(|_| {
+                    let label = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
+                        "RMExt"
+                    } else {
+                        "RMCobar"
+                    };
+                    Error::plain(format!("rhoShift on {label} requires an unsigned exponent"))
+                })?;
+                let shifted = real_motivic::shifted(grade, power)?;
+                let ty = if matches!(self.model.kind(input.ty), Kind::RMExt(..)) {
+                    self.model.rmext_type(shifted)?
+                } else {
+                    self.model.real_cobar_type(shifted)?
+                };
+                Ok((ty, TypedForm::RhoShift(power, Box::new(input))))
+            }
+            ExprForm::RealComplex(input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::RMCobar(grade) => self.model.mcobar_type(grade)?,
+                    Kind::RMExt(grade) => self.model.mext_type(grade)?,
+                    Kind::RMRhoCobar(grade) => self.model.mcobar_type(grade.chain)?,
+                    Kind::RMRhoExt(grade) => self.model.mext_type(grade.chain)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "realComplex",
+                            "an RMCobar cochain or RMExt class, or a rho truncation of either",
+                        ))
+                    }
+                };
+                Ok((ty, TypedForm::RealComplex(Box::new(input))))
+            }
+            ExprForm::RealRhoOperation(op, input) => {
+                let input = self.expr(*input)?;
+                let (ty, grade) = self.real_rho_result(op, &input)?;
+                Ok((ty, TypedForm::RealRhoOperation(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoNull(power, input) => {
+                let input = self.expr(*input)?;
+                let grade = self.real_grade(&input, "rhoNull")?;
+                let previous = grade
+                    .previous()
+                    .ok_or_else(|| Error::plain("rhoNull requires positive cobar length"))?;
+                let ty = self
+                    .model
+                    .real_cobar_type(real_motivic::shifted(previous, power)?)?;
+                Ok((ty, TypedForm::RhoNull(power, Box::new(input))))
+            }
+            ExprForm::RealMassey(coset, inputs) => {
+                let name = if coset { "rmTriple" } else { "rmMassey" };
+                let [a, b, c] = *inputs;
+                let inputs = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
+                let [a, b, c] = inputs.each_ref();
+                let layout = real_massey::Layout::new([
+                    self.real_grade(a, name)?,
+                    self.real_grade(b, name)?,
+                    self.real_grade(c, name)?,
+                ])?;
+                let ty = if coset {
+                    self.model.rm_triple_type(layout.target)?
+                } else {
+                    self.model.real_cobar_type(layout.target)?
+                };
+                Ok((ty, TypedForm::RealMassey(coset, layout, Box::new(inputs))))
+            }
+            ExprForm::RealMasseyNull(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = self
+                    .real_grade(&left, "rmMasseyNull")?
+                    .product(self.real_grade(&right, "rmMasseyNull")?)?;
+                let previous = grade.previous().ok_or_else(|| {
+                    Error::new(span, "rmMasseyNull requires positive total cobar length")
+                })?;
+                let ty = self.model.real_cobar_type(previous)?;
+                Ok((
+                    ty,
+                    TypedForm::RealMasseyNull(grade, Box::new([left, right])),
+                ))
+            }
+            ExprForm::RealTripleClass(index, input) => {
+                let input = self.expr(*input)?;
+                let name = if index.is_some() {
+                    "rmTripleDir"
+                } else {
+                    "rmTripleBase"
+                };
+                let grade = self.rm_triple_grade(&input, name)?;
+                let ty = self.model.rmext_type(grade)?;
+                Ok((ty, TypedForm::RealTripleClass(index, Box::new(input))))
+            }
+            ExprForm::TauShift(power, input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::MCobar(grade) => self.model.mcobar_type(grade.shift(power)?)?,
+                    Kind::MExt(grade) => self.model.mext_type(grade.shift(power)?)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "tauShift",
+                            "an MCobar cochain or MExt class",
+                        ));
+                    }
+                };
+                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
+            }
+            ExprForm::Realize(input) => {
+                let input = self.expr(*input)?;
+                let ty = match *self.model.kind(input.ty) {
+                    Kind::MCobar(grade) => {
+                        self.model.cobar_type(grade.s, grade.classical_degree()?)?
+                    }
+                    Kind::MExt(grade) => self.model.ext_type(grade.s, grade.classical_degree()?)?,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            "realize",
+                            "an MCobar cochain or MExt class",
+                        ));
+                    }
+                };
+                Ok((ty, TypedForm::MotivicCast(Box::new(input))))
+            }
+            ExprForm::PCobarWord(p, factors) => {
+                let prime = Prime::new(self.model, p)?;
+                let ((s, t), value) = odd_cobar::literal(self.model, prime, factors)?;
+                let ty = self.model.pcobar_type(prime, s, t)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PScale(scalar, expression) => {
+                let value = self.expr(*expression)?;
+                let p = match *self.model.kind(value.ty) {
+                    Kind::PCobar(p, ..)
+                    | Kind::PCobarAn(p, ..)
+                    | Kind::PExt(p, ..)
+                    | Kind::PExtAn(p, ..)
+                    | Kind::PMay(p, ..)
+                    | Kind::PMayAn(p, ..)
+                    | Kind::PCeAn(p, ..)
+                    | Kind::ASOddDiff(_, p)
+                    | Kind::ASTwoDiff(_, p)
+                    | Kind::ASOddDeRham(_, p)
+                    | Kind::ASOddTate(_, p, _) | Kind::DiskHom(_,_,p) | Kind::Parabolic(_,_,p) | Kind::Convolution(_,_,p) => p,
+                    Kind::MixedChain(grade, _) | Kind::MixedHomology(grade) => self.model.mixed_complex(grade.complex).prime,
+                    Kind::MixedMinimum(grade,_) => self.model.mixed_minimal(grade.minimal).prime(),
+                    Kind::MixedPage(grade) => self.model.mixed_complex(grade.chain.complex).prime,
+                    Kind::BPPage(grade) => Prime::validated(grade.shape.prime),
+                    Kind::BPVPage(grade) => grade.prime(),
+                    Kind::BPModExt(grade) => grade.prime(),
+                    _ => return Err(self.invalid_operand(
+                        &value,
+                        "pscale",
+                        "a PCobar cochain, PExt class, PMay class, PCEAn class, BP page class, mod-p BP Ext class, or mixed complex chain or page class",
+                    )),
+                };
+                Ok((value.ty, TypedForm::PScale(p, scalar, Box::new(value))))
+            }
+            ExprForm::PExtGenerator(p, s, t, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.odd_ext_type(prime, s, t)?;
+                let rank = self.model.odd_ext(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PExtAnGenerator(p, n, s, t, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self
+                    .model
+                    .profile_odd_ext_type(prime, Profile::An(n), s, t)?;
+                let rank = self.model.odd_ext(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PMayGenerator(p, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.pmay_type(prime, r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PMayAnGenerator(p, n, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self
+                    .model
+                    .profile_pmay_type(prime, Profile::An(n), r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PCeAnGenerator(p, n, r, s, t, f, index, at) => {
+                let prime = Prime::new(self.model, p)?;
+                let ty = self.model.pce_type(prime, n, r, s, t, f)?;
+                let rank = self.model.odd_page(ty)?.rank();
+                let value = self.prime_generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RealBarTerm(grade, index, at) => {
+                let group = real_extensions::bars(self.model, grade)?;
+                group
+                    .get(index)
+                    .and_then(|bar| bar.exponent_at(grade.t))
+                    .map_err(|error| error.at(at))?;
+                let ty = self.model.rmbar_type(grade)?;
+                self.model.allocate(1)?;
+                Ok((ty, TypedForm::Constant(Value::Class([index].into()))))
+            }
+            ExprForm::RealExtension(op, input) => {
+                let input = self.expr(*input)?;
+                let grade = match op {
+                    RealExtOp::Class | RealExtOp::Lift => {
+                        let Kind::RMBar(grade) = *self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(
+                                &input,
+                                op.name(),
+                                "RMBar coordinates",
+                            ));
+                        };
+                        grade
+                    }
+                    _ => self.rmext_grade(&input, op.name())?,
+                };
+                let ty = match op {
+                    RealExtOp::Coordinates => self.model.rmbar_type(grade)?,
+                    RealExtOp::Class => self.model.rmext_type(grade)?,
+                    RealExtOp::Lift => self.model.real_cobar_type(grade)?,
+                    RealExtOp::Divide(power) => self
+                        .model
+                        .rmext_type(real_extensions::quotient_grade(grade, power)?)?,
+                    RealExtOp::Edge(r, f) => self
+                        .model
+                        .rho_page_type(real_extensions::edge_grade(grade, r, f)?)?,
+                };
+                Ok((ty, TypedForm::RealExtension(op, grade, Box::new(input))))
+            }
+            ExprForm::RhoProductNull(power, inputs) => {
+                let [a, b] = *inputs;
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                let grade = self
+                    .rmext_grade(&a, "rhoProductNull")?
+                    .product(self.rmext_grade(&b, "rhoProductNull")?)?;
+                real_extensions::quotient_grade(grade, power)?;
+                let previous = grade.previous().ok_or_else(|| {
+                    Error::new(span, "rhoProductNull requires positive total cobar length")
+                })?;
+                let ty = self.model.real_cobar_type(previous)?;
+                Ok((ty, TypedForm::RhoProductNull(power, Box::new([a, b]))))
+            }
+            ExprForm::RealBar(op, s, k, index, at) => {
+                let group = self.model.real_bars(s, k)?;
+                let bar = group.get(index).map_err(|error| error.at(at))?;
+                let ty = match op {
+                    RealBarOp::Generator => self.model.rmext_type(bar.grade(s, k)?)?,
+                    RealBarOp::Representative => self.model.real_cobar_type(bar.grade(s, k)?)?,
+                    RealBarOp::Witness => self.model.real_cobar_type(bar.witness_grade(s, k)?)?,
+                };
+                Ok((ty, TypedForm::RealBar(op, s, k, index)))
+            }
+            ExprForm::RMExtGenerator(grade, index, at) => {
+                let ty = self.model.rmext_type(grade)?;
+                let rank = self.model.real_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RealRhoGenerator(grade, index, at) => {
+                let ty = self.model.real_rho_ext_type(grade)?;
+                let rank = self.model.real_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MExtGenerator(grade, index, at) => {
+                let ty = self.model.mext_type(grade)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ExtGenerator(s, t, index, at) => {
+                let ty = self.model.ext_type(s, t)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::ExtAnGenerator(n, s, t, index, at) => {
+                let ty = self.model.profile_ext_type(Profile::An(n), s, t)?;
+                let rank = self.model.adams(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::RestrictAlgebra(n, value) => {
+                let value = self.expr(*value)?;
+                let kind = self.model.kind(value.ty);
+                let target = Profile::An(n);
+                let ty = if let Some((source, r, s, t, f)) = kind.may_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_may_type(target, r, s, t, f)?
+                } else if let Some((prime, source, r, s, t, f)) = kind.pmay_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_pmay_type(prime, target, r, s, t, f)?
+                } else if let Some((source, s, t)) = kind.cobar_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_cobar_type(target, s, t)?
+                } else if let Some((source, s, t)) = kind.ext_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_ext_type(target, s, t)?
+                } else if let Some((p, source, s, t)) = kind.pcobar_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_pcobar_type(p, target, s, t)?
+                } else if let Some((p, source, s, t)) = kind.pext_grade() {
+                    require_restriction(source, target, span)?;
+                    self.model.profile_odd_ext_type(p, target, s, t)?
+                } else {
+                    return Err(self.invalid_operand(
+                        &value,
+                        "resA",
+                        "a cobar cochain or Ext class, or a May class",
+                    ));
+                };
+                Ok((ty, TypedForm::RestrictAlgebra(target, Box::new(value))))
+            }
+            ExprForm::CobarCup(i, left, right) => {
+                let left = self.expr(*left)?;
+                let right = self.expr(*right)?;
+                let (profile, s, t) = self.profile_cobar_bidegree(&left, "cCup")?;
+                let (other, u, v) = self.profile_cobar_bidegree(&right, "cCup")?;
+                require_profile(profile, other, "cCup", right.span)?;
+                let (length, degree) = cobar_squares::cup_bidegree(i, (s, t), (u, v))?;
+                let ty = self.model.profile_cobar_type(profile, length, degree)?;
+                Ok((
+                    ty,
+                    TypedForm::CobarCup(profile, i, Box::new(left), Box::new(right)),
+                ))
+            }
+            ExprForm::ExtSquare(k, value) => {
+                let value = self.expr(*value)?;
+                let (profile, s, t) = self
+                    .model
+                    .kind(value.ty)
+                    .ext_grade()
+                    .ok_or_else(|| self.invalid_operand(&value, "extSq", "an Ext class"))?;
+                let (length, degree) = cobar_squares::square_bidegree(k, s, t)?;
+                let ty = self.model.profile_ext_type(profile, length, degree)?;
+                Ok((ty, TypedForm::ExtSquare(k, Box::new(value))))
+            }
+            ExprForm::Nakamura(k, value) => {
+                let value = self.expr(*value)?;
+                let (profile, s, t) = self.profile_cobar_bidegree(&value, "cNakamura")?;
+                let (s, t) = nakamura::bidegree(k, s, t)?;
+                let ty = self.model.profile_cobar_type(profile, s, t)?;
+                Ok((ty, TypedForm::Nakamura(k, Box::new(value))))
+            }
+            ExprForm::MayLiftTo(r, f, value) => {
+                let value = self.expr(*value)?;
+                let kind = self.model.kind(value.ty);
+                if kind.cobar_grade().is_none() && !matches!(kind, Kind::MapCobar(..)) {
+                    return Err(self.invalid_operand(
+                        &value,
+                        "mayLiftTo",
+                        "a mod-two cobar cochain",
+                    ));
+                }
+                Ok((value.ty, TypedForm::MayLiftTo(r, f, Box::new(value))))
+            }
+            ExprForm::XExtGenerator(base, s, t, index, at) => {
+                let base = self.ty(base)?;
+                let ty = self.model.xext_type(base, s, t)?;
+                let rank = self.model.xext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapExtGenerator(endpoints, s, t, index, at) => {
+                let [source, target] = *endpoints;
+                let source = self.ty(source)?;
+                let target = self.ty(target)?;
+                let ty = self.model.map_ext_type(source, target, s, t)?;
+                let rank = self.model.map_ext(ty)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapExtIdentity(base) => {
+                let base = self.ty(base)?;
+                let ty = self.model.map_ext_type(base, base, 0, 0)?;
+                let value = map_ext::identity(self.model, ty)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::MapWord(endpoints, input) => {
+                let [source, target] = *endpoints;
+                let source_ty = self.ty(source.base)?;
+                let target_ty = self.ty(target.base)?;
+                let input = self.expr(*input)?;
+                let (s, degree) = self.cobar_bidegree(&input, "mword")?;
+                let t = map_cochain::internal_degree(source.degree, target.degree, degree)?;
+                let source =
+                    map_cochain::generator(self.model, source_ty, source.degree, source.index)
+                        .map_err(|error| error.at(source.span))?;
+                let target =
+                    map_cochain::generator(self.model, target_ty, target.degree, target.index)
+                        .map_err(|error| error.at(target.span))?;
+                let ty = self.model.map_cobar_type(source_ty, target_ty, s, t)?;
+                Ok((ty, TypedForm::MapWord(source, target, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_singer(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::SingerGenerator(rank, degree, index, at) => {
+                let grade = singer::Grade::new(rank, degree)?;
+                let ty = self.model.singer_type(grade)?;
+                let dimension = self.model.singer_domain(grade)?.dimension();
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let grade = self.singer_operand(&input, operation.name())?;
+                let (rank, total) = grade.ext_bidegree()?;
+                let ty = match operation {
+                    SingerUnary::Cobar => self.model.cobar_type(rank, total)?,
+                    SingerUnary::Image => self.model.ext_type(rank, total)?,
+                    SingerUnary::Sq0 => self.model.singer_type(grade.sq0()?)?,
+                    SingerUnary::Indecomposable => {
+                        singer::decomposition::require_positive_rank(grade)?;
+                        input.ty
+                    }
+                };
+                Ok((ty, TypedForm::SingerUnary(operation, Box::new(input))))
+            }
+            ExprForm::SingerCoherence(operation, operands) => {
+                use singer::coherence;
+                let [a, b, c] = *operands;
+                let operands = [self.expr(a)?, self.expr(b)?, self.expr(c)?];
+                let grades = [
+                    self.singer_operand(&operands[0], operation.name())?,
+                    self.singer_operand(&operands[1], operation.name())?,
+                    self.singer_operand(&operands[2], operation.name())?,
+                ];
+                let ty = match operation {
+                    SingerCoherence::Associator => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                    SingerCoherence::Secondary => {
+                        let (s, t) = coherence::bidegree(grades)?;
+                        self.model.ext_type(s, t)?
+                    }
+                    SingerCoherence::Null => {
+                        let (s, t) = coherence::null_bidegree(grades)?;
+                        self.model.cobar_type(s, t)?
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerCoherence(operation, Box::new(operands)),
+                ))
+            }
+            ExprForm::SingerHigherContains(candidate, operands) => {
+                use singer::coherence::higher::locus;
+                let name = "singerHigherContains";
+                let (operands, grades) = self.singer_higher_operands(operands, name)?;
+                let grade = locus::bidegree(&grades)?;
+                let candidate = self.singer_locus_candidate(*candidate, grade, name)?;
+                Ok((
+                    self.model.named("S").unwrap(),
+                    TypedForm::SingerHigherContains(Box::new(candidate), operands),
+                ))
+            }
+            ExprForm::SingerRepaired(operation, operands) => {
+                let (operands, (s, t)) = self.singer_quartet(*operands, operation.name())?;
+                let ty = match operation {
+                    SingerRepaired::Cobar => self.model.cobar_type(s, t)?,
+                    SingerRepaired::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((ty, TypedForm::SingerRepaired(operation, Box::new(operands))))
+            }
+            ExprForm::SingerQuarticCount(arguments) => {
+                let (candidate, operands) =
+                    self.singer_quartic_candidate(*arguments, "singerQuarticCount")?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                Ok((ty, TypedForm::SingerQuarticCount(Box::new(candidate), Box::new(operands))))
+            }
+            ExprForm::SingerHigher(operation, operands) => {
+                use singer::coherence::higher;
+                let (typed, grades) = self.singer_higher_operands(operands, operation.name())?;
+                let (s, t) = match operation {
+                    SingerHigher::Cobar | SingerHigher::Class => higher::bidegree(&grades)?,
+                    SingerHigher::Null => higher::null_bidegree(&grades)?,
+                };
+                let ty = match operation {
+                    SingerHigher::Cobar | SingerHigher::Null => self.model.cobar_type(s, t)?,
+                    SingerHigher::Class => self.model.ext_type(s, t)?,
+                };
+                Ok((ty, TypedForm::SingerHigher(operation, typed)))
+            }
+            ExprForm::SingerProduct(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = self
+                    .singer_operand(&left, "singerProduct")?
+                    .product(self.singer_operand(&right, "singerProduct")?)?;
+                let ty = self.model.singer_type(grade)?;
+                Ok((ty, TypedForm::SingerProduct(Box::new([left, right]))))
+            }
+            ExprForm::SingerProductNull(operands) => {
+                let [left, right] = *operands;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let left_grade = self.singer_operand(&left, "singerProductNull")?;
+                let right_grade = self.singer_operand(&right, "singerProductNull")?;
+                let (s, t) = singer::decomposition::null_bidegree(left_grade, right_grade)?;
+                let ty = self.model.cobar_type(s, t)?;
+                Ok((ty, TypedForm::SingerProductNull(Box::new([left, right]))))
+            }
+            ExprForm::RvSinger(output, selected, degree, index) => {
+                use crate::syntax::SingerOutput;
+                use rv_poly::hit::transfer;
+
+                let width = q_koszul::indices(self.model, selected)?.len();
+                let (s, t) = transfer::bidegree(width, degree)?;
+                let (ty, value) = match output {
+                    SingerOutput::Cobar => (
+                        self.model.cobar_type(s, t)?,
+                        transfer::cobar(self.model, width, degree, index)?,
+                    ),
+                    SingerOutput::Ext => (
+                        self.model.ext_type(s, t)?,
+                        transfer::ext(self.model, width, degree, index)?,
+                    ),
+                    SingerOutput::Sq0Image | SingerOutput::Sq0Null => {
+                        let (s, t) = transfer::frobenius::bidegree(width, degree)?;
+                        let null = matches!(output, SingerOutput::Sq0Null);
+                        (
+                            self.model.cobar_type(s - usize::from(null), t)?,
+                            transfer::frobenius::cochain(self.model, width, degree, index, null)?,
+                        )
+                    }
+                };
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn expr_local_arithmetic(&mut self, expr: ExprForm, span: Span) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::QpQuadElement(name, a, b, c) => {
+                let ty = self.model.qp_quad_type(&name)?;
+                let value = QuadElement::new(a, b, c).map_err(|error| error.at(span))?;
+                Ok((
+                    ty,
+                    TypedForm::Constant(rv_qp_quad::persist(self.model, value)?),
+                ))
+            }
+            ExprForm::QpQuadUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let field = self.qp_quad_field(&input, operation.name())?;
+                Ok((
+                    input.ty,
+                    TypedForm::QpQuadUnary(field, operation, Box::new(input)),
+                ))
+            }
+            ExprForm::QpQuadSpecialize(name, input) => {
+                let input = self.expr(*input)?;
+                let field = self.qp_quad_field(&input, "rvQpQuadSpecialize")?;
+                let ring = self.model.rv_unram(&name)?;
+                legendre_cm::require_same_prime(field, &ring)?;
+                let ty = self.model.rv_unram_type(&name)?;
+                Ok((
+                    ty,
+                    TypedForm::QpQuadSpecialize(field, ring, Box::new(input)),
+                ))
+            }
+            ExprForm::CMPi(name, exponent) => {
+                let family = self.model.legendre_cm(&name)?;
+                let ty = self.model.qp_quad_type(&name)?;
+                let value = family.pi(self.model, exponent)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::CMTerm(name, exponent, constant, generator) => {
+                let ty = self.model.cm_order_type(&name, exponent)?;
+                let value = legendre_cm::persist(
+                    self.model,
+                    legendre_cm::Element::new(constant, generator),
+                )?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::CMUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let Kind::CMOrder(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(
+                        &input,
+                        operation.name(),
+                        "an integral CM order element",
+                    ));
+                };
+                let name = Label {
+                    text: grade.family.to_string(),
+                    span: input.span,
+                };
+                let ty = match operation {
+                    legendre_cm::Unary::Lift => self.model.qp_quad_type(&name)?,
+                    legendre_cm::Unary::Include(target) => {
+                        legendre_cm::require_inclusion(target, grade.exponent)?;
+                        self.model.cm_order_type(&name, target)?
+                    }
+                    legendre_cm::Unary::Negate => unreachable!(),
+                };
+                Ok((ty, TypedForm::CMUnary(operation, Box::new(input))))
+            }
+            ExprForm::UnramElement(name, coefficients) => {
+                let ring = self.model.rv_unram(&name)?;
+                let ty = self.model.rv_unram_type(&name)?;
+                let value = ring.literal(self.model, coefficients)?;
+                Ok((
+                    ty,
+                    TypedForm::Constant(rv_unram::persist(self.model, value)?),
+                ))
+            }
+            ExprForm::UnramUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let ring = self.unram_ring(&input, operation.name())?;
+                Ok((
+                    input.ty,
+                    TypedForm::UnramUnary(operation, ring, Box::new(input)),
+                ))
+            }
+            _ => unreachable!(),
         }
     }
 
