@@ -11,6 +11,7 @@ use crate::model::{Model, TypeId};
 pub(crate) mod cup;
 pub(crate) mod massey;
 pub(crate) mod page;
+pub(crate) mod relative;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {

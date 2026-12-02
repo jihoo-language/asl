@@ -192,6 +192,7 @@ use crate::rv_ore;
 use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel};
 use crate::rv_poly::hit::transfer::domain::hochschild as singer_hoch;
+use crate::rv_poly::hit::transfer::domain::hochschild::relative as singer_relative;
 use crate::rv_poly::{self, hit::transfer::domain as singer};
 use crate::rv_qconnection;
 use crate::rv_qgr;
@@ -247,7 +248,8 @@ use crate::syntax::{
 use crate::syntax::{OreOp, QuantumOp};
 use crate::syntax::{RvBarPageSpec, RvBarSpec, RvDegree, RvGradeSpec};
 use crate::syntax::{
-    SingerCoherence, SingerHigher, SingerHochOp, SingerRepaired, SingerUnary, TlOp, WzwOp,
+    SingerCoherence, SingerHigher, SingerHochOp, SingerRepaired, SingerUnary, SingerWindowOp, TlOp,
+    WzwOp,
 };
 use crate::transfer;
 use crate::tropical_matroid::{self, Grade as ValGrade};
@@ -1079,6 +1081,7 @@ enum TypedForm {
     SingerHHMasseyCandidate(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 4]>),
     SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochTertiary(singer_hoch::Grade),
+    SingerWindowOperation(SingerWindowOp, singer_relative::Grade, Box<TypedExpr>),
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
@@ -6102,6 +6105,23 @@ impl Engine {
                 format!("singerHochPageDims[{},{},{},{},{},{}] = dimension {dimension}, differential rank {rank}", chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p)
             }
             StatementForm::SingerHHMasseyChoice(operands) => self.singer_massey_choice(operands)?,
+            StatementForm::SingerHHWindowData(grade) => {
+                let data = singer_relative::data(&mut self.model, grade)?;
+                format!(
+                    "singerHHWindowData[{},{},{},{},{},{}] = small {}, large {}, relative next {}, restriction {}, connecting {}, exact yes",
+                    grade.small.rank,
+                    grade.small.stem,
+                    grade.large.rank,
+                    grade.large.stem,
+                    grade.shift,
+                    grade.arity,
+                    data.small,
+                    data.large,
+                    data.relative_next,
+                    data.restriction,
+                    data.connecting
+                )
+            }
             StatementForm::SingerHochDims(grade) => {
                 let dims = self.model.singer_hoch_homology(grade)?.dimensions();
                 format!(
@@ -14293,6 +14313,47 @@ impl Engine {
                 self.model.allocate(result.len())?;
                 Ok(Value::Class(result.into()))
             }
+            TypedForm::SingerWindowOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let result = match operation {
+                    SingerWindowOp::RestrictCochain => self
+                        .model
+                        .singer_window_map(*grade)?
+                        .restrict(&mut self.model, &support)?,
+                    SingerWindowOp::ZeroExtend => self
+                        .model
+                        .singer_window_map(*grade)?
+                        .zero_extend(&mut self.model, &support)?,
+                    SingerWindowOp::RestrictClass => {
+                        singer_relative::restrict_class(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::RelativeClass => self
+                        .model
+                        .singer_relative(*grade)?
+                        .project(&mut self.model, &support)?,
+                    SingerWindowOp::RelativeRepresentative => self
+                        .model
+                        .singer_relative(*grade)?
+                        .representative(&mut self.model, &support)?,
+                    SingerWindowOp::Connect => {
+                        singer_relative::connect(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::ExtendCochain => {
+                        singer_relative::extend_cochain(&mut self.model, *grade, &support)?
+                    }
+                    SingerWindowOp::Extend => {
+                        let cochain =
+                            singer_relative::extend_cochain(&mut self.model, *grade, &support)?;
+                        self.model
+                            .singer_hoch_homology(grade.larger())?
+                            .project(&mut self.model, &cochain)?
+                    }
+                };
+                self.model.allocate(result.len())?;
+                Ok(Value::Class(result.into()))
+            }
             TypedForm::SingerUnary(operation, input) => {
                 let Kind::Singer(grade) = *self.model.kind(input.ty) else {
                     unreachable!()
@@ -21706,6 +21767,8 @@ macro_rules! singer_expression {
     () => {
         ExprForm::SingerHochPageGenerator(..)
             | ExprForm::SingerHochPageOperation(..)
+            | ExprForm::SingerRelGenerator(..)
+            | ExprForm::SingerWindowOperation(..)
             | ExprForm::SingerHochGenerator(..)
             | ExprForm::SingerHochTertiary(..)
             | ExprForm::SingerHochOperation(..)
@@ -22003,6 +22066,7 @@ impl Checker<'_> {
             TypeForm::SingerHoch(grade, cohomology) => {
                 self.model.singer_hoch_type(grade, cohomology)
             }
+            TypeForm::SingerRelHH(grade) => self.model.singer_relative_type(grade),
             TypeForm::Singer(rank, degree) => {
                 self.model.singer_type(singer::Grade::new(rank, degree)?)
             }
@@ -23588,6 +23652,7 @@ impl Checker<'_> {
                     Kind::RVWzw(..) => rv_wzw::zero(),
                     Kind::RVLaurent(..) => rv_laurent::zero(),
                     Kind::SingerHoch(..) | Kind::SingerHH(..) | Kind::SingerHochPage(..) => cohomology::zero(),
+                    Kind::SingerRelHH(..) => cohomology::zero(),
                     Kind::Singer(..) => cohomology::zero(),
                     Kind::Cohomology(..) | Kind::Stable(..) | Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) | Kind::XExt(..) | Kind::MapExt(..) | Kind::May(..) | Kind::MayAn(..) | Kind::MapMay(..) | Kind::CeAn(..) => {
                         cohomology::zero()
@@ -26810,6 +26875,63 @@ impl Checker<'_> {
                 Ok((
                     ty,
                     TypedForm::SingerHochOperation(operation, grade, Box::new(input)),
+                ))
+            }
+            ExprForm::SingerRelGenerator(grade, index, at) => {
+                let ty = self.model.singer_relative_type(grade)?;
+                let dimension = self.model.singer_relative(grade)?.dimension();
+                let value = self.generator(ty, dimension, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerWindowOperation(operation, bound, input) => {
+                use SingerWindowOp::*;
+                let input = self.expr(*input)?;
+                let (grade, ty) = match (operation, bound, self.model.kind(input.ty)) {
+                    (RelativeRepresentative, None, Kind::SingerRelHH(grade)) => {
+                        let grade = *grade;
+                        (grade, self.model.singer_hoch_type(grade.larger(), false)?)
+                    }
+                    (RestrictCochain | RelativeClass, Some(small), Kind::SingerHoch(large)) => {
+                        let grade = singer_relative::Grade::from_large(small, *large)?;
+                        let ty = if matches!(operation, RelativeClass) {
+                            self.model.singer_relative_type(grade)?
+                        } else {
+                            self.model.singer_hoch_type(grade.smaller(), false)?
+                        };
+                        (grade, ty)
+                    }
+                    (ZeroExtend, Some(large), Kind::SingerHoch(small)) => {
+                        let grade = singer_relative::Grade::from_small(*small, large)?;
+                        (grade, self.model.singer_hoch_type(grade.larger(), false)?)
+                    }
+                    (RestrictClass, Some(small), Kind::SingerHH(large)) => {
+                        let grade = singer_relative::Grade::from_large(small, *large)?;
+                        (grade, self.model.singer_hoch_type(grade.smaller(), true)?)
+                    }
+                    (Connect | Extend | ExtendCochain, Some(large), Kind::SingerHH(small)) => {
+                        let grade = singer_relative::Grade::from_small(*small, large)?;
+                        let ty = match operation {
+                            Connect => self.model.singer_relative_type(grade.next()?)?,
+                            Extend => self.model.singer_hoch_type(grade.larger(), true)?,
+                            ExtendCochain => self.model.singer_hoch_type(grade.larger(), false)?,
+                            _ => unreachable!(),
+                        };
+                        (grade, ty)
+                    }
+                    _ => {
+                        let expected = match operation {
+                            RelativeRepresentative => "a Singer relative Hochschild class",
+                            RestrictCochain | ZeroExtend | RelativeClass => {
+                                "a Singer Hochschild cochain"
+                            }
+                            _ => "a Singer Hochschild class",
+                        };
+                        return Err(self.invalid_operand(&input, operation.name(), expected));
+                    }
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerWindowOperation(operation, grade, Box::new(input)),
                 ))
             }
             ExprForm::SingerGenerator(rank, degree, index, at) => {
@@ -31554,6 +31676,7 @@ impl Checker<'_> {
                     self.model.kind(left.ty),
                     Kind::Cohomology(..)
                         | Kind::Stable(..)
+                        | Kind::SingerRelHH(..)
                         | Kind::SingerHoch(..)
                         | Kind::SingerHH(..)
                         | Kind::SingerHochPage(..)

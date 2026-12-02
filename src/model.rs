@@ -129,6 +129,7 @@ use crate::rv_pcurv;
 use crate::rv_period::{self, Grade as PeriodGrade, Level as PeriodLevel, Period};
 use crate::rv_phodge::{Module as PHodgeModule, QuadraticSpec, Specification as PHodgeSpec};
 use crate::rv_poly::hit::transfer::domain::hochschild as singer_hoch;
+use crate::rv_poly::hit::transfer::domain::hochschild::relative as singer_relative;
 use crate::rv_poly::{self, hit::transfer::domain as singer, Minors, Polynomial};
 use crate::rv_qgr;
 use crate::rv_qp_quad::{Element as QuadElement, Field as QuadField};
@@ -277,6 +278,7 @@ pub(crate) enum Kind {
     SingerHoch(singer_hoch::Grade),
     SingerHH(singer_hoch::Grade),
     SingerHochPage(hoch_page::Grade),
+    SingerRelHH(singer_relative::Grade),
     Singer(singer::Grade),
     ExtAn(usize, usize, usize),
     XExt(TypeId, usize, usize),
@@ -1001,6 +1003,8 @@ pub(crate) struct Model {
     rv_witt_towers: HashMap<String, Rc<RvWittTower>>,
     rv_tor: HashMap<TypeId, Rc<Tor>>,
     minor_bases: HashMap<MinorsKey, Rc<Minors>>,
+    singer_window_maps: HashMap<singer_relative::Grade, Rc<singer_relative::Restriction>>,
+    singer_relative_classes: HashMap<singer_relative::Grade, Rc<singer_relative::Relative>>,
     singer_hoch_spaces: HashMap<singer_hoch::Grade, Rc<singer_hoch::Space>>,
     singer_hoch_differentials: HashMap<singer_hoch::Grade, Rc<singer_hoch::Differential>>,
     singer_hoch_classes: HashMap<singer_hoch::Grade, Rc<singer_hoch::Cohomology>>,
@@ -1190,6 +1194,8 @@ impl Model {
             rv_witt_towers: HashMap::new(),
             rv_tor: HashMap::new(),
             minor_bases: HashMap::new(),
+            singer_window_maps: HashMap::new(),
+            singer_relative_classes: HashMap::new(),
             singer_hoch_spaces: HashMap::new(),
             singer_hoch_differentials: HashMap::new(),
             singer_hoch_classes: HashMap::new(),
@@ -1715,6 +1721,9 @@ impl Model {
             }
             Kind::Suspension(base) => self.types[base.0].cardinality_bound.saturating_add(2),
             Kind::Cohomology(..) | Kind::Operations(..) | Kind::Stable(..) => usize::MAX,
+            Kind::SingerRelHH(grade) => {
+                support_space_size(self.singer_relative_classes[&grade].dimension())
+            }
             Kind::SingerHoch(grade) => support_space_size(self.singer_hoch_spaces[&grade].len()),
             Kind::SingerHochPage(grade) => {
                 support_space_size(self.singer_hoch_pages[&grade].rank())
@@ -2212,6 +2221,7 @@ impl Model {
         matches!(
             self.kind(ty),
             Kind::Cohomology(..)
+                | Kind::SingerRelHH(..)
                 | Kind::SingerHoch(..)
                 | Kind::SingerHH(..)
                 | Kind::SingerHochPage(..)
@@ -3995,6 +4005,40 @@ impl Model {
         self.allocate(7)?;
         self.singer_hoch_pages.insert(grade, page.clone());
         Ok(page)
+    }
+
+    pub(crate) fn singer_relative_type(&mut self, grade: singer_relative::Grade) -> Result<TypeId> {
+        self.singer_relative(grade)?;
+        self.inhabited_type(Kind::SingerRelHH(grade), 0)
+    }
+
+    pub(crate) fn singer_window_map(
+        &mut self,
+        grade: singer_relative::Grade,
+    ) -> Result<Rc<singer_relative::Restriction>> {
+        if let Some(map) = self.singer_window_maps.get(&grade) {
+            return Ok(map.clone());
+        }
+        let map = singer_relative::Restriction::build(self, grade)?;
+        self.allocate(map.storage())?;
+        let map = Rc::new(map);
+        self.singer_window_maps.insert(grade, map.clone());
+        Ok(map)
+    }
+
+    pub(crate) fn singer_relative(
+        &mut self,
+        grade: singer_relative::Grade,
+    ) -> Result<Rc<singer_relative::Relative>> {
+        if let Some(relative) = self.singer_relative_classes.get(&grade) {
+            return Ok(relative.clone());
+        }
+        let map = self.singer_window_map(grade)?;
+        let relative = singer_relative::Relative::build(self, map)?;
+        self.allocate(7)?;
+        let relative = Rc::new(relative);
+        self.singer_relative_classes.insert(grade, relative.clone());
+        Ok(relative)
     }
 
     pub(crate) fn singer_hoch_type(
@@ -8773,6 +8817,7 @@ impl Model {
             }
             Kind::Suspension(base) => self.height(base, exact)?.saturating_add(1),
             Kind::Cohomology(..)
+            | Kind::SingerRelHH(..)
             | Kind::SingerHoch(..)
             | Kind::SingerHH(..)
             | Kind::SingerHochPage(..)
@@ -9272,6 +9317,15 @@ impl Model {
                     chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p
                 ))
             }
+            Kind::SingerRelHH(grade) => out.push(&format!(
+                "SingerRelHH({}, {}, {}, {}, {}, {})",
+                grade.small.rank,
+                grade.small.stem,
+                grade.large.rank,
+                grade.large.stem,
+                grade.shift,
+                grade.arity,
+            )),
             Kind::SingerHoch(grade) | Kind::SingerHH(grade) => {
                 let name = if matches!(self.kind(ty), Kind::SingerHH(_)) {
                     "SingerHH"
@@ -10894,6 +10948,10 @@ impl Model {
                 Kind::SingerHochPage(grade) => {
                     let rank = self.singer_hoch_pages[&grade].rank();
                     self.enumerate_supports(0, rank, Value::Class)?
+                }
+                Kind::SingerRelHH(grade) => {
+                    let dimension = self.singer_relative_classes[&grade].dimension();
+                    self.enumerate_supports(0, dimension, Value::Class)?
                 }
                 Kind::SingerHoch(grade) => {
                     let dimension = self.singer_hoch_spaces[&grade].len();

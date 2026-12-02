@@ -18,6 +18,7 @@ use crate::motivic::Grade as MotivicGrade;
 use crate::odd_cobar::FactorLiteral;
 use crate::odd_massey::Operation as OddSystemOp;
 use crate::plumbing::pages::PageGrade as PlumbPageGrade;
+use crate::rv_poly::hit::transfer::domain::hochschild::relative as singer_relative;
 use crate::real_extensions::Operation as RealExtOp;
 use crate::real_rho::{self, Operation as RealRhoOp};
 use crate::rho_bock;
@@ -128,6 +129,7 @@ pub(crate) enum TypeForm {
     Ext(usize, usize),
     SingerHoch(crate::rv_poly::hit::transfer::domain::hochschild::Grade, bool),
     SingerHochPage(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
+    SingerRelHH(singer_relative::Grade),
     Singer(usize, usize),
     ExtAn(usize, usize, usize),
     XExt(Box<ParsedType>, usize, usize),
@@ -1009,6 +1011,47 @@ impl SingerHHMasseyOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerWindowOp {
+    RestrictCochain,
+    ZeroExtend,
+    RestrictClass,
+    RelativeClass,
+    RelativeRepresentative,
+    Connect,
+    Extend,
+    ExtendCochain,
+}
+
+impl SingerWindowOp {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "singerHochRestrict" => Some(Self::RestrictCochain),
+            "singerHochZeroExtend" => Some(Self::ZeroExtend),
+            "singerHHRestrict" => Some(Self::RestrictClass),
+            "singerRelHHClass" => Some(Self::RelativeClass),
+            "singerRelHHRep" => Some(Self::RelativeRepresentative),
+            "singerHHConnect" => Some(Self::Connect),
+            "singerHHExtend" => Some(Self::Extend),
+            "singerHHExtendCochain" => Some(Self::ExtendCochain),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::RestrictCochain => "singerHochRestrict",
+            Self::ZeroExtend => "singerHochZeroExtend",
+            Self::RestrictClass => "singerHHRestrict",
+            Self::RelativeClass => "singerRelHHClass",
+            Self::RelativeRepresentative => "singerRelHHRep",
+            Self::Connect => "singerHHConnect",
+            Self::Extend => "singerHHExtend",
+            Self::ExtendCochain => "singerHHExtendCochain",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1023,6 +1066,12 @@ pub(crate) enum ExprForm {
     SingerHochCup(SingerCupOp, Box<[ParsedExpr; 2]>),
     SingerHHMasseyOrigin(SingerHHMasseyOp, Box<[ParsedExpr; 3]>),
     SingerHHMasseyCandidate(SingerHHMasseyOp, Box<[ParsedExpr; 4]>),
+    SingerRelGenerator(singer_relative::Grade, usize, Span),
+    SingerWindowOperation(
+        SingerWindowOp,
+        Option<singer_relative::Window>,
+        Box<ParsedExpr>,
+    ),
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
@@ -1947,6 +1996,7 @@ pub(crate) enum StatementForm {
     SingerHochDims(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerHHMasseyChoice(Box<[ParsedExpr; 4]>),
     SingerHochPageDims(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
+    SingerHHWindowData(singer_relative::Grade),
     SingerIndecomposables(usize, usize),
     SingerRepairData(Box<[ParsedExpr; 4]>),
     SingerQuarticDistribution(Box<[ParsedExpr; 4]>),
@@ -19360,6 +19410,13 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::SingerHHMasseyChoice(Box::new(self.paren_arguments(0)?))
             }
+            Token::Word("singerHHWindowData") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let grade = self.singer_relative_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::SingerHHWindowData(grade)
+            }
             Token::Word("singerHochDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -19614,6 +19671,18 @@ impl<'src> Parser<'src> {
             shift,
             arity,
         })
+    }
+
+    fn singer_relative_grade(&mut self) -> Result<singer_relative::Grade> {
+        use singer_relative::{Grade, Window};
+        let (rank, stem) = self.bidegree()?;
+        let small = Window { rank, stem };
+        self.expect(Token::Comma)?;
+        let (rank, stem) = self.bidegree()?;
+        let large = Window { rank, stem };
+        self.expect(Token::Comma)?;
+        let (shift, arity) = self.bidegree()?;
+        Grade::new(small, large, shift, arity)
     }
 
     fn bidegree(&mut self) -> Result<(usize, usize)> {
@@ -21387,6 +21456,11 @@ impl<'src> Parser<'src> {
             let grade = self.singer_hoch_page_grade()?;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::SingerHochPage(grade), 0);
+        }
+        if name.text == "SingerRelHH" && self.eat(Token::LParen)? {
+            let grade = self.singer_relative_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::SingerRelHH(grade), 0);
         }
         if matches!(name.text.as_str(), "SingerHoch" | "SingerHH") && self.eat(Token::LParen)? {
             let grade = self.singer_hoch_grade()?;
@@ -26007,6 +26081,37 @@ impl<'src> Parser<'src> {
                         ExprForm::SingerHochOperation(operation, Box::new(input)),
                         depth,
                     );
+                }
+                if name.text == "singerRelHHGen" && self.eat(Token::LBracket)? {
+                    let grade = self.singer_relative_grade()?;
+                    self.expect(Token::Comma)?;
+                    let (index, at) = self.number()?;
+                    self.expect(Token::RBracket)?;
+                    return expr(span, ExprForm::SingerRelGenerator(grade, index, at), 0);
+                }
+                if let Some(operation) = SingerWindowOp::from_name(&name.text) {
+                    let relative_rep = matches!(operation, SingerWindowOp::RelativeRepresentative);
+                    let active = if relative_rep {
+                        self.token() == Token::LParen
+                    } else {
+                        self.eat(Token::LBracket)?
+                    };
+                    if active {
+                        let bound = if relative_rep {
+                            None
+                        } else {
+                            let (rank, stem) = self.bidegree()?;
+                            self.expect(Token::RBracket)?;
+                            Some(singer_relative::Window { rank, stem })
+                        };
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::SingerWindowOperation(operation, bound, Box::new(input)),
+                            depth,
+                        );
+                    }
                 }
                 if name.text == "singerGen" && self.eat(Token::LBracket)? {
                     let (rank, degree) = self.bidegree()?;
