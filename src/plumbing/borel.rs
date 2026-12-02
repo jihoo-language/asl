@@ -8,6 +8,7 @@ use crate::integer_smith::{self, Matrix, Smith, Track, Vector};
 use crate::model::{Model, MAX_SHOWN_BYTES};
 
 mod chains;
+pub(crate) mod transfer;
 use chains::check_storage;
 pub(crate) use chains::{sublevel_chains, OrientedChains, TotalGroup, Twist};
 

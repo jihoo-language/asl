@@ -4309,6 +4309,14 @@ Cube orientations follow the increasing coordinate directions. The reflection co
 
 The fourfold join of the two exchanged minima of `Ell` gives the antipodal $S^3$, with Borel homology that of $\mathbb{RP}^3$. For constant coefficients the example finds $\mathbb Z/2$ in degree 1 and $\mathbb Z$ in degree 3. For sign coefficients it finds $\mathbb Z/2$ in degrees 0 and 2. A reflected interval and an invariant point both give the homology of $BC_2$ with the corresponding coefficients. The reflected interval reverses the orientation of its fixed edge. [Integral Borel example](examples/plumbing-borel.asl)
 
+#### Fiber inclusion and Borel transfer
+
+`plumbBorelTransfer[P,m,h,d,eps]{k};` reports the integral homology of the oriented cubical join and of its Borel chain complex in degree `d`. It displays the fiber inclusion $I$, the transfer $T$, and the signed reflection $J$ on the fiber. Matrices use target generators as rows and source generators as columns. Free generators come first, followed by torsion generators in invariant-factor order. Each torsion row is reduced modulo its stated order.
+
+`plumbBorelInclusionEntry[P,m,h,d,eps,row,column]{k}` and `plumbBorelTransferEntry[P,m,h,d,eps,row,column]{k}` return individual zero-based matrix entries as exact `RVCycloQ(1)` integers. The sign $\varepsilon$ is $1$ or $-1$. At chain level $I(c)=(0,c)$, $T(0,c)=c+\varepsilon Jc$, and $T(p,c)=0$ for $p>0$. ASL checks these chain maps and the identity $TI=1+\varepsilon J$. It verifies $IT=2$ and $TI=1+\varepsilon J$ again as homomorphisms of the reported integral homology groups.
+
+`plumbBorelNormWitness[P,m,h,d,eps,i]{k};` selects Borel homology generator `i` in the same free-then-torsion order. The report gives its oriented chain representative $z$, the chain $ITz$, and the homotopy $H(z)$ obtained by raising resolution degree $p$ by one. Each term is `(p, cell, coefficient)`. ASL checks $dH+Hd=2-IT$ on the degree-$d$ basis and verifies $dH(z)=2z-ITz$ for the displayed witness. In the antipodal $S^3$ example, inclusion and transfer have top coefficients of magnitude 2 and 1, and their product is 2. For a fixed point, the lift fills twice the degree-one torsion cycle even though its transfer is zero. [Borel transfer example](examples/plumbing-borel-transfer.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

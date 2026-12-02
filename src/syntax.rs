@@ -1310,6 +1310,12 @@ pub(crate) enum ExprForm {
     PlumbWeight(Label, Vec<i128>, Vec<i128>),
     PlumbSquare(Label, Vec<i128>),
     PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbBorelTransferEntry(
+        Box<PlumbBorelSpec>,
+        crate::plumbing::borel::transfer::Direction,
+        usize,
+        usize,
+    ),
     PlumbCorrection(Label, Vec<i128>),
     PlumbPersistentRank(Label, usize, i128, i128, Vec<i128>),
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
@@ -1660,6 +1666,7 @@ pub(crate) enum StatementForm {
         characteristic: Vec<i128>,
     },
     PlumbBorel(Box<PlumbBorelSpec>, Option<usize>),
+    PlumbBorelTransfer(Box<PlumbBorelSpec>, Option<usize>),
     Crossed(Box<crate::rv_crossed::Command>),
     Postnikov(Box<crate::rv_crossed::postnikov::Command>),
     Flat(Box<crate::rv_crossed::flat::Command>),
@@ -15652,6 +15659,11 @@ impl<'src> Parser<'src> {
                 let characteristic = self.plumbing_vector("characteristic vector")?;
                 StatementForm::PlumbSpectral(name, Some(copies), layers, height, characteristic)
             }
+            Token::Word(name @ ("plumbBorelTransfer" | "plumbBorelNormWitness")) => {
+                self.advance()?;
+                let (spec, index) = self.plumbing_borel(name == "plumbBorelNormWitness")?;
+                StatementForm::PlumbBorelTransfer(Box::new(spec), index)
+            }
             Token::Word(name @ ("plumbBorelZ" | "plumbBorelWitness")) => {
                 self.advance()?;
                 let (spec, index) = self.plumbing_borel(name == "plumbBorelWitness")?;
@@ -26880,6 +26892,24 @@ impl<'src> Parser<'src> {
                     );
                     return expr(span, form, 0);
                 }
+                if matches!(
+                    name.text.as_str(),
+                    "plumbBorelInclusionEntry" | "plumbBorelTransferEntry"
+                ) && self.token() == Token::LBracket
+                {
+                    use crate::plumbing::borel::transfer::Direction;
+                    let (spec, [row, column]) = self.plumbing_borel_arguments()?;
+                    let direction = if name.text == "plumbBorelInclusionEntry" {
+                        Direction::Inclusion
+                    } else {
+                        Direction::Transfer
+                    };
+                    return expr(
+                        span,
+                        ExprForm::PlumbBorelTransferEntry(Box::new(spec), direction, row, column),
+                        0,
+                    );
+                }
                 if matches!(name.text.as_str(), "plumbBorelFreeRank" | "plumbBorelTorsionOrder")
                     && self.token() == Token::LBracket
                 {
@@ -28269,6 +28299,16 @@ impl<'src> Parser<'src> {
     }
 
     fn plumbing_borel(&mut self, indexed: bool) -> Result<(PlumbBorelSpec, Option<usize>)> {
+        if indexed {
+            let (spec, [index]) = self.plumbing_borel_arguments()?;
+            Ok((spec, Some(index)))
+        } else {
+            let (spec, []) = self.plumbing_borel_arguments()?;
+            Ok((spec, None))
+        }
+    }
+
+    fn plumbing_borel_arguments<const N: usize>(&mut self) -> Result<(PlumbBorelSpec, [usize; N])> {
         self.expect(Token::LBracket)?;
         let name = self.label()?;
         self.expect(Token::Comma)?;
@@ -28279,14 +28319,16 @@ impl<'src> Parser<'src> {
         let degree = self.number()?.0;
         self.expect(Token::Comma)?;
         let span = self.span();
-        let sign = self.signed_wide("a Borel coefficient sign", "plumbing Borel coefficient sign")?;
+        let sign = self.signed_wide(
+            "a Borel coefficient sign",
+            "plumbing Borel coefficient sign",
+        )?;
         let twist = crate::plumbing::borel::Twist::new(sign).map_err(|error| error.at(span))?;
-        let index = if indexed {
+        let mut indices = [0; N];
+        for index in &mut indices {
             self.expect(Token::Comma)?;
-            Some(self.number()?.0)
-        } else {
-            None
-        };
+            *index = self.number()?.0;
+        }
         self.expect(Token::RBracket)?;
         let characteristic = self.plumbing_vector("characteristic vector")?;
         Ok((
@@ -28298,7 +28340,7 @@ impl<'src> Parser<'src> {
                 twist,
                 characteristic,
             },
-            index,
+            indices,
         ))
     }
 

@@ -277,6 +277,22 @@ struct LGDefectMap {
     map: TypedExpr,
 }
 
+fn plumb_borel_maps(
+    model: &mut Model,
+    spec: &PlumbBorelSpec,
+) -> Result<crate::plumbing::borel::transfer::Maps> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::transfer::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
+}
+
 fn plumb_borel(model: &mut Model, spec: &PlumbBorelSpec) -> Result<crate::plumbing::borel::Group> {
     let plumbing = model.plumbing(&spec.name)?;
     crate::plumbing::borel::compute(
@@ -2416,6 +2432,39 @@ impl Engine {
                     )
                 };
                 format!("{label} = {}", spectral.report())
+            }
+            StatementForm::PlumbBorelTransfer(spec, index) => {
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text,
+                    spec.copies,
+                    spec.height,
+                    spec.degree,
+                    spec.twist.sign(),
+                );
+                if let Some(index) = index {
+                    let plumbing = self.model.plumbing(&spec.name)?;
+                    let witness = crate::plumbing::borel::transfer::witness(
+                        &mut self.model,
+                        &plumbing,
+                        &spec.characteristic,
+                        spec.copies,
+                        spec.height,
+                        spec.degree,
+                        spec.twist,
+                        index,
+                    )?;
+                    format!(
+                        "plumbBorelNormWitness[{parameters},{index}] = {}",
+                        witness.report()
+                    )
+                } else {
+                    let maps = plumb_borel_maps(&mut self.model, &spec)?;
+                    format!(
+                        "plumbBorelTransfer[{parameters}] = {}",
+                        maps.report(&mut self.model)?
+                    )
+                }
             }
             StatementForm::PlumbBorel(specification, index) => {
                 let group = plumb_borel(&mut self.model, &specification)?;
@@ -21876,6 +21925,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbWeight(..)
             | ExprForm::PlumbSquare(..)
             | ExprForm::PlumbBorel(..)
+            | ExprForm::PlumbBorelTransferEntry(..)
             | ExprForm::PlumbCorrection(..)
             | ExprForm::PlumbPersistentRank(..)
             | ExprForm::PlumbInvolutiveRank(..)
@@ -27960,6 +28010,14 @@ impl Checker<'_> {
                 let square = plumbing.square(self.model, &k)?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value = rv_lens::rational_value(self.model, square)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbBorelTransferEntry(spec, direction, row, column) => {
+                let maps = plumb_borel_maps(self.model, &spec)?;
+                let coefficient = maps.entry(direction, row, column)?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(coefficient))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::PlumbBorel(spec, index) => {
