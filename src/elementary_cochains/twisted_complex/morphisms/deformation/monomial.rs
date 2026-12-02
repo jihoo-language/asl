@@ -1,5 +1,7 @@
 //! Monomial thickenings and signed multivariate Maurer–Cartan coefficients.
 
+pub(crate) mod base;
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;

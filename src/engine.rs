@@ -59,6 +59,7 @@ use morphisms::deformation::hom as def_hom;
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
 use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial;
+use monomial::base as tw_base;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1125,6 +1126,9 @@ enum TypedForm {
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
     EAbTwGaugeTransport(crate::syntax::EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[TypedExpr]>),
     EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
+    EAbTwBaseMap(tw_base::Grade, Box<[TypedExpr]>),
+    EAbTwBaseUnary(crate::syntax::EAbTwBaseUnary, Box<TypedExpr>),
+    EAbTwBaseBinary(crate::syntax::EAbTwBaseBinary, Box<[TypedExpr; 2]>),
     EAbTwMultiDef(monomial::Grade, Vec<(monomial::Exponent, TypedExpr)>),
     EAbTwMultiOp(Box<crate::syntax::EAbTwMultiOp>, Box<TypedExpr>),
     EAbTwMultiExtend(Label, Vec<usize>, Box<[TypedExpr; 2]>),
@@ -2575,6 +2579,14 @@ impl Engine {
                 self.model
                     .define_eab_tw_monomial(name, characters, maxima)?;
                 return Ok(None);
+            }
+            StatementForm::EAbTwBaseData(input) => {
+                let input = self.checker().expr(*input)?;
+                if !matches!(self.model.kind(input.ty), Kind::EAbTwBaseMap(..)) {
+                    return Err(Error::new(input.span, "eabTwBaseData requires an EAbTwBaseMap"));
+                }
+                let Value::EAbTwBaseMap(map) = self.eval(&input)? else { unreachable!() };
+                format!("eabTwBaseData[{}, {}] = {}", map.grade().source, map.grade().target, map.report(&mut self.model)?)
             }
             StatementForm::EAbTwMonomialData(name) => {
                 let shape = self.model.eab_tw_monomial(&name)?;
@@ -15384,6 +15396,53 @@ impl Engine {
         Ok(jet)
     }
 
+    fn eval_eab_tw_base_map(&mut self, grade: &tw_base::Grade, inputs: &[TypedExpr]) -> Result<Value> {
+        let mut images = Vec::with_capacity(inputs.len());
+        for input in inputs {
+            let Value::EAbTwBasePoly(poly) = self.eval(input)? else { unreachable!() };
+            images.push(poly);
+        }
+        let source = self.model.eab_tw_base_shape(&grade.source);
+        let target = self.model.eab_tw_base_shape(&grade.target);
+        let map = tw_base::BaseMap::new(&mut self.model, grade.clone(), source, target, images)?;
+        Ok(Value::EAbTwBaseMap(map.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_tw_base_unary(&mut self, op: crate::syntax::EAbTwBaseUnary, input: &TypedExpr) -> Result<Value> {
+        use crate::syntax::EAbTwBaseUnary::*;
+        match (op, self.eval(input)?) {
+            (Get(index), Value::EAbTwBaseMap(map)) => Ok(Value::EAbTwBasePoly(map.image(index)?.clone())),
+            (Inverse, Value::EAbTwBaseMap(map)) => {
+                Ok(Value::EAbTwBaseMap(map.inverse(&mut self.model)?.persist(&mut self.model)?))
+            }
+            (Negate, Value::EAbTwBasePoly(poly)) => {
+                Ok(Value::EAbTwBasePoly(poly.negate(&mut self.model)?.persist(&mut self.model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_base_binary(&mut self, op: crate::syntax::EAbTwBaseBinary, [left, right]: &[TypedExpr; 2]) -> Result<Value> {
+        use crate::syntax::EAbTwBaseBinary::*;
+        match (op, self.eval(left)?, self.eval(right)?) {
+            (Compose, Value::EAbTwBaseMap(first), Value::EAbTwBaseMap(then)) => {
+                Ok(Value::EAbTwBaseMap(first.compose(&mut self.model, &then)?.persist(&mut self.model)?))
+            }
+            (Substitute, Value::EAbTwBaseMap(map), Value::EAbTwBasePoly(poly)) => {
+                Ok(Value::EAbTwBasePoly(map.substitute(&mut self.model, &poly)?.persist(&mut self.model)?))
+            }
+            (Multiply, Value::EAbTwBasePoly(first), Value::EAbTwBasePoly(then)) => {
+                let Kind::EAbTwBasePoly(grade) = self.model.kind(left.ty) else { unreachable!() };
+                let shape = self.model.eab_tw_base_shape(&grade.base);
+                Ok(Value::EAbTwBasePoly(first.multiply(&mut self.model, &shape, &then)?.persist(&mut self.model)?))
+            }
+            (Change, Value::EAbTwBaseMap(map), Value::EAbTwMultiDef(jet)) => {
+                Ok(Value::EAbTwMultiDef(map.change_jet(&mut self.model, &jet)?.persist(&mut self.model)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_multi_operation(
         &mut self,
         op: &crate::syntax::EAbTwMultiOp,
@@ -16843,6 +16902,9 @@ impl Engine {
                         use eab::cohomology as h;
                         let class = h::add(&mut self.model, &a, &b)?;
                         Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+                    }
+                    (BinaryOp::Add, Value::EAbTwBasePoly(a), Value::EAbTwBasePoly(b)) => {
+                        Ok(Value::EAbTwBasePoly(a.add(&mut self.model, &b)?.persist(&mut self.model)?))
                     }
                     (BinaryOp::Add, Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
                         let value = a.add(&mut self.model, &b)?;
@@ -21990,6 +22052,9 @@ impl Engine {
             }
             TypedForm::EAbTwGaugeTransport(op, name, index, inputs) => self.eval_eab_tw_gauge_transport(*op, name.as_ref(), *index, inputs),
             TypedForm::EAbTwGauge(op, inputs) => self.eval_eab_tw_gauge(*op, inputs),
+            TypedForm::EAbTwBaseMap(grade, inputs) => self.eval_eab_tw_base_map(grade, inputs),
+            TypedForm::EAbTwBaseUnary(op, input) => self.eval_eab_tw_base_unary(*op, input),
+            TypedForm::EAbTwBaseBinary(op, inputs) => self.eval_eab_tw_base_binary(*op, inputs),
             TypedForm::EAbTwMultiDef(grade, inputs) => {
                 let (complex, shape) = self.model.eab_tw_multi_objects(grade);
                 let mut coefficients = Vec::with_capacity(inputs.len());
@@ -24207,6 +24272,8 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwDefTransfer(..)
             | ExprForm::EAbTwGaugeTransport(..)
             | ExprForm::EAbTwGauge(..)
+            | ExprForm::EAbTwBaseLiteral(..) | ExprForm::EAbTwBaseMap(..) | ExprForm::EAbTwBaseId(..)
+            | ExprForm::EAbTwBaseUnary(..) | ExprForm::EAbTwBaseBinary(..)
             | ExprForm::EAbTwMultiDef(..)
             | ExprForm::EAbTwMultiOp(..)
             | ExprForm::EAbTwMultiExtend(..)
@@ -25052,6 +25119,15 @@ impl Checker<'_> {
             TypeForm::EAbTwGauge(object, character, order) => {
                 let grade = self.model.eab_tw_def_grade(&object, character, order)?;
                 self.model.eab_tw_gauge_type(grade)
+            }
+            TypeForm::EAbTwBasePoly(base, character) => {
+                self.model.eab_tw_monomial(&base)?;
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: base.text.into(), character })
+            }
+            TypeForm::EAbTwBaseMap(source, target) => {
+                self.model.eab_tw_monomial(&source)?;
+                self.model.eab_tw_monomial(&target)?;
+                self.model.eab_tw_base_map_type(tw_base::Grade { source: source.text.into(), target: target.text.into() })
             }
             TypeForm::EAbTwMultiDef(object, base) => {
                 let grade = self.model.eab_tw_multi_grade(&object, &base)?;
@@ -25986,6 +26062,7 @@ impl Checker<'_> {
                     Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbTwHom(..) => Value::EAbTwHom(Rc::default()),
+                    Kind::EAbTwBasePoly(..) => Value::EAbTwBasePoly(Rc::default()),
                     Kind::EAbDefHom(..) => Value::EAbDefHom(Rc::default()),
                     Kind::EAbDefExt(..) => Value::EAbDefExt(Rc::default()),
                     Kind::EAbTwExt(..) => Value::EAbTwExt(Rc::default()),
@@ -30585,6 +30662,102 @@ impl Checker<'_> {
         })
     }
 
+    fn expr_eab_tw_base_map(&mut self, [source, target]: [Label; 2], inputs: Box<[ParsedExpr]>) -> Result<(TypeId, TypedForm)> {
+        let from = self.model.eab_tw_monomial(&source)?;
+        self.model.eab_tw_monomial(&target)?;
+        if inputs.len() != from.characters().len() {
+            return Err(Error::new(source.span, "monomial base map requires one image for each source parameter"));
+        }
+        let grade = tw_base::Grade { source: source.text.into(), target: target.text.into() };
+        let mut typed = Vec::with_capacity(inputs.len());
+        for (input, &character) in inputs.into_vec().into_iter().zip(from.characters()) {
+            let input = self.expr(input)?;
+            let expected = self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: grade.target.clone(), character })?;
+            self.require_type(expected, &input, "eabTwBaseMap")?;
+            typed.push(input);
+        }
+        let ty = self.model.eab_tw_base_map_type(grade.clone())?;
+        Ok((ty, TypedForm::EAbTwBaseMap(grade, typed.into_boxed_slice())))
+    }
+
+    fn base_map_grade(&self, input: &TypedExpr, name: &str) -> Result<tw_base::Grade> {
+        let Kind::EAbTwBaseMap(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(input, name, "an EAbTwBaseMap"));
+        };
+        Ok(grade.clone())
+    }
+
+    fn base_polynomial_grade(&self, input: &TypedExpr, name: &str) -> Result<tw_base::PolynomialGrade> {
+        let Kind::EAbTwBasePoly(grade) = self.model.kind(input.ty) else {
+            return Err(self.invalid_operand(input, name, "an EAbTwBasePoly"));
+        };
+        Ok(grade.clone())
+    }
+
+    fn expr_eab_tw_base_unary(&mut self, op: crate::syntax::EAbTwBaseUnary, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwBaseUnary::*;
+        let input = self.expr(input)?;
+        let ty = match op {
+            Get(axis) => {
+                let grade = self.base_map_grade(&input, "eabTwBaseGet")?;
+                let source = self.model.eab_tw_base_shape(&grade.source);
+                let character = *source.characters().get(axis).ok_or_else(|| Error::new(input.span, "monomial base parameter index is out of range"))?;
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: grade.target, character })?
+            }
+            Inverse => {
+                let grade = self.base_map_grade(&input, "eabTwBaseInverse")?;
+                self.model.eab_tw_base_map_type(grade.inverse())?
+            }
+            Negate => unreachable!(),
+        };
+        Ok((ty, TypedForm::EAbTwBaseUnary(op, Box::new(input))))
+    }
+
+    fn expr_eab_tw_base_binary(&mut self, op: crate::syntax::EAbTwBaseBinary, [left, right]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwBaseBinary::*;
+        let left = self.expr(left)?;
+        let right = self.expr(right)?;
+        let name = op.name();
+        let ty = match op {
+            Multiply => {
+                let a = self.base_polynomial_grade(&left, name)?;
+                let b = self.base_polynomial_grade(&right, name)?;
+                if a.base != b.base {
+                    return Err(Error::new(right.span, "eabTwBaseMul requires polynomials on the same named base"));
+                }
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade {
+                    base: a.base, character: a.character ^ b.character,
+                })?
+            }
+            Compose => {
+                let first = self.base_map_grade(&left, name)?;
+                let then = self.base_map_grade(&right, name)?;
+                self.model.eab_tw_base_map_type(first.compose(&then)?)?
+            }
+            Substitute => {
+                let map = self.base_map_grade(&left, name)?;
+                let poly = self.base_polynomial_grade(&right, name)?;
+                if poly.base != map.source {
+                    return Err(Error::new(right.span, "eabTwBaseSubstitute requires a polynomial on the map's named source base"));
+                }
+                self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: map.target, character: poly.character })?
+            }
+            Change => {
+                let map = self.base_map_grade(&left, name)?;
+                let Kind::EAbTwMultiDef(jet) = self.model.kind(right.ty) else {
+                    return Err(self.invalid_operand(&right, name, "an EAbTwMultiDef jet"));
+                };
+                if jet.base != map.source {
+                    return Err(Error::new(right.span, "eabTwMultiBaseChange requires a jet on the map's named source base"));
+                }
+                let (object, _) = self.model.eab_tw_multi_objects(jet);
+                self.model.eab_tw_base_shape(&map.target).check_object(&object)?;
+                self.model.eab_tw_multi_type(monomial::Grade { object: jet.object.clone(), base: map.target })?
+            }
+        };
+        Ok((ty, TypedForm::EAbTwBaseBinary(op, Box::new([left, right]))))
+    }
+
     fn expr_multi_operation(
         &mut self,
         op: Box<crate::syntax::EAbTwMultiOp>,
@@ -31092,6 +31265,28 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::EAbTwGaugeTransport(op, name, index, inputs)))
             }
             ExprForm::EAbTwGauge(op, inputs) => self.expr_eab_tw_gauge(op, inputs),
+            ExprForm::EAbTwBaseLiteral(base, literal) => {
+                use crate::syntax::EAbTwBaseLiteral::*;
+                let shape = self.model.eab_tw_monomial(&base)?;
+                let (character, value) = match literal {
+                    Term(coefficient, powers) => (shape.character_at(&powers)?, tw_base::Polynomial::literal(&shape, &powers, coefficient)?),
+                    Variable(axis) => {
+                        let character = *shape.characters().get(axis).ok_or_else(|| Error::new(base.span, "monomial base parameter index is out of range"))?;
+                        (character, tw_base::Polynomial::variable(&shape, axis)?)
+                    }
+                };
+                let ty = self.model.eab_tw_base_poly_type(tw_base::PolynomialGrade { base: base.text.into(), character })?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwBasePoly(value.persist(self.model)?))))
+            }
+            ExprForm::EAbTwBaseId(base) => {
+                let shape = self.model.eab_tw_monomial(&base)?;
+                let map = tw_base::BaseMap::identity(self.model, base.text.into(), shape)?;
+                let ty = self.model.eab_tw_base_map_type(map.grade().clone())?;
+                Ok((ty, TypedForm::Constant(Value::EAbTwBaseMap(map.persist(self.model)?))))
+            }
+            ExprForm::EAbTwBaseMap(pair, inputs) => self.expr_eab_tw_base_map(*pair, inputs),
+            ExprForm::EAbTwBaseUnary(op, input) => self.expr_eab_tw_base_unary(op, *input),
+            ExprForm::EAbTwBaseBinary(op, inputs) => self.expr_eab_tw_base_binary(op, *inputs),
             ExprForm::EAbTwMultiDef(object, base, inputs) => {
                 let grade = self.model.eab_tw_multi_grade(&object, &base)?;
                 let (_, shape) = self.model.eab_tw_multi_objects(&grade);
@@ -31268,6 +31463,11 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if matches!(self.model.kind(input.ty), Kind::EAbTwBasePoly(..)) {
+                    return Ok((input.ty, TypedForm::EAbTwBaseUnary(
+                        crate::syntax::EAbTwBaseUnary::Negate, Box::new(input),
+                    )));
+                }
                 if let Kind::EAbSphereH(grade) | Kind::EAbSphereCochain(grade) = self.model.kind(input.ty) {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbSphereOperation(
@@ -35892,6 +36092,7 @@ impl Checker<'_> {
                         | Kind::EAbTwCochain(..)
                         | Kind::EAbTwH(..)
                         | Kind::EAbTwHom(..)
+                        | Kind::EAbTwBasePoly(..)
                         | Kind::EAbDefHom(..)
                         | Kind::EAbDefExt(..)
                         | Kind::EAbTwExt(..)

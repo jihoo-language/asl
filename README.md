@@ -4827,6 +4827,18 @@ A border monomial is missing while all of its immediate coordinate predecessors 
 
 The example exhibits two extendable axes with mixed quadratic obstruction $2b$ of order three in $\mathbb Z/6$. A different tangent coefficient produces an exact quadratic obstruction with a nonzero primitive, a cubic obstruction of order six at $(1,2)$, and zero obstruction at $(2,1)$. The example also verifies a signed Toeplitz realization with independently twisted parameters. [Monomial deformation jet example](examples/elementary-abelian-monomial-jets.asl)
 
+### Signed maps and base change of monomial thickenings
+
+`EAbTwBasePoly(B,chi)` contains the signed integral polynomials of character `chi` on a named monomial base `B`. Write `eabTwBaseTerm[B,c]{powers}` for a coefficient on a surviving monomial, or `eabTwBaseVar[B,i]` for the variable at position `i`. A variable killed by the base gives its canonical zero polynomial. The polynomial operations are `zero`, `add`, `neg`, and `eabTwBaseMul`. The constant monomial has character zero, and multiplication adds characters by XOR.
+
+`eabTwBaseMap[D,E](f1,...,fs)` evaluates one polynomial image for each source parameter. Each image has the character of that parameter and zero constant coefficient. ASL computes every minimal excluded monomial of `D` on the actual images in `E`. An invalid relation reports an exponent and its nonzero substituted coefficient. For example, sending `x` to `x+y` and keeping `y` in the base with `x^2=y^2=0` gives the defect `2xy` for `x^2`.
+
+The type `EAbTwBaseMap(D,E)` records its two named bases. Use `eabTwBaseId[D]`, `eabTwBaseGet[i](f)`, and `eabTwBaseSubstitute(f,p)` for the identity, an image, and arbitrary polynomial substitution. `eabTwBaseCompose(f,g)` applies `f` first and requires the matching named middle base. `eabTwBaseData(f);` computes the rank and kernel and cokernel invariants of the full integral substitution matrix on the surviving monomials, including the unit. `eabTwBaseInverse(f)` requires a square unimodular substitution matrix, solves for the inverse images, and verifies both algebra composites.
+
+`eabTwMultiBaseChange(f,j)` carries a jet on the declared source base to the target. Each target coefficient is the integral sum of the source cochains weighted by their substituted monomial coefficients. Both bases use the ordered EAb labels of the actual complex underlying the jet. The calculation checks the target Maurer–Cartan equations on the resulting signed cochains. Substitution and jet coefficients accumulate in wide arithmetic before checking the signed i128 output range.
+
+Doubling `x` in the square-zero two-variable example gives cokernel `(Z/2)^2`. On the cubic truncation, composing `x ↦ x+y²` and then `y ↦ y+x²` adds the term `2x²y` to the image of `x`. The example checks the resulting jet coefficient and transports an exact cochain with a sign character. [Monomial base map example](examples/elementary-abelian-monomial-base-maps.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

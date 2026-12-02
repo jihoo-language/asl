@@ -317,6 +317,8 @@ pub(crate) enum TypeForm {
     Dickson(Vec<usize>, usize),
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
+    EAbTwBasePoly(Label, usize),
+    EAbTwBaseMap(Label, Label),
     EAbTwMultiDef(Label, Label),
     EAbTwDef(Label, usize, usize),
     EAbTwGauge(Label, usize, usize),
@@ -1694,6 +1696,37 @@ impl EAbTwDefOp {
     }
 }
 
+pub(crate) enum EAbTwBaseLiteral {
+    Term(i128, Vec<usize>),
+    Variable(usize),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwBaseUnary {
+    Get(usize),
+    Inverse,
+    Negate,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwBaseBinary {
+    Compose,
+    Substitute,
+    Multiply,
+    Change,
+}
+
+impl EAbTwBaseBinary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Compose => "eabTwBaseCompose",
+            Self::Substitute => "eabTwBaseSubstitute",
+            Self::Multiply => "eabTwBaseMul",
+            Self::Change => "eabTwMultiBaseChange",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum EAbTwDefPair {
     Extend,
@@ -2068,6 +2101,11 @@ pub(crate) enum ExprForm {
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
     EAbTwGaugeTransport(EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[ParsedExpr]>),
     EAbTwGauge(EAbTwGaugeOp, Box<[ParsedExpr]>),
+    EAbTwBaseLiteral(Label, EAbTwBaseLiteral),
+    EAbTwBaseMap(Box<[Label; 2]>, Box<[ParsedExpr]>),
+    EAbTwBaseId(Label),
+    EAbTwBaseUnary(EAbTwBaseUnary, Box<ParsedExpr>),
+    EAbTwBaseBinary(EAbTwBaseBinary, Box<[ParsedExpr; 2]>),
     EAbTwMultiDef(Label, Label, Vec<(Vec<usize>, ParsedExpr)>),
     EAbTwMultiOp(Box<EAbTwMultiOp>, Box<ParsedExpr>),
     EAbTwMultiExtend(Label, Vec<usize>, Box<[ParsedExpr; 2]>),
@@ -2432,6 +2470,7 @@ pub(crate) enum StatementForm {
     EAbTwGaugeTransportWitness(EAbTwGaugeTransportOp, Option<Label>, Box<[ParsedExpr]>),
     EAbTwGaugeWitness(Box<[ParsedExpr; 2]>),
     EAbTwMonomialBase(Label, Vec<usize>, Vec<Vec<usize>>),
+    EAbTwBaseData(Box<ParsedExpr>),
     EAbTwMonomialData(Label),
     EAbTwMonomialProduct(Label, Vec<usize>, Vec<usize>),
     EAbTwMultiNext(Vec<usize>, Box<ParsedExpr>),
@@ -16648,6 +16687,10 @@ impl<'src> Parser<'src> {
                 }
                 StatementForm::EAbTwMonomialBase(name, characters, maxima)
             }
+            Token::Word("eabTwBaseData") => {
+                self.advance()?;
+                StatementForm::EAbTwBaseData(Box::new(self.paren_expr(0)?))
+            }
             Token::Word("eabTwMonomialData") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -21756,6 +21799,17 @@ impl<'src> Parser<'src> {
             let (character, order) = self.bidegree()?;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbTwGauge(object, character, order), 0);
+        }
+        if matches!(name.text.as_str(), "EAbTwBasePoly" | "EAbTwBaseMap") && self.eat(Token::LParen)? {
+            let base = self.label()?;
+            self.expect(Token::Comma)?;
+            let form = if name.text == "EAbTwBasePoly" {
+                TypeForm::EAbTwBasePoly(base, self.number()?.0)
+            } else {
+                TypeForm::EAbTwBaseMap(base, self.label()?)
+            };
+            self.expect(Token::RParen)?;
+            return ty(span, form, 0);
         }
         if name.text == "EAbTwMultiDef" && self.eat(Token::LParen)? {
             let object = self.label()?;
@@ -28335,6 +28389,15 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabTwBaseTerm" | "eabTwBaseVar" | "eabTwBaseMap" | "eabTwBaseId"
+                        | "eabTwBaseGet", Token::LBracket)
+                    | ("eabTwBaseInverse" | "eabTwBaseCompose" | "eabTwBaseSubstitute"
+                        | "eabTwBaseMul" | "eabTwMultiBaseChange", Token::LParen)
+                ) {
+                    return self.eab_tw_base_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     (
                         "eabTwMultiDef"
                             | "eabTwMultiRestrict"
@@ -30912,6 +30975,75 @@ impl<'src> Parser<'src> {
     fn eab_tw_multi_exponent(&mut self) -> Result<Vec<usize>> {
         self.expect(Token::LBrace)?;
         self.unsigned_list(Token::RBrace)
+    }
+
+    fn eab_tw_base_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwBaseBinary::*;
+        let unary = match name {
+            "eabTwBaseVar" | "eabTwBaseTerm" => {
+                self.expect(Token::LBracket)?;
+                let base = self.label()?;
+                self.expect(Token::Comma)?;
+                let literal = if name == "eabTwBaseVar" {
+                    let index = self.number()?.0;
+                    self.expect(Token::RBracket)?;
+                    EAbTwBaseLiteral::Variable(index)
+                } else {
+                    let coefficient = self.signed_wide("an integral coefficient", "monomial base coefficient")?;
+                    self.expect(Token::RBracket)?;
+                    EAbTwBaseLiteral::Term(coefficient, self.eab_tw_multi_exponent()?)
+                };
+                return expr(span, ExprForm::EAbTwBaseLiteral(base, literal), 0);
+            }
+            "eabTwBaseId" => {
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbTwBaseId(name), 0);
+            }
+            "eabTwBaseMap" => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::monomial::MAX_PARAMETERS;
+                self.expect(Token::LBracket)?;
+                let source = self.label()?;
+                self.expect(Token::Comma)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LParen)?;
+                let mut inputs = Vec::new();
+                while self.token() != Token::RParen {
+                    if inputs.len() == MAX_PARAMETERS {
+                        return Err(Error::new(span, "too many monomial base images"));
+                    }
+                    inputs.push(self.expr(nest + 1)?);
+                    if !self.eat(Token::Comma)? { break; }
+                }
+                self.expect(Token::RParen)?;
+                let depth = inputs.iter().map(|input| input.depth + 1).max().unwrap_or(0);
+                return expr(span, ExprForm::EAbTwBaseMap(Box::new([source, target]), inputs.into_boxed_slice()), depth);
+            }
+            "eabTwBaseGet" => {
+                self.expect(Token::LBracket)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                EAbTwBaseUnary::Get(index)
+            }
+            "eabTwBaseInverse" => EAbTwBaseUnary::Inverse,
+            _ => {
+                let op = match name {
+                    "eabTwBaseCompose" => Compose,
+                    "eabTwBaseSubstitute" => Substitute,
+                    "eabTwBaseMul" => Multiply,
+                    "eabTwMultiBaseChange" => Change,
+                    _ => unreachable!(),
+                };
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwBaseBinary(op, Box::new(inputs)), depth);
+            }
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbTwBaseUnary(unary, Box::new(input)), depth)
     }
 
     fn eab_tw_multi_expression(
