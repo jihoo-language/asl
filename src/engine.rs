@@ -1118,6 +1118,7 @@ enum TypedForm {
     EAbTwMorseTransfer(bool, Box<[Rc<morphisms::morse::Morse>]>, Box<[TypedExpr]>),
     EAbTwHomBinary(crate::syntax::EAbTwHomBinary, Box<[TypedExpr; 2]>),
     EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
+    EAbTwHomExternal(Box<[Label; 2]>, Box<[TypedExpr; 2]>),
     EAbTwCross(Label, Box<[TypedExpr; 2]>),
     EAbTwTor(crate::syntax::EAbTwTorOp, Box<crate::syntax::EAbTwTorSpec>, Option<Box<[TypedExpr; 2]>>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
@@ -16370,6 +16371,30 @@ impl Engine {
         }
     }
 
+    fn eval_eab_tw_hom_external(&mut self, products: &[Label; 2], inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let records = [
+            self.model.eab_tw_external(&products[0])?,
+            self.model.eab_tw_external(&products[1])?,
+        ];
+        let declared = named_external_products(products, &records);
+        let grades = inputs.each_ref().map(|input| match self.model.kind(input.ty) {
+            Kind::EAbTwHom(grade) => grade.clone(),
+            _ => unreachable!(),
+        });
+        let [(a, aa), (b, bb)] = grades.each_ref().map(|grade| self.model.eab_tw_hom_objects(grade));
+        let Value::EAbTwHom(f) = self.eval(&inputs[0])? else { unreachable!() };
+        let Value::EAbTwHom(g) = self.eval(&inputs[1])? else { unreachable!() };
+        let (_, matrix) = morphisms::external::tensor(
+            &mut self.model,
+            declared,
+            [
+                (morphisms::Hom::new(&a, &aa, &grades[0])?, &f),
+                (morphisms::Hom::new(&b, &bb, &grades[1])?, &g),
+            ],
+        ).map_err(|error| error.at(products[0].span))?;
+        Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
+    }
+
     fn eval_eab_tw_cross(&mut self, name: &Label, inputs: &[TypedExpr; 2]) -> Result<Value> {
         let (_, product) = self.model.eab_tw_external(name)?;
         let grades = inputs.each_ref().map(|input| match self.model.kind(input.ty) {
@@ -22152,6 +22177,7 @@ impl Engine {
             TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
             TypedForm::EAbTwFiberGauge(fibers, input) => self.eval_eab_tw_fiber_gauge(fibers, input),
             TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
+            TypedForm::EAbTwHomExternal(products, inputs) => self.eval_eab_tw_hom_external(products, inputs),
             TypedForm::EAbTwCross(name, inputs) => self.eval_eab_tw_cross(name, inputs),
             TypedForm::EAbTwTor(operation, spec, inputs) => self.eval_eab_tw_tor(*operation, spec, inputs.as_deref()),
             TypedForm::EAbTwHomEntry(grade, [row, column], input) => {
@@ -24379,6 +24405,17 @@ macro_rules! dickson_expression {
     };
 }
 
+fn named_external_products<'a>(
+    names: &'a [Label; 2],
+    products: &'a [([Rc<str>; 2], Rc<external::Product>); 2],
+) -> [morphisms::external::NamedProduct<'a>; 2] {
+    std::array::from_fn(|i| morphisms::external::NamedProduct {
+        name: &names[i].text,
+        factors: &products[i].0,
+        object: &products[i].1,
+    })
+}
+
 macro_rules! eab_tw_expression {
     () => {
         ExprForm::EAbTwCross(..) | ExprForm::EAbTwTor(..)
@@ -24409,6 +24446,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbDefCompose(..)
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
+            | ExprForm::EAbTwHomExternal(..) | ExprForm::EAbTwMonoidalMap(..)
             | ExprForm::EAbTwOctMap(..)
             | ExprForm::EAbTwMorseTransfer(..)
             | ExprForm::EAbTwPerturbationMap(..)
@@ -31344,6 +31382,62 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwFiberGauge(Box::new([source, target]), Box::new(input))))
     }
 
+    fn expr_eab_tw_hom_external(
+        &mut self,
+        products: Box<[Label; 2]>,
+        [a, b]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let records = [
+            self.model.eab_tw_external(&products[0])?,
+            self.model.eab_tw_external(&products[1])?,
+        ];
+        let a = self.expr(a)?;
+        let b = self.expr(b)?;
+        let f = self.mapping_grade(&a, false, "eabTwHomExternal")?;
+        let g = self.mapping_grade(&b, false, "eabTwHomExternal")?;
+        let grade = morphisms::external::tensor_grade(named_external_products(&products, &records), [&f, &g])
+            .map_err(|error| error.at(products[0].span))?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::EAbTwHomExternal(products, Box::new([a, b]))))
+    }
+
+    fn expr_eab_tw_monoidal_map(
+        &mut self,
+        command: crate::syntax::EAbTwMonoidalMap,
+        [source, target]: [Label; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwMonoidalMap::{Associate, AssociateInverse, Braid};
+        let span = source.span;
+        let inverse = matches!(command, AssociateInverse);
+        let names = if inverse { [target, source] } else { [source, target] };
+        let records = [
+            self.model.eab_tw_external(&names[0])?,
+            self.model.eab_tw_external(&names[1])?,
+        ];
+        let outer = named_external_products(&names, &records);
+        let (grade, value) = match command {
+            Braid => morphisms::external::braid(self.model, outer),
+            Associate | AssociateInverse => {
+                let inner_names = [Label {
+                    text: outer[0].factors[0].to_string(),
+                    span: names[0].span,
+                }, Label {
+                    text: outer[1].factors[1].to_string(),
+                    span: names[1].span,
+                }];
+                let inner_records = [
+                    self.model.eab_tw_external(&inner_names[0])?,
+                    self.model.eab_tw_external(&inner_names[1])?,
+                ];
+                morphisms::external::associate(
+                    self.model, outer, named_external_products(&inner_names, &inner_records), inverse,
+                )
+            }
+        }.map_err(|error| error.at(span))?;
+        let ty = self.model.eab_tw_hom_type(grade, false)?;
+        Ok((ty, TypedForm::Constant(Value::EAbTwHom(value.persist(self.model)?))))
+    }
+
     fn expr_eab_tw_cross(&mut self, name: Label, [a, b]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
         let (factors, product) = self.model.eab_tw_external(&name)?;
         let inputs = [self.expr(a)?, self.expr(b)?];
@@ -31454,6 +31548,8 @@ impl Checker<'_> {
                     Ok((self.model.eab_tw_type(grade, true)?, TypedForm::Constant(class)))
                 }
             }
+            ExprForm::EAbTwHomExternal(products, inputs) => self.expr_eab_tw_hom_external(products, *inputs),
+            ExprForm::EAbTwMonoidalMap(command, products) => self.expr_eab_tw_monoidal_map(command, *products),
             ExprForm::EAbTwCross(name, inputs) => self.expr_eab_tw_cross(name, *inputs),
             ExprForm::EAbTwTor(operation, spec, inputs) => self.expr_eab_tw_tor(operation, spec, inputs),
             ExprForm::EAbTwEmbed(spec, slot, input) => {

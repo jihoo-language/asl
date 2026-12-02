@@ -4863,6 +4863,24 @@ Given an augmented monomial base map `f`, declare `Source` from a jet `j` and `T
 
 In the example, the separate square-zero deformation of the two-term complexes with differentials $6+s$ and $9+t$ has cohomology $\mathbb Z/9$ in degrees one and two. Substituting both parameters by $t$ gives $\mathbb Z/3$ in both degrees, and the degree-one generator maps to twice the displayed target generator. For $2+s$ and $2+t$, both models have $\mathbb Z/4$ in degrees one and two, yet the degree-one generator specializes to the actual boundary $D(1-t)$ while the degree-two class of $1$ survives. [External monomial deformation example](examples/elementary-abelian-external-deformations.asl)
 
+### External products of signed DG morphisms
+
+`eabTwHomExternal[P,Q](f,g)` takes maps `f : EAbTwHom(K,KPrime,k,alpha)` and `g : EAbTwHom(L,LPrime,l,beta)`. The products `P` and `Q` must have the respective ordered declared factors `(K,L)` and `(KPrime,LPrime)`. The result is an `EAbTwHom` from `P` to `Q` of degree $k+\ell$, with the two characters inflated into the sorted union of their variable labels. The maps may have negative degree and may have a nonzero differential.
+
+In block $(i',j')\gets(i,j)$, let $s_i,s'_{i'}$ be the left shifts and $t'_{j'}$ the right target shift. ASL multiplies the entry cochains on their disjoint labeled axes with the sign of the axis shuffle and the factor $(-1)^{\ell s_i+(k+s_i-s'_{i'})t'_{j'}}$. These matrices satisfy the signed identities
+$$
+\begin{aligned}
+\partial(f\boxtimes g)&=\partial f\boxtimes g+(-1)^k f\boxtimes\partial g,\\
+(f'\boxtimes g')\circ(f\boxtimes g)
+ &=(-1)^{|g'||f|}(f'\circ f)\boxtimes(g'\circ g),\\
+(f\boxtimes g)(x\boxtimes y)&=(-1)^{\ell|x|}(fx\boxtimes gy).
+\end{aligned}
+$$
+Use `eabTwHomD`, `eabTwHomCompose`, `eabTwHomAct`, and `eabTwCross` to form the corresponding actual cochains. As with other matrix operations, contributions to one coordinate are accumulated before conversion to a signed integer coefficient.
+
+`eabTwHomBraid[P,Q]` requires `Q` to have the reverse ordered factors of `P`. It maps slot $(i,j)$ to $(j,i)$ with sign $(-1)^{s_i t_j}$. The braid is closed and the reverse braid is its verified inverse. On homogeneous maps the naturality identity is $c_{K',L'}\circ(f\boxtimes g)=(-1)^{k\ell}(g\boxtimes f)\circ c_{K,L}$. `eabTwHomAssociate[P,Q]` maps a declared product $(A\boxtimes B)\boxtimes C$ to the declared product $A\boxtimes(B\boxtimes C)$ by rebracketing the original slots. `eabTwHomAssociateInverse[Q,P]` is its inverse. The three factors must be the same declared objects in both products. The example composes these typed matrices around the pentagon and both hexagons. It also checks a nonzero odd interchange, interlaced variable labels, and a negative-degree rectangular tensor. [External DG morphisms example](examples/elementary-abelian-external-morphisms.asl)
+
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

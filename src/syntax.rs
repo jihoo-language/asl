@@ -1133,6 +1133,13 @@ pub(crate) enum EAbTwTorOp {
     Primitive,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwMonoidalMap {
+    Braid,
+    Associate,
+    AssociateInverse,
+}
+
 impl EAbTwTorOp {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -2114,6 +2121,8 @@ pub(crate) enum ExprForm {
     EAbBiTransgression(EAbBiTransgressionOp, Label, Box<ParsedExpr>),
     EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
     EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
+    EAbTwHomExternal(Box<[Label; 2]>, Box<[ParsedExpr; 2]>),
+    EAbTwMonoidalMap(EAbTwMonoidalMap, Box<[Label; 2]>),
     EAbTwCross(Label, Box<[ParsedExpr; 2]>),
     EAbTwTor(EAbTwTorOp, Box<EAbTwTorSpec>, Option<Box<[ParsedExpr; 2]>>),
     EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
@@ -28520,7 +28529,9 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
-                    ("eabTwHomId" | "eabTwHomEntry" | "eabTwHomGet" | "eabTwExtGen", Token::LBracket)
+                    ("eabTwHomId" | "eabTwHomEntry" | "eabTwHomGet" | "eabTwExtGen"
+                        | "eabTwHomExternal" | "eabTwHomBraid" | "eabTwHomAssociate"
+                        | "eabTwHomAssociateInverse", Token::LBracket)
                         | ("eabTwHomD" | "eabTwHomPrimitive" | "eabTwExtClass" | "eabTwExtRep"
                             | "eabTwHomCompose" | "eabTwExtCompose" | "eabTwHomAct" | "eabTwExtAct", Token::LParen)
                 ) {
@@ -31344,6 +31355,26 @@ impl<'src> Parser<'src> {
 
     fn eab_tw_hom_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
         let operation = match name {
+            "eabTwHomExternal" | "eabTwHomBraid" | "eabTwHomAssociate" | "eabTwHomAssociateInverse" => {
+                self.expect(Token::LBracket)?;
+                let source = self.label()?;
+                self.expect(Token::Comma)?;
+                let target = self.label()?;
+                self.expect(Token::RBracket)?;
+                let products = Box::new([source, target]);
+                if name == "eabTwHomExternal" {
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = 1 + inputs[0].depth.max(inputs[1].depth);
+                    return expr(span, ExprForm::EAbTwHomExternal(products, Box::new(inputs)), depth);
+                }
+                use EAbTwMonoidalMap::*;
+                let command = match name {
+                    "eabTwHomBraid" => Braid,
+                    "eabTwHomAssociate" => Associate,
+                    _ => AssociateInverse,
+                };
+                return expr(span, ExprForm::EAbTwMonoidalMap(command, products), 0);
+            }
             "eabTwHomId" => {
                 self.expect(Token::LBracket)?;
                 let name = self.label()?;

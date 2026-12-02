@@ -1,5 +1,6 @@
 //! The signed mapping complex of two named twisted complexes.
 
+pub(crate) mod external;
 pub(crate) mod fiber;
 pub(crate) mod morse;
 pub(crate) mod perturbation;
