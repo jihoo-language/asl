@@ -40,7 +40,7 @@ use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::morphisms::perturbation::{self, Perturbation};
 use crate::elementary_cochains::twisted_complex::morphisms::morse::Morse;
-use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
+use crate::elementary_cochains::twisted_complex::{self as twisted, external, filtration, morphisms};
 use morphisms::deformation::{hom as def_hom, Deformation};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
@@ -883,6 +883,7 @@ pub(crate) struct Model {
     types: Vec<TypeInfo>,
     finite_groups: HashMap<Rc<str>, Rc<rv_crossed::Group>>,
     eab_twists: HashMap<Rc<str>, Rc<twisted::Twist>>,
+    eab_tw_externals: HashMap<Rc<str>, ([Rc<str>; 2], Rc<external::Product>)>,
     eab_tw_perturbations: HashMap<Rc<str>, Rc<Perturbation>>,
     eab_tw_morses: HashMap<Rc<str>, Rc<Morse>>,
     eab_tw_fibers: HashMap<Rc<str>, Rc<fiber::Fiber>>,
@@ -1105,6 +1106,7 @@ impl Model {
             types: Vec::new(),
             finite_groups: HashMap::new(),
             eab_twists: HashMap::new(),
+            eab_tw_externals: HashMap::new(),
             eab_tw_perturbations: HashMap::new(),
             eab_tw_morses: HashMap::new(),
             eab_tw_fibers: HashMap::new(),
@@ -1936,6 +1938,24 @@ impl Model {
     pub(crate) fn eab_twist(&self, name: &Label) -> Result<Rc<twisted::Twist>> {
         self.eab_twists.get(name.text.as_str()).cloned().ok_or_else(|| {
             Error::new(name.span, format!("unknown twisted complex '{}'", name.text))
+        })
+    }
+
+    pub(crate) fn define_eab_tw_external(&mut self, name: Label, factors: [Label; 2]) -> Result<()> {
+        self.check_new_eab_twist(&name)?;
+        let [left, right] = [&factors[0], &factors[1]].map(|label| self.eab_twist(label));
+        let product = Rc::new(external::Product::build(self, left?, right?)
+            .map_err(|error| error.at(name.span))?);
+        self.allocate(1 + product.cells() + product.target().cells())?;
+        let name: Rc<str> = name.text.into();
+        self.eab_twists.insert(name.clone(), product.target().clone());
+        self.eab_tw_externals.insert(name, (factors.map(|factor| factor.text.into()), product));
+        Ok(())
+    }
+
+    pub(crate) fn eab_tw_external(&self, name: &Label) -> Result<([Rc<str>; 2], Rc<external::Product>)> {
+        self.eab_tw_externals.get(name.text.as_str()).cloned().ok_or_else(|| {
+            Error::new(name.span, format!("unknown external twisted complex '{}'", name.text))
         })
     }
 

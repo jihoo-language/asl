@@ -4839,6 +4839,20 @@ The type `EAbTwBaseMap(D,E)` records its two named bases. Use `eabTwBaseId[D]`, 
 
 Doubling `x` in the square-zero two-variable example gives cokernel `(Z/2)^2`. On the cubic truncation, composing `x ↦ x+y²` and then `y ↦ y+x²` adds the term `2x²y` to the image of `x`. The example checks the resulting jet coefficient and transports an exact cochain with a sign character. [Monomial base map example](examples/elementary-abelian-monomial-base-maps.asl)
 
+#### Signed external products and integral Künneth certificates
+
+`eabTwExternal T(K,L);` declares an ordinary twisted complex on the sorted union of the selected variable labels of `K` and `L`. The label lists must be disjoint and either list may be empty. The summands are ordered lexicographically by their factor slots `(i,j)` with `i` first. Their shifts add and their characters are inflated to the union. For a left entry $A_{ik}$ of intrinsic degree $d$, the entry from $(k,j)$ to $(i,j)$ is $(-1)^{d t_j} A_{ik}$, embedded on the left axes. The corresponding right entry from $(i,l)$ to $(i,j)$ is $(-1)^{s_i} B_{jl}$ on the right axes. The declaration checks the Maurer–Cartan equation and uses the ordinary 64-summand limit.
+
+`eabTwCross[T](x,y)` takes values in the two named factors in declaration order. Both operands may be cochains or both may be cohomology classes. The result is a native value for `T` in the sum of the degrees with the combined character. On cochain terms with powers `a`, `b` in slots `i`, `j`, the sign is $(-1)^{|a|t_j+\sum_{I_u>J_v}a_u b_v}$, where $t_j$ is the right shift and $I,J$ are the respective label lists. ASL verifies the signed Leibniz identity and projects products of cocycles into the target's integral Smith coordinates. The chain and Tor identities are checked in wide arithmetic, including cases where the two sides exceed the signed i128 coefficient range.
+
+`eabTwKunneth[T,n,zeta];` prints the target invariant factors and the actual images of tensor and Tor generators in degree `n`. The combined character `zeta` is read in sorted label order. Tensor pairs use degrees $p+q=n$, and Tor pairs use $p+q=n+1$. ASL checks an integral presentation with the source order relations and verifies in target Smith coordinates that the combined map is an isomorphism.
+
+`eabTwTorCycle[T,p,q,zeta,i,j]` and `eabTwTorClass[T,p,q,zeta,i,j]` give the signed Tor cycle and its class, using the same zero-based generator indices `i,j` as `eabTwGen` in the two factors. Both indices must select torsion generators. If the chosen cocycles are $a,b$ with orders $m,N$ and primitives $Dx=ma$, $Dy=Nb$, put $g=\gcd(m,N)$. The cycle is
+$$ z=(N/g)x\boxtimes b+(-1)^{p+1}(m/g)a\boxtimes y. $$
+`eabTwTorPrimitive[T,p,q,zeta,i,j]` returns $(-1)^{p-1}x\boxtimes y$. Its differential equals $gz$, and the class of $z$ has exact order $g$ in the tensor quotient. For coprime orders the selected cycle is a boundary. Each of these three expressions also accepts an optional `(x,y)` with supplied cochains of degrees $p-1,q-1$ whose differentials satisfy the indicated equations. Changing the primitives can add a tensor class, so this splitting depends on the choices.
+
+The rank-zero product for multiplications by six and ten has one order-two class in each of degrees one and two. A free summand in one factor lets a changed primitive move the Tor lift by a nonzero tensor class. The example also checks the shuffle sign on interlaced labels. [Signed external product example](examples/elementary-abelian-twisted-external.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

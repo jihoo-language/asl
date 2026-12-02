@@ -1119,6 +1119,30 @@ pub(crate) struct EAbTwSpec {
     pub(crate) twist: usize,
 }
 
+pub(crate) struct EAbTwTorSpec {
+    pub(crate) name: Label,
+    pub(crate) degrees: [usize; 2],
+    pub(crate) twist: usize,
+    pub(crate) indices: [usize; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EAbTwTorOp {
+    Cycle,
+    Class,
+    Primitive,
+}
+
+impl EAbTwTorOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cycle => "eabTwTorCycle",
+            Self::Class => "eabTwTorClass",
+            Self::Primitive => "eabTwTorPrimitive",
+        }
+    }
+}
+
 pub(crate) struct EAbTwPageSpec {
     pub(crate) name: Label,
     pub(crate) r: i128,
@@ -2090,6 +2114,8 @@ pub(crate) enum ExprForm {
     EAbBiTransgression(EAbBiTransgressionOp, Label, Box<ParsedExpr>),
     EAbTwGenerator(Box<EAbTwSpec>, usize, bool),
     EAbTwEmbed(Box<EAbTwSpec>, usize, Box<ParsedExpr>),
+    EAbTwCross(Label, Box<[ParsedExpr; 2]>),
+    EAbTwTor(EAbTwTorOp, Box<EAbTwTorSpec>, Option<Box<[ParsedExpr; 2]>>),
     EAbTwOperation(EAbTwOp, Box<ParsedExpr>),
     EAbTwHomId(Label),
     EAbDefId(Label),
@@ -2458,6 +2484,8 @@ pub(crate) enum StatementForm {
     EAbTwOctahedron(Box<TwistedOctahedronSpec>),
     EAbTwOctReport(Label),
     EAbTwDefine(Box<EAbTwDeclaration>),
+    EAbTwExternal(Label, [Label; 2]),
+    EAbTwKunneth(Box<EAbTwSpec>),
     EAbTwMorse(Label, Label, Vec<(usize, usize)>),
     EAbTwMorseData(Label),
     EAbTwFiber(Label, Box<ParsedExpr>),
@@ -16637,6 +16665,23 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwTopWitness(name, Box::new(self.paren_expr(0)?))
             }
+            Token::Word("eabTwExternal") => {
+                self.advance()?;
+                let name = self.label()?;
+                self.expect(Token::LParen)?;
+                let left = self.label()?;
+                self.expect(Token::Comma)?;
+                let right = self.label()?;
+                self.expect(Token::RParen)?;
+                StatementForm::EAbTwExternal(name, [left, right])
+            }
+            Token::Word("eabTwKunneth") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let spec = Box::new(self.eab_tw_spec()?);
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbTwKunneth(spec)
+            }
             Token::Word("eabTwisted") => {
                 self.advance()?;
                 StatementForm::EAbTwDefine(Box::new(self.eab_tw_definition()?))
@@ -28365,7 +28410,9 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
-                    ("eabTwGen" | "eabTwWitness" | "eabTwEmbed" | "eabTwComponent", Token::LBracket)
+                    ("eabTwGen" | "eabTwWitness" | "eabTwEmbed" | "eabTwComponent"
+                        | "eabTwCross" | "eabTwTorCycle" | "eabTwTorClass" | "eabTwTorPrimitive",
+                        Token::LBracket)
                         | ("eabTwD" | "eabTwClass" | "eabTwRep" | "eabTwPrimitive", Token::LParen)
                 ) {
                     return self.eab_tw_expression(&name.text, span, nest);
@@ -31376,6 +31423,39 @@ impl<'src> Parser<'src> {
 
     fn eab_tw_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
         let op = match name {
+            "eabTwCross" => {
+                self.expect(Token::LBracket)?;
+                let product = self.label()?;
+                self.expect(Token::RBracket)?;
+                let inputs = self.paren_pair(nest)?;
+                let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                return expr(span, ExprForm::EAbTwCross(product, Box::new(inputs)), depth);
+            }
+            "eabTwTorCycle" | "eabTwTorClass" | "eabTwTorPrimitive" => {
+                let op = match name {
+                    "eabTwTorCycle" => EAbTwTorOp::Cycle,
+                    "eabTwTorClass" => EAbTwTorOp::Class,
+                    _ => EAbTwTorOp::Primitive,
+                };
+                self.expect(Token::LBracket)?;
+                let name = self.label()?;
+                self.expect(Token::Comma)?;
+                let degrees = self.bidegree()?.into();
+                self.expect(Token::Comma)?;
+                let twist = self.number()?.0;
+                self.expect(Token::Comma)?;
+                let indices = self.bidegree()?.into();
+                self.expect(Token::RBracket)?;
+                let (inputs, depth) = if self.token() == Token::LParen {
+                    let inputs = self.paren_pair(nest)?;
+                    let depth = inputs[0].depth.max(inputs[1].depth) + 1;
+                    (Some(Box::new(inputs)), depth)
+                } else {
+                    (None, 0)
+                };
+                let spec = EAbTwTorSpec { name, degrees, twist, indices };
+                return expr(span, ExprForm::EAbTwTor(op, Box::new(spec), inputs), depth);
+            }
             "eabTwGen" | "eabTwWitness" | "eabTwEmbed" => {
                 self.expect(Token::LBracket)?;
                 let spec = Box::new(self.eab_tw_spec()?);

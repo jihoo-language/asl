@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+pub(crate) mod external;
 pub(crate) mod morphisms;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -14,6 +15,7 @@ use crate::integer_smith::Vector;
 use crate::model::{Model, MAX_SHOWN_BYTES};
 use crate::q_koszul::Indices;
 use crate::rv_poly::Monomial;
+use crate::rv_qp_quad::Wide;
 
 pub(crate) mod filtration;
 
@@ -94,8 +96,21 @@ impl Twist {
         Self::layout(indices, summands)?.with_entries(model, entries)
     }
 
-    pub(crate) fn with_entries(mut self, model: &mut Model, entries: Vec<Entry>) -> Result<Self> {
-        check_storage(self.cells + 8 * entries.len())?;
+    pub(crate) fn with_entries(self, model: &mut Model, entries: Vec<Entry>) -> Result<Self> {
+        self.with_entries_retained(model, entries, 0)
+    }
+
+    fn with_entries_retained(
+        mut self,
+        model: &mut Model,
+        entries: Vec<Entry>,
+        retained: usize,
+    ) -> Result<Self> {
+        let contents = entries
+            .iter()
+            .map(|entry| eab::cells(&entry.cochain))
+            .sum::<usize>();
+        check_storage(retained + self.cells + 8 * entries.len() + contents)?;
         if entries.len() > MAX_ENTRIES {
             return Err(Error::plain(format!(
                 "{NAME} allows at most {MAX_ENTRIES} entries"
@@ -113,7 +128,6 @@ impl Twist {
             validate_support(model, &entry.grade, &entry.cochain)?;
             let key = (entry.row, entry.column);
             self.cells += 8 + eab::cells(&entry.cochain);
-            check_storage(self.cells)?;
             if self.entries.insert(key, entry).is_some() {
                 return Err(Error::plain(format!(
                     "repeated twisted entry ({}, {})",
@@ -122,7 +136,7 @@ impl Twist {
             }
         }
         self.entries.retain(|_, entry| !entry.cochain.is_empty());
-        self.verify_curvature(model)?;
+        self.verify_curvature(model, retained)?;
         Ok(self)
     }
 
@@ -218,13 +232,13 @@ impl Twist {
         })
     }
 
-    fn verify_curvature(&self, model: &mut Model) -> Result<()> {
+    fn verify_curvature(&self, model: &mut Model, retained: usize) -> Result<()> {
         // Scan every upper-triangular position, even if the direct entry
         // is absent. Products through intermediate slots can still survive.
         let n = self.summands.len();
         for row in 0..n {
             for col in row + 1..n {
-                let mut sum = Sum::<10>::new(self.cells)?;
+                let mut sum = Sum::<10>::new(retained + self.cells)?;
                 model.spend(1 + col - row)?;
                 if let Some(entry) = self.entry(row, col) {
                     entry.grade.next()?;
@@ -280,6 +294,70 @@ impl Twist {
         input: &Cochain,
         retained: usize,
     ) -> Result<Cochain> {
+        let mut result = Cochain::default();
+        self.differential_rows(
+            model,
+            degree,
+            alpha,
+            input,
+            retained,
+            |model, row, output, kept| {
+                let support = output.finish(model)?;
+                if !support.is_empty() {
+                    *kept += 2 + eab::cells(&support);
+                    check_storage(*kept)?;
+                    result.slots.push((row, support));
+                }
+                Ok(())
+            },
+        )?;
+        Ok(result)
+    }
+
+    fn differential_matches_scaled(
+        &self,
+        model: &mut Model,
+        degree: usize,
+        alpha: usize,
+        input: &Cochain,
+        (expected, factor): (&Cochain, i128),
+        retained: usize,
+    ) -> Result<bool> {
+        let mut expected_rows = expected.slots.iter().peekable();
+        let mut matches = true;
+        self.differential_rows(
+            model,
+            degree,
+            alpha,
+            input,
+            retained + expected.cells(),
+            |model, row, mut output, _| {
+                if expected_rows.peek().is_some_and(|(slot, _)| *slot == row) {
+                    let (_, support) = expected_rows.next().expect("known row");
+                    for (powers, coefficient) in support.iter() {
+                        output.insert(
+                            model,
+                            powers.clone(),
+                            Wide::product(*coefficient, factor).negate(),
+                        )?;
+                    }
+                }
+                matches &= output.terms.is_empty();
+                Ok(())
+            },
+        )?;
+        Ok(matches && expected_rows.peek().is_none())
+    }
+
+    fn differential_rows(
+        &self,
+        model: &mut Model,
+        degree: usize,
+        alpha: usize,
+        input: &Cochain,
+        retained: usize,
+        mut consume: impl FnMut(&mut Model, usize, Sum<10>, &mut usize) -> Result<()>,
+    ) -> Result<()> {
         let next = degree.checked_add(1).ok_or_else(degree_error)?;
         self.check_twist(alpha)?;
         let mut retained = retained
@@ -300,7 +378,6 @@ impl Twist {
             last = Some(*slot);
         }
 
-        let mut result = Cochain::default();
         for row in 0..self.summands.len() {
             let mut output = Sum::<10>::new(retained)?;
             model.spend(1 + active.len())?;
@@ -327,14 +404,9 @@ impl Twist {
                     )?;
                 }
             }
-            let support = output.finish(model)?;
-            if !support.is_empty() {
-                retained += 2 + eab::cells(&support);
-                check_storage(retained)?;
-                result.slots.push((row, support));
-            }
+            consume(model, row, output, &mut retained)?;
         }
-        Ok(result)
+        Ok(())
     }
 }
 
@@ -579,9 +651,20 @@ impl Group {
         degree: usize,
         alpha: usize,
     ) -> Result<Self> {
+        Self::build_with_retained(model, complex, degree, alpha, 0)
+    }
+
+    pub(crate) fn build_with_retained(
+        model: &mut Model,
+        complex: Rc<Twist>,
+        degree: usize,
+        alpha: usize,
+        external: usize,
+    ) -> Result<Self> {
         complex.check_twist(alpha)?;
         let next_degree = degree.checked_add(1).ok_or_else(degree_error)?;
-        let mut retained = complex.cells();
+        let mut retained = external.saturating_add(complex.cells());
+        check_storage(retained)?;
         let current = Basis::build(model, &complex, degree, &mut retained, 21)?;
         let next = Basis::build(model, &complex, next_degree, &mut retained, 3)?;
         let previous = match degree.checked_sub(1) {
@@ -593,7 +676,7 @@ impl Group {
         let smith = TrackedHomology::build(
             model,
             [next.len(), current.len(), previous.len()],
-            basis_cells + complex.cells(),
+            external + basis_cells + complex.cells(),
             NAME,
             |model, side, index| {
                 let (source, target, q) = match side {
@@ -602,10 +685,16 @@ impl Group {
                 };
                 let (slot, powers) = source.term(index)?;
                 let input = Cochain::in_slot(slot, [(powers.clone(), 1)].into());
-                let image = complex.differential_retained(model, q, alpha, &input, basis_cells)?;
+                let image = complex.differential_retained(
+                    model,
+                    q,
+                    alpha,
+                    &input,
+                    external + basis_cells,
+                )?;
                 // Tracked Smith reduction tests every incoming column in
                 // the exact kernel of the outgoing differential.
-                target.coordinates(model, &image, basis_cells + complex.cells())
+                target.coordinates(model, &image, external + basis_cells + complex.cells())
             },
         )?;
         Ok(Self {
@@ -669,27 +758,51 @@ impl Group {
         self.current.coordinates(model, cochain, self.cells())
     }
 
-    pub(crate) fn cochain(&self, model: &mut Model, vector: &Vector) -> Result<Cochain> {
-        self.current
-            .cochain(model, vector, self.cells(), self.complex.indices.len())
+    pub(crate) fn project(&self, model: &mut Model, cycle: &Cochain) -> Result<Class> {
+        self.project_retained(model, cycle, 0)
     }
 
-    pub(crate) fn project(&self, model: &mut Model, cycle: &Cochain) -> Result<Class> {
-        let vector = self.coordinates(model, cycle)?;
-        self.smith.project(model, &vector)
+    fn project_retained(
+        &self,
+        model: &mut Model,
+        cycle: &Cochain,
+        retained: usize,
+    ) -> Result<Class> {
+        let vector = self
+            .current
+            .coordinates(model, cycle, self.cells() + retained)?;
+        self.smith
+            .project_retained(model, &vector, retained + cycle.cells())
     }
 
     pub(crate) fn representative(&self, model: &mut Model, class: &Class) -> Result<Cochain> {
-        let vector = self.smith.representative(model, class)?;
-        let cycle = self.cochain(model, &vector)?;
+        self.representative_retained(model, class, 0)
+    }
+
+    fn representative_retained(
+        &self,
+        model: &mut Model,
+        class: &Class,
+        retained: usize,
+    ) -> Result<Cochain> {
+        let cycle = {
+            let vector = self.smith.representative_retained(model, class, retained)?;
+            self.current.cochain(
+                model,
+                &vector,
+                self.cells() + retained,
+                self.complex.indices.len(),
+            )?
+        };
         let image = self.complex.differential_retained(
             model,
             self.degree,
             self.alpha,
             &cycle,
-            self.cells(),
+            self.cells() + retained,
         )?;
-        if image != Cochain::default() || self.project(model, &cycle)? != *class {
+        if image != Cochain::default() || self.project_retained(model, &cycle, retained)? != *class
+        {
             return Err(identity_error("representative"));
         }
         Ok(cycle)
@@ -726,27 +839,38 @@ impl Group {
     }
 
     pub(crate) fn witness(&self, model: &mut Model, index: usize) -> Result<Witness> {
+        self.witness_retained(model, index, 0)
+    }
+
+    fn witness_retained(
+        &self,
+        model: &mut Model,
+        index: usize,
+        retained: usize,
+    ) -> Result<Witness> {
         let class = self.generator(index)?;
         let torsion = index
             .checked_sub(self.free_rank())
             .ok_or_else(|| Error::plain(format!("{NAME} witness requires a torsion generator")))?;
         let order = self.smith.torsion_order(torsion)?;
-        let representative = self.representative(model, &class)?;
-        let retained = self.cells() + representative.cells();
+        let representative = self.representative_retained(model, &class, retained)?;
+        let retained = self.cells() + retained + representative.cells();
         let primitive = self.previous.cochain(
             model,
             self.smith.torsion_preimage(torsion)?,
             retained,
             self.complex.indices.len(),
         )?;
-        let image = self.complex.differential_retained(
-            model,
-            previous_degree(self.degree)?,
-            self.alpha,
-            &primitive,
-            retained,
-        )?;
-        if image != representative.scale(model, order)? || class == Class::default() {
+        if class == Class::default()
+            || !self.complex.differential_matches_scaled(
+                model,
+                previous_degree(self.degree)?,
+                self.alpha,
+                &primitive,
+                (&representative, order),
+                retained,
+            )?
+        {
             return Err(identity_error("torsion witness"));
         }
         Ok(Witness {

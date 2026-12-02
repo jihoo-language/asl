@@ -54,7 +54,7 @@ use crate::elementary_cochains::{self as eab, dickson};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use crate::elementary_cochains::sphere::bicone;
-use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
+use crate::elementary_cochains::twisted_complex::{self as twisted, external, filtration, morphisms};
 use morphisms::deformation::hom as def_hom;
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
@@ -1118,6 +1118,8 @@ enum TypedForm {
     EAbTwMorseTransfer(bool, Box<[Rc<morphisms::morse::Morse>]>, Box<[TypedExpr]>),
     EAbTwHomBinary(crate::syntax::EAbTwHomBinary, Box<[TypedExpr; 2]>),
     EAbTwTop(crate::syntax::EAbTwTopOp, filtration::Grade, Box<TypedExpr>),
+    EAbTwCross(Label, Box<[TypedExpr; 2]>),
+    EAbTwTor(crate::syntax::EAbTwTorOp, Box<crate::syntax::EAbTwTorSpec>, Option<Box<[TypedExpr; 2]>>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
@@ -2532,6 +2534,16 @@ impl Engine {
                 let Value::EAbH(value) = self.eval(&input)? else { unreachable!() };
                 let report = filtration.witness(&mut self.model, &grade, &value)?;
                 format!("eabTwTopWitness[{}] = {report}", name.text)
+            }
+            StatementForm::EAbTwExternal(name, factors) => {
+                self.model.define_eab_tw_external(name, factors)?;
+                return Ok(None);
+            }
+            StatementForm::EAbTwKunneth(spec) => {
+                let (_, product) = self.model.eab_tw_external(&spec.name)?;
+                let twists = product.axes().split(spec.twist)?;
+                let report = external::kunneth::compute(&mut self.model, &product, spec.degree, twists)?.report()?;
+                format!("eabTwKunneth[{}, {}, {}] = {report}", spec.name.text, spec.degree, spec.twist)
             }
             StatementForm::EAbTwDefine(definition) => {
                 self.define_eab_twist(*definition)?;
@@ -16315,6 +16327,61 @@ impl Engine {
         }
     }
 
+    fn eval_eab_tw_cross(&mut self, name: &Label, inputs: &[TypedExpr; 2]) -> Result<Value> {
+        let (_, product) = self.model.eab_tw_external(name)?;
+        let grades = inputs.each_ref().map(|input| match self.model.kind(input.ty) {
+            Kind::EAbTwCochain(grade) | Kind::EAbTwH(grade) => grade.clone(),
+            _ => unreachable!(),
+        });
+        let [left, right] = &grades;
+        let a = self.eval(&inputs[0])?;
+        let b = self.eval(&inputs[1])?;
+        match (a, b) {
+            (Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
+                let cross = product.cross(
+                    &mut self.model, (left.degree, left.twist, &a), (right.degree, right.twist, &b),
+                )?;
+                Ok(Value::EAbTwCochain(cross.persist(&mut self.model)?))
+            }
+            (Value::EAbTwH(a), Value::EAbTwH(b)) => {
+                let (degree, twist) = product.grade([left.degree, right.degree], [left.twist, right.twist])?;
+                let grade = self.model.eab_tw_grade(name, degree, twist)?;
+                let left = self.model.eab_tw_group(left)?;
+                let right = self.model.eab_tw_group(right)?;
+                let target = self.model.eab_tw_group(&grade)?;
+                let cross = product.cross_classes(&mut self.model, (&left, &a), (&right, &b), &target)?;
+                Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, cross)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_tw_tor(
+        &mut self,
+        operation: crate::syntax::EAbTwTorOp,
+        spec: &crate::syntax::EAbTwTorSpec,
+        inputs: Option<&[TypedExpr; 2]>,
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwTorOp::{Class, Cycle, Primitive};
+        let (_, product) = self.model.eab_tw_external(&spec.name)?;
+        let twists = product.axes().split(spec.twist)?;
+        let address = external::kunneth::Address { degrees: spec.degrees, indices: spec.indices };
+        let cochains = if let Some([x, y]) = inputs {
+            let Value::EAbTwCochain(x) = self.eval(x)? else { unreachable!() };
+            let Value::EAbTwCochain(y) = self.eval(y)? else { unreachable!() };
+            [Some(x), Some(y)]
+        } else {
+            [None, None]
+        };
+        let lift = external::kunneth::tor(&mut self.model, &product, address, twists,
+            cochains.each_ref().map(Option::as_deref))?;
+        match operation {
+            Cycle => Ok(Value::EAbTwCochain(lift.cycle.persist(&mut self.model)?)),
+            Class => Ok(Value::EAbTwH(eab::cohomology::persist(&mut self.model, lift.class)?)),
+            Primitive => Ok(Value::EAbTwCochain(lift.primitive.persist(&mut self.model)?)),
+        }
+    }
+
     fn eval_eab_tw(
         &mut self,
         operation: crate::syntax::EAbTwOp,
@@ -22042,6 +22109,8 @@ impl Engine {
             TypedForm::EAbTwTop(operation, grade, input) => self.eval_eab_tw_top(*operation, grade, input),
             TypedForm::EAbTwFiberGauge(fibers, input) => self.eval_eab_tw_fiber_gauge(fibers, input),
             TypedForm::EAbTwOperation(operation, grade, input) => self.eval_eab_tw(*operation, grade, input),
+            TypedForm::EAbTwCross(name, inputs) => self.eval_eab_tw_cross(name, inputs),
+            TypedForm::EAbTwTor(operation, spec, inputs) => self.eval_eab_tw_tor(*operation, spec, inputs.as_deref()),
             TypedForm::EAbTwHomEntry(grade, [row, column], input) => {
                 let Value::EAbCochain(value) = self.eval(input)? else { unreachable!() };
                 let (source, target) = self.model.eab_tw_hom_objects(grade);
@@ -24266,7 +24335,8 @@ macro_rules! dickson_expression {
 
 macro_rules! eab_tw_expression {
     () => {
-        ExprForm::EAbTwGenerator(..)
+        ExprForm::EAbTwCross(..) | ExprForm::EAbTwTor(..)
+            | ExprForm::EAbTwGenerator(..)
             | ExprForm::EAbTwEmbed(..)
             | ExprForm::EAbTwOperation(..)
             | ExprForm::EAbTwDefTransfer(..)
@@ -31186,6 +31256,55 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwFiberGauge(Box::new([source, target]), Box::new(input))))
     }
 
+    fn expr_eab_tw_cross(&mut self, name: Label, [a, b]: [ParsedExpr; 2]) -> Result<(TypeId, TypedForm)> {
+        let (factors, product) = self.model.eab_tw_external(&name)?;
+        let inputs = [self.expr(a)?, self.expr(b)?];
+        let (grades, classes) = match inputs.each_ref().map(|input| self.model.kind(input.ty)) {
+            [Kind::EAbTwCochain(a), Kind::EAbTwCochain(b)] => ([a, b], false),
+            [Kind::EAbTwH(a), Kind::EAbTwH(b)] => ([a, b], true),
+            _ => return Err(Error::new(name.span, "eabTwCross requires two twisted cochains or two twisted classes")),
+        };
+        for ((grade, factor), input) in grades.iter().zip(factors).zip(&inputs) {
+            if grade.name != factor {
+                return Err(Error::new(input.span, format!("eabTwCross expected factor '{factor}', found '{}'", grade.name)));
+            }
+        }
+        let (degree, twist) = product.grade(
+            grades.map(|grade| grade.degree), grades.map(|grade| grade.twist),
+        ).map_err(|error| error.at(name.span))?;
+        let grade = self.model.eab_tw_grade(&name, degree, twist)?;
+        let ty = self.model.eab_tw_type(grade, classes)?;
+        Ok((ty, TypedForm::EAbTwCross(name, Box::new(inputs))))
+    }
+
+    fn expr_eab_tw_tor(
+        &mut self,
+        operation: crate::syntax::EAbTwTorOp,
+        spec: Box<crate::syntax::EAbTwTorSpec>,
+        inputs: Option<Box<[ParsedExpr; 2]>>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwTorOp::{Class, Primitive};
+        let (factors, product) = self.model.eab_tw_external(&spec.name)?;
+        let [alpha, beta] = product.axes().split(spec.twist).map_err(|error| error.at(spec.name.span))?;
+        let address = external::kunneth::Address { degrees: spec.degrees, indices: spec.indices };
+        let degree = address.tor_degree().map_err(|error| error.at(spec.name.span))?;
+        let inputs = if let Some(inputs) = inputs {
+            let [a, b] = *inputs;
+            let inputs = Box::new([self.expr(a)?, self.expr(b)?]);
+            for (((name, degree), twist), input) in factors.into_iter().zip(spec.degrees).zip([alpha, beta]).zip(inputs.iter()) {
+                let expected = self.model.eab_tw_type(twisted::Grade { name, degree: degree - 1, twist }, false)?;
+                self.require_type(expected, input, operation.name())?;
+            }
+            Some(inputs)
+        } else {
+            None
+        };
+        let degree = if matches!(operation, Primitive) { degree - 1 } else { degree };
+        let grade = self.model.eab_tw_grade(&spec.name, degree, spec.twist)?;
+        let ty = self.model.eab_tw_type(grade, matches!(operation, Class))?;
+        Ok((ty, TypedForm::EAbTwTor(operation, spec, inputs)))
+    }
+
     fn expr_eab_tw(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwOp::{Class, Component, Differential, Embed, Negate, Primitive, Representative};
         match expr {
@@ -31247,6 +31366,8 @@ impl Checker<'_> {
                     Ok((self.model.eab_tw_type(grade, true)?, TypedForm::Constant(class)))
                 }
             }
+            ExprForm::EAbTwCross(name, inputs) => self.expr_eab_tw_cross(name, *inputs),
+            ExprForm::EAbTwTor(operation, spec, inputs) => self.expr_eab_tw_tor(operation, spec, inputs),
             ExprForm::EAbTwEmbed(spec, slot, input) => {
                 let grade = self.model.eab_tw_grade(&spec.name, spec.degree, spec.twist)?;
                 let complex = self.model.eab_tw_for(&grade);
