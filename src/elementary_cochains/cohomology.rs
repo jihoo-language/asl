@@ -216,7 +216,12 @@ pub(crate) fn persist(model: &mut Model, class: Class) -> Result<Rc<Class>> {
 
 pub(crate) fn compare(model: &mut Model, left: &Class, right: &Class) -> Result<Ordering> {
     model.spend(class_cells(left).min(class_cells(right)))?;
-    Ok(left.cmp(right))
+    // Native enumeration treats torsion support as a binary mask with Smith
+    // index zero as the low bit. Use the same order in maps and product values.
+    Ok(left
+        .free
+        .cmp(&right.free)
+        .then_with(|| left.torsion.iter().rev().cmp(right.torsion.iter().rev())))
 }
 
 pub(crate) fn add(model: &mut Model, left: &Class, right: &Class) -> Result<Class> {

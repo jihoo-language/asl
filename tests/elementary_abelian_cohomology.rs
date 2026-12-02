@@ -122,3 +122,44 @@ fn class_and_representative_operators_accept_the_full_syntax_depth() {
     );
     assert!(diagnostic(interpret(&nested(65))).contains("syntax nesting exceeds 64 levels"));
 }
+
+#[test]
+fn finite_cohomology_lookup_uses_all_torsion_supports_in_compound_types() {
+    for (rank, labels) in [(2, "[1,4]"), (3, "[0,3,8]")] {
+        let ty = format!("EAbH({labels},2,0)");
+        let mut source = format!("let z = zero[{ty}];\n");
+        for index in 0..rank {
+            source.push_str(&format!("let g{index} = eabHGen[{labels},2,0,{index}];\n"));
+        }
+        source.push_str(&format!(
+            r"
+            let id = \x : {ty} => x;
+            let shift = \x : {ty} => add(x,g0);
+            let twice = \x : {ty} => shift(shift(x));
+            assert twice == id;
+            let project = \x : {ty} * S => fst(x);
+            let constant = \x : {ty} => \u : One => x;
+            let unpack = \f : One -> {ty} => f(One.pt);
+            betti One -> {ty};
+            "
+        ));
+        let count = 1 << rank;
+        for mask in 0..count {
+            let support = (0..rank)
+                .filter(|index| (mask & (1 << index)) != 0)
+                .fold("z".to_owned(), |sum, index| format!("add({sum},g{index})"));
+            source.push_str(&format!(
+                r"
+                let x{mask} = {support};
+                assert id(x{mask}) == x{mask};
+                assert shift(x{mask}) == add(x{mask},g0);
+                assert project((x{mask},S.lo)) == x{mask};
+                assert project((x{mask},S.hi)) == x{mask};
+                assert unpack(constant(x{mask})) == x{mask};
+                "
+            ));
+        }
+        let report = stdout(interpret(&source));
+        assert!(report.ends_with(&format!(" = [{count}]\n")), "{report}");
+    }
+}
