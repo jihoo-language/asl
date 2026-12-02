@@ -12,6 +12,8 @@ use super::{detector, Deformation, Grade as JetGrade};
 use crate::error::{Error, Result};
 use crate::model::Model;
 
+pub(crate) mod gauges;
+
 type Matrix<'a> = (Hom<'a>, &'a Cochain);
 type Objects<'a> = (&'a Twist, &'a Twist);
 
@@ -65,7 +67,7 @@ pub(crate) fn map_grade(
 pub(crate) struct Transfer {
     source: Rc<Twist>,
     source_grade: JetGrade,
-    reduced: Deformation,
+    reduced: Rc<Deformation>,
     inclusion: Vec<Rc<Cochain>>,
     projection: Vec<Rc<Cochain>>,
     homotopy: Vec<Rc<Cochain>>,
@@ -82,6 +84,15 @@ impl Transfer {
         contraction: &Contraction<'_>,
         jet: &Deformation,
     ) -> Result<Self> {
+        Self::build_with_retained(model, contraction, jet, 0)
+    }
+
+    fn build_with_retained(
+        model: &mut Model,
+        contraction: &Contraction<'_>,
+        jet: &Deformation,
+        other_cells: usize,
+    ) -> Result<Self> {
         let input = jet.grade();
         let output = target_grade(contraction, input)?;
         let original = contraction.source();
@@ -93,7 +104,7 @@ impl Transfer {
         }
         let [i0, p0, h0] = contraction.maps();
         let map_cells = i0.1.cells() + p0.1.cells() + h0.1.cells();
-        let fixed = jet.cells + reduced.cells() + 2 * map_cells + 6 * (input.order + 1);
+        let fixed = other_cells + jet.cells + reduced.cells() + 2 * map_cells + 6 * (input.order + 1);
         let identity_bound = 1 + (7 + original.indices().len()) * original.summands().len();
         check_storage(fixed + identity_bound)?;
         verify_contraction(model, original, reduced, [i0, p0, h0])?;
@@ -267,7 +278,7 @@ impl Transfer {
         Ok(Self {
             source: original.clone(),
             source_grade: input.clone(),
-            reduced,
+            reduced: Rc::new(reduced),
             inclusion,
             projection,
             homotopy,
@@ -284,14 +295,13 @@ impl Transfer {
     }
 
     pub(crate) fn into_jet(self, model: &mut Model) -> Result<Rc<Deformation>> {
-        model.allocate(
-            self.reduced
-                .coefficients()
-                .iter()
-                .map(|value| value.cells())
-                .sum(),
-        )?;
-        self.reduced.persist(model)
+        self.persisted_reduced(model)
+    }
+
+    fn persisted_reduced(&self, model: &mut Model) -> Result<Rc<Deformation>> {
+        model.allocate(4 + self.reduced.coefficients().len()
+            + self.reduced.coefficients().iter().map(|value| value.cells()).sum::<usize>())?;
+        Ok(self.reduced.clone())
     }
 
     pub(crate) fn map(&self, arrow: Arrow, index: usize) -> Result<(Grade, &Rc<Cochain>)> {
@@ -379,21 +389,21 @@ fn matrix_kind(matrix: &Cochain) -> &str {
     }
 }
 
-struct Family<'a> {
+struct Family<'a, 'b> {
     objects: Objects<'a>,
     grade: Grade,
     character: usize,
     first: usize,
-    values: &'a [Rc<Cochain>],
+    values: &'b [Rc<Cochain>],
 }
 
-impl<'a> Family<'a> {
+impl<'a, 'b> Family<'a, 'b> {
     fn new(
         objects: Objects<'a>,
         grade: Grade,
         character: usize,
         first: usize,
-        values: &'a [Rc<Cochain>],
+        values: &'b [Rc<Cochain>],
     ) -> Self {
         Self {
             objects,
@@ -404,10 +414,10 @@ impl<'a> Family<'a> {
         }
     }
 
-    fn jet(jet: &'a Deformation) -> Self {
+    fn jet(jet: &'a Deformation) -> Family<'a, 'a> {
         let object = jet.object().as_ref();
         let grade = jet.grade();
-        Self::new(
+        Family::new(
             (object, object),
             grade.hom_grade(0, 1),
             grade.character,
@@ -423,7 +433,7 @@ impl<'a> Family<'a> {
         }
     }
 
-    fn term(&self, index: usize) -> Option<(Grade, &'a Cochain)> {
+    fn term(&self, index: usize) -> Option<(Grade, &'b Cochain)> {
         let value = self.values.get(index.checked_sub(self.first)?)?;
         Some((self.grade(index), value))
     }
@@ -440,8 +450,8 @@ fn convolve(
     model: &mut Model,
     sum: &mut Accumulators,
     output: Hom<'_>,
-    first: &Family<'_>,
-    then: &Family<'_>,
+    first: &Family<'_, '_>,
+    then: &Family<'_, '_>,
     index: usize,
     negative: bool,
 ) -> Result<()> {
@@ -467,7 +477,7 @@ fn convolve(
 
 fn transfer_term(
     model: &mut Model,
-    a: &Family<'_>,
+    a: &Family<'_, '_>,
     u: &[Rc<Cochain>],
     input: &JetGrade,
     output: Hom<'_>,
@@ -508,11 +518,11 @@ fn project_endomorphism(
 
 fn verify_perturbed(
     model: &mut Model,
-    a: &Family<'_>,
-    e: &Family<'_>,
-    i: &Family<'_>,
-    p: &Family<'_>,
-    h: &Family<'_>,
+    a: &Family<'_, '_>,
+    e: &Family<'_, '_>,
+    i: &Family<'_, '_>,
+    p: &Family<'_, '_>,
+    h: &Family<'_, '_>,
     order: usize,
     retained: usize,
 ) -> Result<()> {
@@ -543,9 +553,9 @@ fn verify_perturbed(
 
 fn verify_chain_map(
     model: &mut Model,
-    map: &Family<'_>,
-    source: &Family<'_>,
-    target: &Family<'_>,
+    map: &Family<'_, '_>,
+    source: &Family<'_, '_>,
+    target: &Family<'_, '_>,
     index: usize,
     retained: usize,
     law: &str,
@@ -565,8 +575,8 @@ fn verify_chain_map(
 
 fn verify_zero_product(
     model: &mut Model,
-    first: &Family<'_>,
-    then: &Family<'_>,
+    first: &Family<'_, '_>,
+    then: &Family<'_, '_>,
     index: usize,
     retained: usize,
     law: &str,

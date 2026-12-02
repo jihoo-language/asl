@@ -1121,6 +1121,7 @@ enum TypedForm {
     EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
+    EAbTwGaugeTransport(crate::syntax::EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[TypedExpr]>),
     EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
     EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
@@ -2533,6 +2534,20 @@ impl Engine {
                 target_grade(&contraction.contraction(), &grade).map_err(|error| error.at(name.span))?;
                 let value = self.eval_deformation_transfer(&name, &input)?;
                 format!("{COMMAND} = {}", value.report())
+            }
+            StatementForm::EAbTwGaugeTransportWitness(op, name, inputs) => {
+                use crate::syntax::EAbTwGaugeTransportOp::*;
+                use morphisms::deformation::transfer::gauges::RelativeDecision;
+                let (_, inputs) = self.checker().typed_eab_tw_gauge_transport(op, name.as_ref(), None, inputs)?;
+                let report = match self.eval_eab_tw_gauge_transport_homotopy(op, name.as_ref(), &inputs)? {
+                    RelativeDecision::Homotopy(value) => value.report(&mut self.model)?,
+                    RelativeDecision::Obstruction(value) => value.report(&mut self.model)?,
+                };
+                let command = match op {
+                    Homotopy => "eabTwGaugeHomotopy",
+                    _ => op.name(),
+                };
+                format!("{command}Witness = {report}")
             }
             StatementForm::EAbTwGaugeWitness(inputs) => {
                 use morphisms::gauge::{self, Decision};
@@ -15316,6 +15331,70 @@ impl Engine {
         Ok(gauge)
     }
 
+    fn eval_eab_tw_gauge_transport_homotopy(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, inputs: &[TypedExpr],
+    ) -> Result<morphisms::deformation::transfer::gauges::RelativeDecision> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::gauges::{self, RelativeDecision};
+        if matches!(op, Homotopy | Homotopic) {
+            let first = self.eval_formal_gauge(&inputs[0])?;
+            let second = self.eval_formal_gauge(&inputs[1])?;
+            return gauges::relative(&mut self.model, &first, &second);
+        }
+        let contraction = self.model.eab_tw_contraction(name.expect("typed contraction name"))?;
+        let contraction = contraction.contraction();
+        let value = match op {
+            Composition => {
+                let first = self.eval_formal_gauge(&inputs[0])?;
+                let then = self.eval_formal_gauge(&inputs[1])?;
+                gauges::composition(&mut self.model, &contraction, &first, &then)?
+            }
+            TransferLift => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let gauge = self.eval_formal_gauge(&inputs[2])?;
+                gauges::transfer_lift(&mut self.model, &contraction, &source, &target, &gauge)?
+            }
+            LiftTransfer => {
+                let gauge = self.eval_formal_gauge(&inputs[0])?;
+                gauges::lift_transfer(&mut self.model, &contraction, &gauge)?
+            }
+            _ => unreachable!(),
+        };
+        Ok(RelativeDecision::Homotopy(value))
+    }
+
+    fn eval_eab_tw_gauge_transport(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, index: Option<usize>, inputs: &[TypedExpr],
+    ) -> Result<Value> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::gauges::{self, RelativeDecision};
+        if matches!(op, Transfer | Lift) {
+            let contraction = self.model.eab_tw_contraction(name.expect("typed contraction name"))?;
+            let contraction = contraction.contraction();
+            let value = if matches!(op, Transfer) {
+                let gauge = self.eval_formal_gauge(&inputs[0])?;
+                gauges::transfer(&mut self.model, &contraction, &gauge)?
+            } else {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let gauge = self.eval_formal_gauge(&inputs[2])?;
+                gauges::lift(&mut self.model, &contraction, source, target, &gauge)?
+            };
+            return Ok(Value::EAbTwGauge(value.persist(&mut self.model)?));
+        }
+        let decision = self.eval_eab_tw_gauge_transport_homotopy(op, name, inputs)?;
+        if matches!(op, Homotopic) {
+            return Ok(Value::Point(usize::from(matches!(decision, RelativeDecision::Homotopy(_)))));
+        }
+        match decision {
+            RelativeDecision::Homotopy(value) => {
+                Ok(Value::EAbTwHom(value.coefficient(&mut self.model, index.expect("typed homotopy coefficient"))?))
+            }
+            RelativeDecision::Obstruction(_) => Err(Error::plain("formal gauges have no relative homotopy")),
+        }
+    }
+
     fn eval_eab_tw_gauge(&mut self, op: crate::syntax::EAbTwGaugeOp, inputs: &[TypedExpr]) -> Result<Value> {
         use crate::syntax::EAbTwGaugeOp::*;
         use morphisms::gauge::{self, Decision, Gauge};
@@ -21636,6 +21715,7 @@ impl Engine {
                 let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
                 Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
             }
+            TypedForm::EAbTwGaugeTransport(op, name, index, inputs) => self.eval_eab_tw_gauge_transport(*op, name.as_ref(), *index, inputs),
             TypedForm::EAbTwGauge(op, inputs) => self.eval_eab_tw_gauge(*op, inputs),
             TypedForm::EAbTwDef(grade, inputs) => {
                 let complex = self.model.eab_tw_def_object(grade);
@@ -23808,6 +23888,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwEmbed(..)
             | ExprForm::EAbTwOperation(..)
             | ExprForm::EAbTwDefTransfer(..)
+            | ExprForm::EAbTwGaugeTransport(..)
             | ExprForm::EAbTwGauge(..)
             | ExprForm::EAbTwDef(..)
             | ExprForm::EAbTwDefUnary(..)
@@ -30174,6 +30255,53 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwDefTransfer(op, name, Box::new(input), next_coefficient)))
     }
 
+    fn typed_eab_tw_gauge_transport(
+        &mut self, op: crate::syntax::EAbTwGaugeTransportOp, name: Option<&Label>, index: Option<usize>, inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, Box<[TypedExpr]>)> {
+        use crate::syntax::EAbTwGaugeTransportOp::*;
+        use morphisms::deformation::transfer::{gauges::homotopy_grade, target_grade};
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input)).collect::<Result<Vec<_>>>()?;
+        let first = &inputs[0];
+        let command = op.name();
+        let source = if op.takes_jets() {
+            let Kind::EAbTwDef(source) = self.model.kind(first.ty) else {
+                return Err(self.invalid_operand(first, command, "an EAbTwDef jet"));
+            };
+            self.require_type(first.ty, &inputs[1], command)?;
+            source.clone()
+        } else {
+            let Kind::EAbTwGauge(source) = self.model.kind(first.ty) else {
+                return Err(self.invalid_operand(first, command, "an EAbTwGauge"));
+            };
+            if inputs.len() == 2 {
+                self.require_type(first.ty, &inputs[1], command)?;
+            }
+            source.clone()
+        };
+        let reduced = if let Some(name) = name {
+            let contract = self.model.eab_tw_contraction(name)?;
+            let reduced = target_grade(&contract.contraction(), &source).map_err(|error| error.at(name.span))?;
+            if op.takes_jets() {
+                let gauge_type = self.model.eab_tw_gauge_type(reduced.clone())?;
+                self.require_type(gauge_type, &inputs[2], command)?;
+            }
+            reduced
+        } else {
+            source.clone()
+        };
+        let ty = match op {
+            Transfer => self.model.eab_tw_gauge_type(reduced)?,
+            Lift => self.model.eab_tw_gauge_type(source)?,
+            Homotopic => self.model.named("S").expect("built-in truth type"),
+            _ => {
+                let grade = if matches!(op, Composition | TransferLift) { &reduced } else { &source };
+                let grade = homotopy_grade(grade, index.unwrap_or(0)).map_err(|error| error.at(first.span))?;
+                self.model.eab_tw_hom_type(grade, false)?
+            }
+        };
+        Ok((ty, inputs.into_boxed_slice()))
+    }
+
     fn expr_eab_tw_gauge(
         &mut self,
         op: crate::syntax::EAbTwGaugeOp,
@@ -30456,6 +30584,10 @@ impl Checker<'_> {
             }
             ExprForm::EAbTwTop(operation, filter, input) => {
                 self.expr_eab_tw_top(operation, filter, *input)
+            }
+            ExprForm::EAbTwGaugeTransport(op, name, index, inputs) => {
+                let (ty, inputs) = self.typed_eab_tw_gauge_transport(op, name.as_ref(), index, inputs)?;
+                Ok((ty, TypedForm::EAbTwGaugeTransport(op, name, index, inputs)))
             }
             ExprForm::EAbTwGauge(op, inputs) => self.expr_eab_tw_gauge(op, inputs),
             ExprForm::EAbTwDef(object, character, inputs) => {

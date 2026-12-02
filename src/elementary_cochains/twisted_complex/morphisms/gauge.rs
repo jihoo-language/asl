@@ -21,7 +21,7 @@ fn error(detail: &str) -> Error {
     Error::plain(format!("formal gauge {detail}"))
 }
 
-fn require_grade(source: &Deformation, target: &Deformation) -> Result<()> {
+pub(super) fn require_grade(source: &Deformation, target: &Deformation) -> Result<()> {
     if source.grade() != target.grade() || !Rc::ptr_eq(source.object(), target.object()) {
         return Err(error(
             "requires jets of the same declared object, character, and order",
@@ -40,7 +40,7 @@ pub(crate) fn jets_equal(
         && (std::ptr::eq(left, right) || left.compare(model, right)?.is_eq()))
 }
 
-fn polynomial_cells(coefficients: &[Rc<Cochain>]) -> usize {
+pub(super) fn polynomial_cells(coefficients: &[Rc<Cochain>]) -> usize {
     coefficients.len()
         + coefficients
             .iter()
@@ -75,12 +75,23 @@ impl Gauge {
         target: Rc<Deformation>,
         coefficients: Vec<Rc<Cochain>>,
     ) -> Result<Self> {
+        Self::new_with_retained(model, source, target, coefficients, 0)
+    }
+
+    pub(super) fn new_with_retained(
+        model: &mut Model,
+        source: Rc<Deformation>,
+        target: Rc<Deformation>,
+        coefficients: Vec<Rc<Cochain>>,
+        retained: usize,
+    ) -> Result<Self> {
         let differential = Differential::new(&source, &target, 0)?;
-        differential.verify(
+        differential.verify_with_retained(
             model,
             &coefficients,
             source.coefficients(),
             target.coefficients(),
+            retained,
         )?;
         Ok(Self {
             source,
@@ -189,9 +200,13 @@ impl Gauge {
     }
 
     pub(crate) fn inverse(&self, model: &mut Model) -> Result<Self> {
+        self.inverse_with_retained(model, 0)
+    }
+
+    pub(super) fn inverse_with_retained(&self, model: &mut Model, other_cells: usize) -> Result<Self> {
         let (grade, object) = (self.grade(), self.source.object());
         let mut coefficients: Vec<Rc<Cochain>> = Vec::with_capacity(grade.order);
-        let retained = object.cells()
+        let retained = other_cells + object.cells()
             + polynomial_cells(self.source.coefficients())
             + polynomial_cells(self.target.coefficients())
             + polynomial_cells(&self.coefficients);
@@ -230,11 +245,12 @@ impl Gauge {
                 }
             }
         }
-        Self::new(
+        Self::new_with_retained(
             model,
             self.target.clone(),
             self.source.clone(),
             coefficients,
+            other_cells,
         )
     }
 
@@ -306,7 +322,7 @@ fn product_coefficient(
 }
 
 #[derive(Clone, Copy)]
-struct Differential<'a> {
+pub(super) struct Differential<'a> {
     source: &'a Deformation,
     target: &'a Deformation,
     degree: i128,
@@ -314,7 +330,7 @@ struct Differential<'a> {
 }
 
 impl<'a> Differential<'a> {
-    fn new(source: &'a Deformation, target: &'a Deformation, degree: i128) -> Result<Self> {
+    pub(super) fn new(source: &'a Deformation, target: &'a Deformation, degree: i128) -> Result<Self> {
         require_grade(source, target)?;
         let output_degree = degree
             .checked_add(1)
@@ -346,7 +362,7 @@ impl<'a> Differential<'a> {
     }
 
     // The (m,s) block of D_B W - (-1)^degree W D_A.
-    fn block(
+    pub(super) fn block(
         self,
         model: &mut Model,
         sums: &mut Accumulators,
@@ -391,11 +407,22 @@ impl<'a> Differential<'a> {
         positive: &[Rc<Cochain>],
         negative: &[Rc<Cochain>],
     ) -> Result<()> {
+        self.verify_with_retained(model, coefficients, positive, negative, 0)
+    }
+
+    pub(super) fn verify_with_retained(
+        self,
+        model: &mut Model,
+        coefficients: &[Rc<Cochain>],
+        positive: &[Rc<Cochain>],
+        negative: &[Rc<Cochain>],
+        other_cells: usize,
+    ) -> Result<()> {
         let order = self.grade().order;
         if coefficients.len() != order || positive.len() != order || negative.len() != order {
             return Err(error("order and coefficient count disagree"));
         }
-        let retained = self.cells()
+        let retained = other_cells + self.cells()
             + polynomial_cells(coefficients)
             + polynomial_cells(positive)
             + polynomial_cells(negative);

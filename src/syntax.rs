@@ -1604,6 +1604,43 @@ pub(crate) struct TwistedOctahedronSpec {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum EAbTwGaugeTransportOp {
+    Transfer,
+    Lift,
+    Composition,
+    TransferLift,
+    LiftTransfer,
+    Homotopy,
+    Homotopic,
+}
+
+impl EAbTwGaugeTransportOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Transfer => "eabTwGaugeTransfer",
+            Self::Lift => "eabTwGaugeLift",
+            Self::Composition => "eabTwGaugeTransferComposition",
+            Self::TransferLift => "eabTwGaugeTransferLift",
+            Self::LiftTransfer => "eabTwGaugeLiftTransfer",
+            Self::Homotopy => "eabTwGaugeHomotopyCoeff",
+            Self::Homotopic => "eabTwGaugeHomotopic",
+        }
+    }
+
+    fn has_contraction(self) -> bool {
+        !matches!(self, Self::Homotopy | Self::Homotopic)
+    }
+
+    pub(crate) fn takes_jets(self) -> bool {
+        matches!(self, Self::Lift | Self::TransferLift)
+    }
+
+    fn has_coefficient(self) -> bool {
+        matches!(self, Self::Composition | Self::TransferLift | Self::LiftTransfer | Self::Homotopy)
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum EAbTwGaugeOp {
     Build,
     Identity,
@@ -1973,6 +2010,7 @@ pub(crate) enum ExprForm {
     EAbTwHomId(Label),
     EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwGaugeTransport(EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[ParsedExpr]>),
     EAbTwGauge(EAbTwGaugeOp, Box<[ParsedExpr]>),
     EAbTwDef(Label, usize, Vec<ParsedExpr>),
     EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
@@ -2332,6 +2370,7 @@ pub(crate) enum StatementForm {
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
     EAbTwDefTransferCompare(Label, Box<ParsedExpr>),
+    EAbTwGaugeTransportWitness(EAbTwGaugeTransportOp, Option<Label>, Box<[ParsedExpr]>),
     EAbTwGaugeWitness(Box<[ParsedExpr; 2]>),
     EAbTwDefNext(Box<ParsedExpr>),
     EAbTwDefModel(Label, Box<ParsedExpr>),
@@ -16504,6 +16543,20 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwDefTransferCompare(name, Box::new(self.paren_expr(0)?))
             }
+            Token::Word(command @ ("eabTwGaugeTransferCompositionWitness" | "eabTwGaugeTransferLiftWitness"
+                | "eabTwGaugeLiftTransferWitness" | "eabTwGaugeHomotopyWitness")) => {
+                use EAbTwGaugeTransportOp::*;
+                let op = match command {
+                    "eabTwGaugeTransferCompositionWitness" => Composition,
+                    "eabTwGaugeTransferLiftWitness" => TransferLift,
+                    "eabTwGaugeLiftTransferWitness" => LiftTransfer,
+                    _ => Homotopy,
+                };
+                self.advance()?;
+                let (name, _) = self.eab_tw_gauge_transport_address(op, true)?;
+                let inputs = self.eab_tw_gauge_transport_operands(op, 0)?;
+                StatementForm::EAbTwGaugeTransportWitness(op, name, inputs)
+            }
             Token::Word("eabTwGaugeWitness") => {
                 self.advance()?;
                 StatementForm::EAbTwGaugeWitness(Box::new(self.paren_pair(0)?))
@@ -28118,6 +28171,14 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabTwGaugeTransfer" | "eabTwGaugeLift" | "eabTwGaugeTransferComposition"
+                        | "eabTwGaugeTransferLift" | "eabTwGaugeLiftTransfer" | "eabTwGaugeHomotopyCoeff", Token::LBracket)
+                        | ("eabTwGaugeHomotopic", Token::LParen)
+                ) {
+                    return self.eab_tw_gauge_transport_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     ("eabTwGaugeCoeff", Token::LBracket)
                         | ("eabTwGauge" | "eabTwGaugeId" | "eabTwGaugeSource" | "eabTwGaugeTarget"
                             | "eabTwGaugeInverse" | "eabTwGaugeCompose" | "eabTwGaugeSolve"
@@ -30496,6 +30557,53 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let twist = self.number()?.0;
         Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_gauge_transport_address(
+        &mut self, op: EAbTwGaugeTransportOp, report: bool,
+    ) -> Result<(Option<Label>, Option<usize>)> {
+        let with_index = !report && op.has_coefficient();
+        let with_contraction = op.has_contraction();
+        if !with_index && !with_contraction {
+            return Ok((None, None));
+        }
+        self.expect(Token::LBracket)?;
+        let name = with_contraction.then(|| self.label()).transpose()?;
+        if with_index && with_contraction {
+            self.expect(Token::Comma)?;
+        }
+        let index = with_index.then(|| self.number().map(|number| number.0)).transpose()?;
+        self.expect(Token::RBracket)?;
+        Ok((name, index))
+    }
+
+    fn eab_tw_gauge_transport_operands(
+        &mut self, op: EAbTwGaugeTransportOp, nest: usize,
+    ) -> Result<Box<[ParsedExpr]>> {
+        use EAbTwGaugeTransportOp::*;
+        Ok(match op {
+            Transfer | LiftTransfer => Box::new([self.paren_expr(nest)?]),
+            Composition | Homotopy | Homotopic => Box::new(self.paren_pair(nest)?),
+            Lift | TransferLift => Box::new(self.paren_triple(nest)?),
+        })
+    }
+
+    fn eab_tw_gauge_transport_expression(&mut self, command: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwGaugeTransportOp::*;
+        let op = match command {
+            "eabTwGaugeTransfer" => Transfer,
+            "eabTwGaugeLift" => Lift,
+            "eabTwGaugeTransferComposition" => Composition,
+            "eabTwGaugeTransferLift" => TransferLift,
+            "eabTwGaugeLiftTransfer" => LiftTransfer,
+            "eabTwGaugeHomotopyCoeff" => Homotopy,
+            "eabTwGaugeHomotopic" => Homotopic,
+            _ => unreachable!(),
+        };
+        let (name, index) = self.eab_tw_gauge_transport_address(op, false)?;
+        let inputs = self.eab_tw_gauge_transport_operands(op, nest)?;
+        let depth = 1 + inputs.iter().map(|value| value.depth).max().unwrap_or(0);
+        expr(span, ExprForm::EAbTwGaugeTransport(op, name, index, inputs), depth)
     }
 
     fn eab_tw_gauge_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

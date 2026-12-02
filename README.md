@@ -4760,6 +4760,41 @@ For jets `A` and `B` of the same type `EAbTwDef(K,zeta,N)`, `eabTwGauge(A,B,w1,.
 
 For the two-slot rank-zero complex, `6t` and `6t+6t^2` admit a gauge with a nonzero first coefficient. Replacing the second correction by `2t^2` gives a detector modulo 6. On a zero jet with two degree-zero generators, the commutator of the two elementary gauges has coefficient `diag(1,-1)` at order two. The example also solves a jet with a sign character. [Integral formal gauge example](examples/elementary-abelian-formal-gauge.asl)
 
+### Transport and homotopies of formal gauges
+
+For a named Morse contraction or perturbation contraction `R` from `X` to a
+reduced object, `eabTwGaugeTransfer[R](u)` transfers a gauge \(u:A\to B\) to
+\(P_B u I_A:A'\to B'\). The primes denote the transferred jets. Conversely
+`eabTwGaugeLift[R](A,B,v)` lifts any gauge \(v:A'\to B'\) by
+\(I_B v P_A+\partial_{B,A}H\), where \(H\) is the constant contraction
+homotopy and \(\partial_{B,A}H=D_B H+H D_A\) uses the two deformed
+differentials. Both commands return ordinary `EAbTwGauge` values. They check
+the actual jets, the identity constant coefficient, and both inverse products.
+
+The following expressions return the indicated coefficient of a verified
+homotopy as an ordinary degree −1 `EAbTwHom` value. Coefficient `j` has twist
+`j * character` in the character group and coefficient zero vanishes.
+
+| Expression | Difference certified by its differential |
+| --- | --- |
+| `eabTwGaugeTransferComposition[R,j](u,v)` | \(T(vu)-T(v)T(u)\) |
+| `eabTwGaugeTransferLift[R,j](A,B,v)` | \(T L(v)-v\) |
+| `eabTwGaugeLiftTransfer[R,j](u)` | \(u-L T(u)\) |
+
+The corresponding `eabTwGaugeTransferCompositionWitness[R](u,v);`,
+`eabTwGaugeTransferLiftWitness[R](A,B,v);` and
+`eabTwGaugeLiftTransferWitness[R](u);` statements display the verified
+coefficient matrices in order. `eabTwGaugeHomotopic(u,v)` decides whether two
+gauges with equal source and target jets admit a homotopy with zero constant
+coefficient. `eabTwGaugeHomotopyCoeff[j](u,v)` returns a coefficient of a
+verified solution. `eabTwGaugeHomotopyWitness(u,v);` displays that solution or
+a verified integral or modular detector for the coupled system. All equations
+are checked through the common jet order.
+
+The [gauge transport example](examples/elementary-abelian-gauge-transfer.asl)
+computes a nonzero transfer composition defect and its homotopy, lifts an
+arbitrary reduced gauge, and detects a relative obstruction modulo six.
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.
