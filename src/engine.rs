@@ -237,6 +237,7 @@ use crate::syntax::BarFamilySpec;
 use crate::syntax::MixedSpec;
 use crate::syntax::RvHHSpec;
 use crate::syntax::RvNCSpec;
+use crate::syntax::SingerHochPageOp;
 use crate::syntax::{
     BinaryOp, BpExtOp, BpHeightOp, BpHeightSpec, BpRelOp, ClassForm, CyclicForm, Entries, ExprForm,
     JetHomSpec, JetOp, JetPageSpec, JetPathArg, Label, MapMaySpec, ParsedExpr, ParsedType, QSpec,
@@ -257,6 +258,7 @@ use crate::{bp, bp_classes, bp_ext, bp_polynomial::Polynomial as BpPolynomial, b
 use crate::{mixed, mixed_page};
 use crate::{sheaf_serre, sheaf_stalk, sheaf_truncate};
 use period::{amice, disc, mazur_tate};
+use singer_hoch::page as hoch_page;
 
 pub(crate) struct Engine {
     model: Model,
@@ -1072,6 +1074,7 @@ enum TypedForm {
     Point(usize),
     Constant(Value),
     SingerHochOperation(SingerHochOp, singer_hoch::Grade, Box<TypedExpr>),
+    SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochTertiary(singer_hoch::Grade),
     SingerUnary(SingerUnary, Box<TypedExpr>),
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
@@ -6089,6 +6092,11 @@ impl Engine {
                     .singer_quartic_candidate(*arguments, "singerQuarticWitness")?;
                 let witness = self.singer_quartic_selection(index, &candidate, &inputs)?;
                 format!("singerQuarticWitness = {}", witness.report())
+            }
+            StatementForm::SingerHochPageDims(grade) => {
+                let (dimension, rank) = hoch_page::dimensions(&mut self.model, grade)?;
+                let chain = grade.chain;
+                format!("singerHochPageDims[{},{},{},{},{},{}] = dimension {dimension}, differential rank {rank}", chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p)
             }
             StatementForm::SingerHochDims(grade) => {
                 let dims = self.model.singer_hoch_homology(grade)?.dimensions();
@@ -14137,6 +14145,20 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerHochPageOperation(operation, grade, input) => {
+                let Value::Class(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                match operation {
+                    SingerHochPageOp::Differential => {
+                        hoch_page::differential(&mut self.model, *grade, &support)
+                    }
+                    SingerHochPageOp::Lift => hoch_page::lift(&mut self.model, *grade, &support),
+                    SingerHochPageOp::Class { .. } => {
+                        hoch_page::class(&mut self.model, *grade, &support)
+                    }
+                }
+            }
             TypedForm::SingerHochOperation(operation, grade, input) => {
                 let Value::Class(support) = self.eval(input)? else {
                     unreachable!()
@@ -21580,7 +21602,9 @@ macro_rules! adams_expression {
 
 macro_rules! singer_expression {
     () => {
-        ExprForm::SingerHochGenerator(..)
+        ExprForm::SingerHochPageGenerator(..)
+            | ExprForm::SingerHochPageOperation(..)
+            | ExprForm::SingerHochGenerator(..)
             | ExprForm::SingerHochTertiary(..)
             | ExprForm::SingerHochOperation(..)
             | ExprForm::SingerGenerator(..)
@@ -21870,6 +21894,7 @@ impl Checker<'_> {
             }
             TypeForm::CobarAn(n, s, t) => self.model.profile_cobar_type(Profile::An(n), s, t),
             TypeForm::Ext(s, t) => self.model.ext_type(s, t),
+            TypeForm::SingerHochPage(grade) => self.model.singer_hoch_page_type(grade),
             TypeForm::SingerHoch(grade, cohomology) => {
                 self.model.singer_hoch_type(grade, cohomology)
             }
@@ -23457,7 +23482,7 @@ impl Checker<'_> {
                     Kind::RvTl(..) => rv_tl::zero(),
                     Kind::RVWzw(..) => rv_wzw::zero(),
                     Kind::RVLaurent(..) => rv_laurent::zero(),
-                    Kind::SingerHoch(..) | Kind::SingerHH(..) => cohomology::zero(),
+                    Kind::SingerHoch(..) | Kind::SingerHH(..) | Kind::SingerHochPage(..) => cohomology::zero(),
                     Kind::Singer(..) => cohomology::zero(),
                     Kind::Cohomology(..) | Kind::Stable(..) | Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) | Kind::XExt(..) | Kind::MapExt(..) | Kind::May(..) | Kind::MayAn(..) | Kind::MapMay(..) | Kind::CeAn(..) => {
                         cohomology::zero()
@@ -26558,6 +26583,51 @@ impl Checker<'_> {
 
     fn expr_singer(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
+            ExprForm::SingerHochPageGenerator(grade, index, at) => {
+                let ty = self.model.singer_hoch_page_type(grade)?;
+                let rank = self.model.singer_hoch_page(grade)?.rank();
+                let value = self.generator(ty, rank, index, at)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::SingerHochPageOperation(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let grade = match (operation, self.model.kind(input.ty)) {
+                    (SingerHochPageOp::Class { r, p }, Kind::SingerHoch(chain)) => {
+                        hoch_page::Grade {
+                            chain: *chain,
+                            r,
+                            p,
+                        }
+                    }
+                    (SingerHochPageOp::Class { .. }, _) => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            name,
+                            "a Singer Hochschild cochain",
+                        ))
+                    }
+                    (_, Kind::SingerHochPage(grade)) => *grade,
+                    _ => {
+                        return Err(self.invalid_operand(
+                            &input,
+                            name,
+                            "a Singer Hochschild page class",
+                        ))
+                    }
+                };
+                let ty = match operation {
+                    SingerHochPageOp::Differential => {
+                        self.model.singer_hoch_page_type(grade.differential()?)?
+                    }
+                    SingerHochPageOp::Lift => self.model.singer_hoch_type(grade.chain, false)?,
+                    SingerHochPageOp::Class { .. } => self.model.singer_hoch_page_type(grade)?,
+                };
+                Ok((
+                    ty,
+                    TypedForm::SingerHochPageOperation(operation, grade, Box::new(input)),
+                ))
+            }
             ExprForm::SingerHochGenerator(grade, cohomology, index, at) => {
                 let ty = self.model.singer_hoch_type(grade, cohomology)?;
                 let dimension = if cohomology {
@@ -31291,6 +31361,7 @@ impl Checker<'_> {
                         | Kind::Stable(..)
                         | Kind::SingerHoch(..)
                         | Kind::SingerHH(..)
+                        | Kind::SingerHochPage(..)
                         | Kind::Singer(..)
                         | Kind::Operations(..)
                         | Kind::Cobar(..)

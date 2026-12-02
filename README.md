@@ -10,6 +10,8 @@ ASL computes a nonzero $d_7$ in internal degree 12 of the algebraic May spectral
 
 The plumbing join example verifies a rank-one $d_7$, and the Singer example computes the secondary class $\langle h_0,h_1,h_0\rangle=h_1^2$. [Plumbing $d_7$ computation](examples/plumbing-joins.asl) · [Secondary Singer computation](examples/rv-singer-coherence.asl)
 
+A Singer Hochschild cochain supported in ranks one and two gives a nonzero $d_2$ in the rank filtration. [Singer Hochschild $d_2$ computation](examples/rv-singer-hoch-page.asl)
+
 ## Run a program
 
 From the repository root, run the triangle example with Nix.
@@ -61,6 +63,7 @@ A `space` declaration gives generators for a partial order. For example, `space 
 | `CobarAn(n, s, t)` | The discrete space of normalized cobar cochains for the dual of $\mathcal A(n)$. |
 | `ExtAn(n, s, t)` | The discrete space of Ext classes over $\mathcal A(n)$ in filtration `s` and internal degree `t`. |
 | `SingerHoch(R, N, q, k)` and `SingerHH(R, N, q, k)` | Singer Hochschild cochains and cohomology in a finite rank and stem window. |
+| `SingerHochPage(R, N, q, r, k, p)` | Page $r$ of the Singer Hochschild rank filtration in arity $k$ and filtration $p$. |
 | `XExt(X, s, t)` | The discrete space of mod-two Adams $E_2$ classes for the suspension spectrum of `X` with a disjoint basepoint. |
 | `MapExt(X, Y, s, t)` | The discrete space of mod-two Adams $E_2$ classes for stable maps from `X` to `Y`, with disjoint basepoints. |
 | `MapMay(X, Y, r, s, t, f)` | The discrete space of algebraic May page classes of bivariant cobar morphisms. |
@@ -3492,6 +3495,16 @@ Use `singerHochGen[R,N,q,k,i]` for a cochain coordinate and `singerHHGen[R,N,q,k
 `singerHochDims[R,N,q,k];` reports cochains, cycles, boundaries, and cohomology. `singerHHClass(f)` projects a cocycle, `singerHHRep(x)` returns a canonical representative, and `singerHochPrimitive(f)` finds an antecedent in arity $k-1$ for a boundary and checks its differential.
 
 `singerHochTertiary[R,N]` evaluates the fixed tertiary Singer obstruction on the whole window as a cochain in `SingerHoch(R,N,1,3)` and checks its differential. At $(R,N)=(3,1)$ its value on $(h_0,h_1,h_0)$ is $h_1^2$ and represents the unique nonzero cohomology class. The adjacent products vanish on this triple, and the endpoint terms of any coboundary use zero coefficients in `Ext(1,3)`. The smaller window $(3,0)$ has zero cochains in this arity. [Finite Singer Hochschild example](examples/rv-singer-hoch.asl)
+
+### Rank filtration of Singer Hochschild cochains
+
+Filter `SingerHoch(R,N,q,k)` by total rank of the ordered basis tensors. The subspace $F^pC^k$ consists of cochains supported on tensors of total Singer rank at least $p$. Adjacent multiplications preserve that rank, and the two end actions raise it. The resulting filtered differential defines $E_r^{p,k}$ with $d_r$ from $(p,k)$ to $(p+r,k+1)$.
+
+`SingerHochPage(R,N,q,r,k,p)` is the finite page component, and `singerHochPageGen[R,N,q,r,k,p,i]` selects its zero-based basis index $i$. `singerHochPageDims[R,N,q,r,k,p];` reports its dimension and outgoing differential rank. Page zero is the associated graded cochain space with the rank-preserving differential. For $r>R$ the dimensions summed over $p$ equal the Hochschild cohomology dimension in arity $k$.
+
+`singerHochPageD(x)` applies the page differential. `singerHochPageLift(x)` gives an actual arity-$k$ Hochschild cochain in $F^p$ whose Hochschild differential lies in $F^{p+r}$. `singerHochPageClass[r,p](c)` checks both filtration conditions on the supplied cochain and returns its page class. The interpreter uses the actual Hochschild differential in each construction.
+
+For $(R,N,q)=(4,8,0)$ the outgoing $d_2$ from $(p,k)=(1,1)$ has rank one. The example lifts a page basis vector to a sum of rank-one and rank-two terms and verifies its $d_2$ by applying the Hochschild differential. With $N=11$ the outgoing $d_2$ has rank two. [Singer Hochschild pages example](examples/rv-singer-hoch-page.asl)
 
 ### Homogeneous rank ideals
 

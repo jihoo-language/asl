@@ -8,6 +8,8 @@ use crate::error::{Error, Result};
 use crate::linear::{self, Basis, QuotientBasis};
 use crate::model::{Model, TypeId};
 
+pub(crate) mod page;
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct Grade {
     pub(crate) rank: usize,

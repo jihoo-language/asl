@@ -168,6 +168,7 @@ use crate::v_koszul;
 use crate::vbock::{self, BocksteinPage};
 use crate::{bp, bp_polynomial};
 use crate::{mixed, mixed_page};
+use singer_hoch::page as hoch_page;
 
 const MAX_SPACE_POINTS: usize = 512;
 const MAX_TYPES: usize = 4096;
@@ -275,6 +276,7 @@ pub(crate) enum Kind {
     Ext(usize, usize),
     SingerHoch(singer_hoch::Grade),
     SingerHH(singer_hoch::Grade),
+    SingerHochPage(hoch_page::Grade),
     Singer(singer::Grade),
     ExtAn(usize, usize, usize),
     XExt(TypeId, usize, usize),
@@ -1002,6 +1004,7 @@ pub(crate) struct Model {
     singer_hoch_spaces: HashMap<singer_hoch::Grade, Rc<singer_hoch::Space>>,
     singer_hoch_differentials: HashMap<singer_hoch::Grade, Rc<singer_hoch::Differential>>,
     singer_hoch_classes: HashMap<singer_hoch::Grade, Rc<singer_hoch::Cohomology>>,
+    singer_hoch_pages: HashMap<hoch_page::Grade, Rc<hoch_page::Page>>,
     singer_domains: HashMap<singer::Grade, Rc<singer::Domain>>,
     rv_bar_paths: Vec<(String, Rc<rv_bar::Path>)>,
     rv_cyclic_homology: HashMap<TypeId, Rc<rv_hh_homology::Slice<rv_negative::Term>>>,
@@ -1190,6 +1193,7 @@ impl Model {
             singer_hoch_spaces: HashMap::new(),
             singer_hoch_differentials: HashMap::new(),
             singer_hoch_classes: HashMap::new(),
+            singer_hoch_pages: HashMap::new(),
             singer_domains: HashMap::new(),
             rv_bar_paths: Vec::new(),
             rv_cyclic_homology: HashMap::new(),
@@ -1712,6 +1716,9 @@ impl Model {
             Kind::Suspension(base) => self.types[base.0].cardinality_bound.saturating_add(2),
             Kind::Cohomology(..) | Kind::Operations(..) | Kind::Stable(..) => usize::MAX,
             Kind::SingerHoch(grade) => support_space_size(self.singer_hoch_spaces[&grade].len()),
+            Kind::SingerHochPage(grade) => {
+                support_space_size(self.singer_hoch_pages[&grade].rank())
+            }
             Kind::SingerHH(grade) => {
                 support_space_size(self.singer_hoch_classes[&grade].dimensions().cohomology)
             }
@@ -2207,6 +2214,7 @@ impl Model {
             Kind::Cohomology(..)
                 | Kind::SingerHoch(..)
                 | Kind::SingerHH(..)
+                | Kind::SingerHochPage(..)
                 | Kind::Singer(..)
                 | Kind::SetNat(..)
                 | Kind::MixedChain(..)
@@ -3969,6 +3977,24 @@ impl Model {
     pub(crate) fn singer_type(&mut self, grade: singer::Grade) -> Result<TypeId> {
         self.singer_domain(grade)?;
         self.inhabited_type(Kind::Singer(grade), 0)
+    }
+
+    pub(crate) fn singer_hoch_page_type(&mut self, grade: hoch_page::Grade) -> Result<TypeId> {
+        self.singer_hoch_page(grade)?;
+        self.inhabited_type(Kind::SingerHochPage(grade), 0)
+    }
+
+    pub(crate) fn singer_hoch_page(
+        &mut self,
+        grade: hoch_page::Grade,
+    ) -> Result<Rc<hoch_page::Page>> {
+        if let Some(page) = self.singer_hoch_pages.get(&grade) {
+            return Ok(page.clone());
+        }
+        let page = Rc::new(hoch_page::Page::build(self, grade)?);
+        self.allocate(7)?;
+        self.singer_hoch_pages.insert(grade, page.clone());
+        Ok(page)
     }
 
     pub(crate) fn singer_hoch_type(
@@ -8749,6 +8775,7 @@ impl Model {
             Kind::Cohomology(..)
             | Kind::SingerHoch(..)
             | Kind::SingerHH(..)
+            | Kind::SingerHochPage(..)
             | Kind::Singer(..)
             | Kind::MixedChain(..)
             | Kind::MixedHomology(..)
@@ -9238,6 +9265,13 @@ impl Model {
             }
             &Kind::CobarAn(n, s, t) => out.push(&format!("CobarAn({n}, {s}, {t})")),
             &Kind::Ext(s, t) => out.push(&format!("Ext({s}, {t})")),
+            Kind::SingerHochPage(grade) => {
+                let chain = grade.chain;
+                out.push(&format!(
+                    "SingerHochPage({}, {}, {}, {}, {}, {})",
+                    chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p
+                ))
+            }
             Kind::SingerHoch(grade) | Kind::SingerHH(grade) => {
                 let name = if matches!(self.kind(ty), Kind::SingerHH(_)) {
                     "SingerHH"
@@ -10855,6 +10889,10 @@ impl Model {
                 }
                 Kind::Ext(..) | Kind::ExtAn(..) | Kind::MExt(..) => {
                     let rank = self.adams(ty)?.rank();
+                    self.enumerate_supports(0, rank, Value::Class)?
+                }
+                Kind::SingerHochPage(grade) => {
+                    let rank = self.singer_hoch_pages[&grade].rank();
                     self.enumerate_supports(0, rank, Value::Class)?
                 }
                 Kind::SingerHoch(grade) => {
