@@ -1,0 +1,267 @@
+//! Tracked Smith coordinates for the quotient of cycles by boundaries.
+
+use super::{arithmetic, storage, Matrix, Smith, Track, Vector};
+use crate::error::{Error, Result};
+use crate::model::Model;
+use crate::rv_qp_quad::Wide;
+
+#[derive(Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Class {
+    pub(crate) free: Vector,
+    pub(crate) torsion: Vector,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Adjacent {
+    Outgoing,
+    Incoming,
+}
+
+// The cellular complexes choose their own consecutive bases. Smith reduction
+// sees only their sizes and signed incidence columns.
+pub(crate) struct TrackedHomology {
+    pub(crate) width: usize,
+    outgoing: Smith,
+    incoming: Smith,
+    first_torsion: usize,
+    kernel: usize,
+    pub(crate) cells: usize,
+    name: &'static str,
+}
+
+impl TrackedHomology {
+    pub(crate) fn build(
+        model: &mut Model,
+        [target_width, width, source_width]: [usize; 3],
+        retained: usize,
+        name: &'static str,
+        mut column: impl FnMut(&mut Model, Adjacent, usize) -> Result<Vector>,
+    ) -> Result<Self> {
+        storage(retained + 3 * target_width + 21 * width)?;
+        let mut outgoing = Matrix::new(model, target_width, width)?;
+        for index in 0..width {
+            let column = column(model, Adjacent::Outgoing, index)?;
+            check_indices(&column, target_width, name)?;
+            storage(retained + outgoing.cells() + 18 * width + 18 * column.len())?;
+            for (row, value) in column {
+                outgoing.write(model, row, index, value)?;
+            }
+        }
+        let outgoing =
+            super::reduce_with_retained(model, outgoing, Track::None, Track::Both, retained)?;
+        let rank = outgoing.factors.len();
+        let kernel = width - rank;
+        let retained = retained + smith_cells(&outgoing);
+
+        // In the outgoing Smith frame, the last columns are an integral
+        // basis of the cycle lattice. Express the next boundary in that
+        // lattice before reducing it to find the torsion and free parts.
+        let frames = 18 * kernel + 9 * source_width;
+        storage(retained + frames + 3 * (kernel + source_width))?;
+        let mut incoming = Matrix::new(model, kernel, source_width)?;
+        let noncycle = format!("{name} differential does not square to zero");
+        for index in 0..source_width {
+            let column = column(model, Adjacent::Incoming, index)?;
+            let coordinates =
+                kernel_coordinates(model, &outgoing, width, &column, name, &noncycle)?;
+            storage(
+                retained + frames + incoming.cells() + 6 * column.len() + 12 * coordinates.len(),
+            )?;
+            for (row, value) in coordinates {
+                incoming.write(model, row, index, value)?;
+            }
+        }
+        let incoming =
+            super::reduce_with_retained(model, incoming, Track::Both, Track::Basis, retained)?;
+        let first_torsion = incoming.factors.partition_point(|&factor| factor == 1);
+        let cells = retained + smith_cells(&incoming);
+        storage(cells)?;
+        Ok(Self {
+            width,
+            outgoing,
+            incoming,
+            first_torsion,
+            kernel,
+            cells,
+            name,
+        })
+    }
+
+    pub(crate) fn free_rank(&self) -> usize {
+        self.kernel - self.incoming.factors.len()
+    }
+
+    pub(crate) fn torsion(&self) -> &[i128] {
+        &self.incoming.factors[self.first_torsion..]
+    }
+
+    pub(crate) fn torsion_order(&self, index: usize) -> Result<i128> {
+        self.torsion().get(index).copied().ok_or_else(|| {
+            Error::plain(format!(
+                "{} torsion index {index} is outside 0..{}",
+                self.name,
+                self.torsion().len()
+            ))
+        })
+    }
+
+    pub(crate) fn project(&self, model: &mut Model, cycle: &Vector) -> Result<Class> {
+        storage(self.cells + 6 * (cycle.len() + 2 * self.kernel))?;
+        let noncycle = format!("{} class requires a cycle", self.name);
+        let coordinates = kernel_coordinates(
+            model,
+            &self.outgoing,
+            self.width,
+            cycle,
+            self.name,
+            &noncycle,
+        )?;
+        let mut result = Class::default();
+        let boundary_rank = self.incoming.factors.len();
+        for i in self.first_torsion..self.kernel {
+            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
+            if i < boundary_rank {
+                let residue = value.rem_euclid(self.incoming.factors[i]);
+                if residue != 0 {
+                    result.torsion.insert(i - self.first_torsion, residue);
+                }
+            } else if value != 0 {
+                result.free.insert(i - boundary_rank, value);
+            }
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn representative(&self, model: &mut Model, class: &Class) -> Result<Vector> {
+        let boundary_rank = self.incoming.factors.len();
+        let mut coordinates = Vector::new();
+        for (&index, &coefficient) in &class.torsion {
+            let order = self.torsion_order(index)?;
+            let row = self.incoming.rows.basis(self.first_torsion + index);
+            self.add(
+                model,
+                &mut coordinates,
+                row,
+                coefficient.rem_euclid(order),
+                0,
+            )?;
+        }
+        for (&index, &coefficient) in &class.free {
+            if index >= self.free_rank() {
+                return Err(Error::plain(format!(
+                    "{} free class index is out of range",
+                    self.name
+                )));
+            }
+            let row = self.incoming.rows.basis(boundary_rank + index);
+            self.add(model, &mut coordinates, row, coefficient, 0)?;
+        }
+
+        let mut cycle = Vector::new();
+        let rank = self.outgoing.factors.len();
+        let live = 6 * coordinates.len();
+        for (index, coefficient) in coordinates {
+            let basis = self.outgoing.columns.basis(rank + index);
+            self.add(model, &mut cycle, basis, coefficient, live)?;
+        }
+        Ok(cycle)
+    }
+
+    pub(crate) fn torsion_preimage(&self, index: usize) -> Result<&Vector> {
+        self.torsion_order(index)?;
+        Ok(self.incoming.columns.basis(self.first_torsion + index))
+    }
+
+    pub(crate) fn primitive(&self, model: &mut Model, cycle: &Vector) -> Result<Vector> {
+        storage(self.cells + 6 * (cycle.len() + self.kernel))?;
+        let message = format!("{} primitive requires a boundary", self.name);
+        let not_boundary = || Error::plain(&message);
+        let coordinates = kernel_coordinates(
+            model,
+            &self.outgoing,
+            self.width,
+            cycle,
+            self.name,
+            &message,
+        )?;
+        let mut primitive = Vector::new();
+        let retained = 6 * coordinates.len();
+        for i in 0..self.kernel {
+            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
+            if value == 0 {
+                continue;
+            }
+            let divisor = self.incoming.factors.get(i).ok_or_else(not_boundary)?;
+            if value.rem_euclid(*divisor) != 0 {
+                return Err(not_boundary());
+            }
+            let basis = self.incoming.columns.basis(i);
+            self.add(model, &mut primitive, basis, value / divisor, retained)?;
+        }
+        Ok(primitive)
+    }
+
+    pub(crate) fn add(
+        &self,
+        model: &mut Model,
+        target: &mut Vector,
+        source: &Vector,
+        factor: i128,
+        retained: usize,
+    ) -> Result<()> {
+        storage(self.cells + retained + 6 * (target.len() + source.len()))?;
+        super::add_scaled(model, target, source, factor)
+    }
+}
+
+fn smith_cells(smith: &Smith) -> usize {
+    smith.rows.cells() + smith.columns.cells() + 2 * smith.factors.len()
+}
+
+fn kernel_coordinates(
+    model: &mut Model,
+    smith: &Smith,
+    width: usize,
+    chain: &Vector,
+    name: &str,
+    noncycle: &str,
+) -> Result<Vector> {
+    check_indices(chain, width, name)?;
+    let rank = smith.factors.len();
+    let mut coordinates = Vector::new();
+    for i in 0..width {
+        let value = dot(model, smith.columns.coordinate(i), chain)?;
+        if value != 0 {
+            if i < rank {
+                return Err(Error::plain(noncycle));
+            }
+            storage(6 * (coordinates.len() + 1))?;
+            coordinates.insert(i - rank, value);
+        }
+    }
+    Ok(coordinates)
+}
+
+fn dot(model: &mut Model, a: &Vector, b: &Vector) -> Result<i128> {
+    let (shorter, longer) = if a.len() < b.len() { (a, b) } else { (b, a) };
+    model.spend(1 + shorter.len() * (1 + longer.len().max(1).ilog2() as usize))?;
+    // Nine 32-bit limbs hold the exact sum of the bounded frame's
+    // 128-by-128-bit products, including cancelling endpoint terms.
+    let mut sum = Wide::<9>::from_i128(0);
+    for (index, &coefficient) in shorter {
+        if let Some(&other) = longer.get(index) {
+            sum = sum.add(Wide::product(coefficient, other))?;
+        }
+    }
+    sum.signed().ok_or_else(arithmetic)
+}
+
+fn check_indices(vector: &Vector, width: usize, name: &str) -> Result<()> {
+    if vector
+        .last_key_value()
+        .is_some_and(|(&index, _)| index >= width)
+    {
+        return Err(Error::plain(format!("{name} chain index is out of range")));
+    }
+    Ok(())
+}

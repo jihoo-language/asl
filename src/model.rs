@@ -473,6 +473,7 @@ pub(crate) enum Kind {
     RVTor(RvGrade),
     RVPoly(q_koszul::Indices, usize),
     EAbCochain(eab::Grade),
+    EAbH(eab::Grade),
     BP(bp::Shape),
     BPRel(bp_rel::Shape),
     BPRelExt(bp_rel::Grade),
@@ -751,6 +752,7 @@ pub(crate) enum Value {
     JetClass(jet_page::Coordinates),
     RVPoly(Polynomial),
     EAbCochain(eab::Support),
+    EAbH(Rc<eab::cohomology::Class>),
     BP(Rc<bp_polynomial::Polynomial>),
     BPRel(Rc<bp_polynomial::Polynomial>),
     BPExt(bp_classes::Support),
@@ -2129,6 +2131,8 @@ impl Model {
             Kind::RVKoszul(..) | Kind::RVTor(..) => usize::MAX,
             Kind::EAbCochain(ref grade) if grade.is_zero() => 1,
             Kind::EAbCochain(..) => usize::MAX,
+            Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
+            Kind::EAbH(..) => usize::MAX,
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2465,6 +2469,7 @@ impl Model {
                 | Kind::RVTor(..)
                 | Kind::RVPoly(..)
                 | Kind::EAbCochain(..)
+                | Kind::EAbH(..)
                 | Kind::BP(..)
                 | Kind::BPRel(..)
                 | Kind::BPExt(..)
@@ -8357,6 +8362,10 @@ impl Model {
         Ok(tor)
     }
 
+    pub(crate) fn eab_h_type(&mut self, grade: eab::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbH(grade), 0)
+    }
+
     pub(crate) fn eab_cochain_type(&mut self, grade: eab::Grade) -> Result<TypeId> {
         self.inhabited_type(Kind::EAbCochain(grade), 0)
     }
@@ -9066,6 +9075,7 @@ impl Model {
             | Kind::RVTor(..)
             | Kind::RVPoly(..)
             | Kind::EAbCochain(..)
+            | Kind::EAbH(..)
             | Kind::BP(..)
             | Kind::BPRel(..)
             | Kind::BPExt(..)
@@ -9456,6 +9466,9 @@ impl Model {
                 field.modulus()
             )),
             Kind::RVPoly(selected, degree) => out.push(&format!("RVPoly({selected:?}, {degree})")),
+            Kind::EAbH(grade) => out.push(&format!(
+                "EAbH({:?}, {}, {})", grade.indices, grade.degree, grade.twist
+            )),
             Kind::EAbCochain(grade) => out.push(&format!(
                 "EAbCochain({:?}, {}, {})", grade.indices, grade.degree, grade.twist
             )),
@@ -10040,6 +10053,9 @@ impl Model {
                 Ok(Rc::ptr_eq(left, right)
                     || rv_poly::compare(self, left, right)? == Ordering::Equal)
             }
+            (Value::EAbH(left), Value::EAbH(right)) => {
+                Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
+            }
             (Value::EAbCochain(left), Value::EAbCochain(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::compare(self, left, right)?.is_eq())
             }
@@ -10508,6 +10524,13 @@ impl Model {
                     Ok(Ordering::Equal)
                 } else {
                     rv_poly::compare(self, left, right)
+                }
+            }
+            (Value::EAbH(left), Value::EAbH(right)) => {
+                if Rc::ptr_eq(left, right) {
+                    Ok(Ordering::Equal)
+                } else {
+                    eab::cohomology::compare(self, left, right)
                 }
             }
             (Value::EAbCochain(left), Value::EAbCochain(right)) => {
@@ -11902,6 +11925,24 @@ impl Model {
                     let rank = self.rv_tor(ty)?.rank();
                     self.enumerate_supports(0, rank, Value::Class)?
                 }
+                Kind::EAbH(ref grade) => {
+                    if grade.degree == 0 && grade.twist == 0 {
+                        return Err(Error::plain("cannot enumerate a free elementary abelian cohomology group"));
+                    }
+                    let grade = grade.clone();
+                    let group = eab::cohomology::Group::build(self, &grade)?;
+                    let rank = group.torsion().len();
+                    let count = support_space_size(rank);
+                    self.check_element_limit(count)?;
+                    self.allocate(count + 6 * (count / 2) * rank)?;
+                    self.enumerate_supports(0, rank, |support| {
+                        let class = eab::cohomology::Class {
+                            free: Default::default(),
+                            torsion: support.iter().map(|&i| (i, 1)).collect(),
+                        };
+                        Value::EAbH(Rc::new(class))
+                    })?
+                }
                 Kind::EAbCochain(ref grade) => {
                     if !grade.is_zero() {
                         return Err(Error::plain("cannot enumerate an integral elementary abelian cochain group"));
@@ -13035,6 +13076,22 @@ impl Model {
                         if term.wedge & (1 << bit) != 0 {
                             out.push(&format!(" e{primitive}"))?;
                         }
+                    }
+                }
+                out.push("}")
+            }
+            Value::EAbH(class) => {
+                self.spend(eab::cohomology::class_cells(class))?;
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                let mut first = true;
+                for (name, support) in [("f", &class.free), ("t", &class.torsion)] {
+                    for (&index, &coefficient) in support {
+                        if !first {
+                            out.push(", ")?;
+                        }
+                        out.push(&format!("{name}{index}={coefficient}"))?;
+                        first = false;
                     }
                 }
                 out.push("}")

@@ -4,6 +4,8 @@ use crate::complex::MAX_PIVOT_CELLS;
 use crate::error::{Error, Result};
 use crate::model::Model;
 
+pub(crate) mod tracked;
+
 pub(crate) type Vector = BTreeMap<usize, i128>;
 
 pub(crate) fn arithmetic() -> Error {
@@ -401,6 +403,7 @@ impl Smith {
 
 struct Reduction {
     matrix: Matrix,
+    retained: usize,
     rows: Coordinates,
     columns: Coordinates,
 }
@@ -414,7 +417,7 @@ impl Reduction {
     }
 
     fn check(&self) -> Result<()> {
-        storage(self.matrix.cells() + self.rows.cells() + self.columns.cells())
+        storage(self.retained + self.matrix.cells() + self.rows.cells() + self.columns.cells())
     }
 
     fn swap(&mut self, model: &mut Model, axis: Axis, i: usize, j: usize) -> Result<()> {
@@ -492,11 +495,32 @@ pub(crate) fn reduce(
     rows: Track,
     columns: Track,
 ) -> Result<Smith> {
+    reduce_with_retained(model, matrix, rows, columns, 0)
+}
+
+fn reduce_with_retained(
+    model: &mut Model,
+    matrix: Matrix,
+    rows: Track,
+    columns: Track,
+    retained: usize,
+) -> Result<Smith> {
+    let frame_count = |track| match track {
+        Track::None => 0,
+        Track::Basis | Track::Coordinate => 1,
+        Track::Both => 2,
+    };
+    let size = retained
+        + matrix.cells()
+        + (3 + cells(1))
+            * (frame_count(rows) * matrix.rows.len() + frame_count(columns) * matrix.columns.len());
+    storage(size)?;
     let limit = matrix.rows.len().min(matrix.columns.len());
     let mut reduction = Reduction {
         rows: Coordinates::new(model, matrix.rows.len(), rows)?,
         columns: Coordinates::new(model, matrix.columns.len(), columns)?,
         matrix,
+        retained,
     };
     reduction.check()?;
     let mut factors = Vec::new();
@@ -504,6 +528,8 @@ pub(crate) fn reduce(
         let Some(value) = reduction.pivot(model, i)? else {
             break;
         };
+        reduction.retained += 2;
+        reduction.check()?;
         factors.push(value);
     }
     Ok(Smith {

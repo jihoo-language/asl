@@ -4351,6 +4351,36 @@ over the axes $i$ with $p_i>0$. `eabZMod2(x)` returns the actual polynomial in `
 
 `eabEulerDoubleNull[I]{chi1,...,chim}` requires at least one line. It gives a cochain of degree $m-1$ in the total twist whose differential is twice the Euler cochain. ASL checks the cocycle and doubling identities and verifies reduction against the product of the mod-two linear forms. For the seven nonzero rank-three masks, the cochain has coefficient $-2$ at $(2,3,2)$ and six odd coefficients. Its reduction is the Dickson polynomial computed by `plumbEuler` in the plumbing example. [Integral Euler example](examples/elementary-abelian-euler.asl)
 
+### Integral elementary abelian cohomology and Bocksteins
+
+`EAbH(I,d,mask)` is degree-`d` integral cohomology of the elementary abelian group on the selected
+axes `I` with coefficients in the sign character `mask`. The tensor product of the periodic
+resolutions has only finitely many basis cells in each degree. The three full consecutive
+cochain groups used in a query therefore compute the untruncated group cohomology in that degree.
+`eabHDims[I,d,mask];` reports the free rank and the nonunit Smith factors.
+`eabHGen[I,d,mask,i]` selects a generator by zero-based index, with free generators first and
+torsion generators in Smith order. Displayed coordinates use `f` for free and `t` for
+torsion, followed by the index within that summand. Classes support `zero[EAbH(I,d,mask)]`, `add(x,y)`, `neg(x)`
+and integer scaling `eabHScale[n](x)`. The trivial character has a copy of `Z` in degree zero.
+A nontrivial character has zero degree-zero cohomology, and all positive-degree factors have order
+two.
+
+`eabZClass(c)` requires an integral cocycle and projects it into the tracked Smith quotient.
+`eabZRep(x)` gives an integral cocycle representing the class `x`.
+`eabZPrimitive(c)` requires a boundary of positive degree and returns a cochain one degree lower
+whose differential is `c`. The bases for the Smith calculation use increasing lexicographic
+exponent vectors. The representative and primitive are deterministic for that choice of bases.
+
+For `f : RVPoly(I,d)`, `eabBocksteinCochain[mask](f)` takes the integral zero-or-one lift `f̃`
+in twist `mask` and returns the cocycle `d(f̃)/2` in `EAbCochain(I,d+1,mask)`.
+`eabBockstein[mask](f)` returns its class in `EAbH(I,d+1,mask)`. The computation checks exact
+doubling, closedness, and the mod-two identity
+`Sq^1(f) + (sum of variables selected by mask) * f`.
+The class is linear in `f`. Changing the integral lift changes the output cocycle by a boundary.
+The example computes the rank-one sign Bockstein and identifies the Euler class of all seven
+nonzero rank-three characters with the Bockstein of the product of the last six linear forms,
+using the total twist of the seven characters. [Integral cohomology example](examples/elementary-abelian-cohomology.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

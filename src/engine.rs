@@ -1072,6 +1072,7 @@ enum PostnikovAction {
 
 enum TypedForm {
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
+    EAbHOperation(crate::syntax::EAbHUnary, eab::Grade, Box<TypedExpr>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -2363,6 +2364,12 @@ impl Engine {
             StatementForm::DeclarePlumbing(name, weights, edges) => {
                 self.model.define_plumbing(name, &weights, &edges)?;
                 return Ok(None);
+            }
+            StatementForm::EAbHDims(indices, degree, twist) => {
+                let indices = q_koszul::indices(&mut self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let group = eab::cohomology::Group::build(&mut self.model, &grade)?;
+                format!("eabHDims[{:?}, {degree}, {twist}] = {}", grade.indices, group.summary()?)
             }
             StatementForm::PlumbForm(name) => {
                 let plumbing = self.model.plumbing(&name)?;
@@ -14371,6 +14378,50 @@ impl Engine {
         Ok(format!("singerHHMasseyChoice = {}", choice.report()))
     }
 
+    fn eval_eab_h(
+        &mut self,
+        op: crate::syntax::EAbHUnary,
+        grade: &eab::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbHUnary::{Bockstein, Class, Primitive, Representative, Scale};
+        use eab::cohomology as h;
+
+        let value = self.eval(input)?;
+        match (op, value) {
+            (Class, Value::EAbCochain(cochain)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let class = group.project(&mut self.model, &cochain)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            (Representative, Value::EAbH(class)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let cochain = group.representative(&mut self.model, &class)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+            }
+            (Primitive, Value::EAbCochain(cochain)) => {
+                let group = h::Group::build(&mut self.model, grade)?;
+                let primitive = group.primitive(&mut self.model, &cochain)?;
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, primitive)?))
+            }
+            (Bockstein(_, class), Value::RVPoly(polynomial)) => {
+                let cochain = h::bockstein(&mut self.model, grade, &polynomial)?;
+                if class {
+                    let group = h::Group::build(&mut self.model, &grade.next()?)?;
+                    let class = group.project(&mut self.model, &cochain)?;
+                    Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+                } else {
+                    Ok(Value::EAbCochain(eab::persist(&mut self.model, cochain)?))
+                }
+            }
+            (Scale(factor), Value::EAbH(class)) => {
+                let class = h::scale_class(&mut self.model, &class, factor)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval(&mut self, expr: &TypedExpr) -> Result<Value> {
         self.eval_inner(expr).map_err(|error| error.at(expr.span))
     }
@@ -14896,6 +14947,11 @@ impl Engine {
                         };
                         let result = a.multiply_in(&mut self.model, &b, shape.reduction())?;
                         bp::persist(&mut self.model, result)
+                    }
+                    (BinaryOp::Add, Value::EAbH(a), Value::EAbH(b)) => {
+                        use eab::cohomology as h;
+                        let class = h::add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbH(h::persist(&mut self.model, class)?))
                     }
                     (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
                         let support = eab::add(&mut self.model, &a, &b)?;
@@ -19912,6 +19968,7 @@ impl Engine {
                 )?;
                 rv_lens::rational_value(&mut self.model, scalar)
             }
+            TypedForm::EAbHOperation(operation, grade, input) => self.eval_eab_h(*operation, grade, input),
             TypedForm::EAbOperation(operation, grade, input) => {
                 use crate::syntax::EAbUnary;
                 let Value::EAbCochain(support) = self.eval(input)? else {
@@ -21992,6 +22049,8 @@ macro_rules! eab_expression {
         ExprForm::EAbTerm(..)
             | ExprForm::EAbEuler(..)
             | ExprForm::EAbOperation(..)
+            | ExprForm::EAbHGenerator(..)
+            | ExprForm::EAbHOperation(..)
     };
 }
 
@@ -22778,6 +22837,10 @@ impl Checker<'_> {
             }
             TypeForm::CurveDiff(family, cover, modulus) => {
                 self.model.rv_curve_diff_type(family, &cover, modulus)
+            }
+            TypeForm::EAbH(indices, degree, twist) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.eab_h_type(eab::Grade::new(indices, degree, twist)?)
             }
             TypeForm::EAbCochain(indices, degree, twist) => {
                 let indices = q_koszul::indices(self.model, indices)?;
@@ -23666,6 +23729,7 @@ impl Checker<'_> {
                     Kind::RVTor(..) => cohomology::zero(),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
+                    Kind::EAbH(..) => Value::EAbH(Rc::default()),
                     Kind::ASDeRham(..) => Value::ASDeRham([].into()),
                     Kind::BinaryScalar(..) => Value::BinaryScalar(0),
                     Kind::Convolution(..) | Kind::Parabolic(..) | Kind::DiskHom(..) => odd_ext::zero(),
@@ -27411,6 +27475,15 @@ impl Checker<'_> {
 
     fn expr_eab(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
+            ExprForm::EAbHGenerator(indices, degree, twist, index) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let grade = eab::Grade::new(indices, degree, twist)?;
+                let group = eab::cohomology::Group::build(self.model, &grade)?;
+                let value = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                let ty = self.model.eab_h_type(grade)?;
+                Ok((ty, TypedForm::Constant(Value::EAbH(value))))
+            }
+            ExprForm::EAbHOperation(operation, input) => self.expr_eab_h(operation, *input),
             ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.spend(powers.len())?;
@@ -27449,6 +27522,43 @@ impl Checker<'_> {
         }
     }
 
+    fn expr_eab_h(
+        &mut self,
+        operation: crate::syntax::EAbHUnary,
+        input: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbHUnary::{Bockstein, Class, Primitive, Representative, Scale};
+        let input = self.expr(input)?;
+        let name = operation.name();
+        let grade = match operation {
+            Class | Primitive => {
+                let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbCochain cochain"));
+                };
+                grade.clone()
+            }
+            Representative | Scale(_) => {
+                let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                };
+                grade.clone()
+            }
+            Bockstein(twist, _) => {
+                let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                eab::Grade::new(indices, degree, twist)?
+            }
+        };
+        let ty = match operation {
+            Class => self.model.eab_h_type(grade.clone())?,
+            Primitive => self.model.eab_cochain_type(eab::cohomology::previous_grade(&grade)?)?,
+            Representative => self.model.eab_cochain_type(grade.clone())?,
+            Bockstein(_, false) => self.model.eab_cochain_type(grade.next()?)?,
+            Bockstein(_, true) => self.model.eab_h_type(grade.next()?)?,
+            Scale(_) => input.ty,
+        };
+        Ok((ty, TypedForm::EAbHOperation(operation, grade, Box::new(input))))
+    }
+
     fn expr_rank_arithmetic(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
             ExprForm::HeckeBasis(canonical, window) => {
@@ -27467,6 +27577,12 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if let Kind::EAbH(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbHOperation(
+                        crate::syntax::EAbHUnary::Scale(-1), grade, Box::new(input),
+                    )));
+                }
                 if let Kind::EAbCochain(grade) = self.model.kind(input.ty) {
                     let grade = grade.clone();
                     return Ok((input.ty, TypedForm::EAbOperation(
@@ -32032,6 +32148,7 @@ impl Checker<'_> {
                         | Kind::JetPage(..)
                         | Kind::RVPoly(..)
                         | Kind::EAbCochain(..)
+                        | Kind::EAbH(..)
                         | Kind::CurveDiff(..)
                         | Kind::Convolution(..)
                         | Kind::Parabolic(..)

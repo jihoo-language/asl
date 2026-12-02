@@ -313,6 +313,7 @@ pub(crate) enum TypeForm {
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
     EAbCochain(Vec<usize>, usize, usize),
+    EAbH(Vec<usize>, usize, usize),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
     RVNegativeCyclic(RvNCSpec, bool),
@@ -1106,6 +1107,28 @@ impl EAbUnary {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbHUnary {
+    Class,
+    Representative,
+    Primitive,
+    Bockstein(usize, bool),
+    Scale(i128),
+}
+
+impl EAbHUnary {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Class => "eabZClass",
+            Self::Representative => "eabZRep",
+            Self::Primitive => "eabZPrimitive",
+            Self::Bockstein(_, false) => "eabBocksteinCochain",
+            Self::Bockstein(_, true) => "eabBockstein",
+            Self::Scale(_) => "eabHScale",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1341,6 +1364,8 @@ pub(crate) enum ExprForm {
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
     PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
+    EAbHGenerator(Vec<usize>, usize, usize, usize),
+    EAbHOperation(EAbHUnary, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -1672,6 +1697,7 @@ pub(crate) struct Statement {
 }
 
 pub(crate) enum StatementForm {
+    EAbHDims(Vec<usize>, usize, usize),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
     PlumbForm(Label),
     PlumbClass(Label, Vec<i128>),
@@ -15652,6 +15678,13 @@ impl<'src> Parser<'src> {
                 let weights = self.plumbing_vector("vertex weight")?;
                 StatementForm::DeclarePlumbing(name, weights, self.plumbing_edges()?)
             }
+            Token::Word("eabHDims") => {
+                self.advance()?;
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::RBracket)?;
+                StatementForm::EAbHDims(indices, degree, twist)
+            }
             Token::Word("plumbForm") => {
                 self.advance()?;
                 StatementForm::PlumbForm(self.plumbing_name()?)
@@ -20569,6 +20602,11 @@ impl<'src> Parser<'src> {
             let modulus = self.number()?.0;
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::CurveDiff(family, cover, modulus), 0);
+        }
+        if name.text == "EAbH" && self.eat(Token::LParen)? {
+            let (indices, degree, twist) = self.eab_h_grade()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbH(indices, degree, twist), 0);
         }
         if name.text == "EAbCochain" && self.eat(Token::LParen)? {
             let indices = self.exponents()?;
@@ -26842,6 +26880,13 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_expression(&name.text, span, nest);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabHGen" | "eabHScale" | "eabBockstein" | "eabBocksteinCochain", Token::LBracket)
+                        | ("eabZClass" | "eabZRep" | "eabZPrimitive", Token::LParen)
+                ) {
+                    return self.eab_h_expression(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -28619,6 +28664,45 @@ impl<'src> Parser<'src> {
         let index = self.signed_wide("a signed quartic choice index", "quartic choice index")?;
         self.expect(Token::RBracket)?;
         Ok(index)
+    }
+
+    fn eab_h_grade(&mut self) -> Result<(Vec<usize>, usize, usize)> {
+        let indices = self.exponents()?;
+        self.expect(Token::Comma)?;
+        let (degree, twist) = self.bidegree()?;
+        Ok((indices, degree, twist))
+    }
+
+    fn eab_h_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let operation = match name {
+            "eabHGen" => {
+                self.expect(Token::LBracket)?;
+                let (indices, degree, twist) = self.eab_h_grade()?;
+                self.expect(Token::Comma)?;
+                let (index, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                return expr(span, ExprForm::EAbHGenerator(indices, degree, twist, index), 0);
+            }
+            "eabHScale" => {
+                self.expect(Token::LBracket)?;
+                let scale = self.signed_wide("a signed cohomology scalar", "cohomology scalar")?;
+                self.expect(Token::RBracket)?;
+                EAbHUnary::Scale(scale)
+            }
+            "eabBockstein" | "eabBocksteinCochain" => {
+                self.expect(Token::LBracket)?;
+                let (twist, _) = self.number()?;
+                self.expect(Token::RBracket)?;
+                EAbHUnary::Bockstein(twist, name == "eabBockstein")
+            }
+            "eabZClass" => EAbHUnary::Class,
+            "eabZRep" => EAbHUnary::Representative,
+            "eabZPrimitive" => EAbHUnary::Primitive,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbHOperation(operation, Box::new(input)), depth)
     }
 
     fn eab_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

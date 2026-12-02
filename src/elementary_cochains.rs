@@ -11,6 +11,7 @@ use crate::q_koszul::Indices;
 use crate::rv_poly::{self, Monomial, Polynomial};
 use crate::rv_qp_quad::Wide;
 
+pub(crate) mod cohomology;
 pub(crate) mod euler;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -92,7 +93,6 @@ pub(crate) fn degree(powers: &[usize]) -> Result<usize> {
 }
 
 /// Enumerate the homogeneous composition basis for exact reductions.
-#[allow(dead_code)]
 pub(crate) fn basis(
     model: &mut Model,
     width: usize,
