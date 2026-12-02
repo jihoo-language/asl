@@ -145,6 +145,15 @@ pub(crate) fn multiply(
     left: &[Monomial],
     right: &[Monomial],
 ) -> Result<Polynomial> {
+    multiply_with_retained(model, left, right, 0)
+}
+
+pub(crate) fn multiply_with_retained(
+    model: &mut Model,
+    left: &[Monomial],
+    right: &[Monomial],
+    retained: usize,
+) -> Result<Polynomial> {
     let Some(width) = left.first().map(|word| word.len()) else {
         return Ok([].into());
     };
@@ -153,8 +162,11 @@ pub(crate) fn multiply(
     for a in left {
         for b in right {
             model.spend(cost * (1 + terms.len().max(1).ilog2() as usize))?;
-            toggle(&mut terms, product_term(a, b)?);
-            check_storage(cost * terms.len())?;
+            let term = product_term(a, b)?;
+            if !terms.remove(&term) {
+                check_storage(retained.saturating_add(cost.saturating_mul(terms.len() + 1)))?;
+                terms.insert(term);
+            }
         }
     }
     Ok(terms.into_iter().collect())

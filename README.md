@@ -4447,6 +4447,16 @@ Smith coordinate in its pullback minus `x`. For example, rows `[2,1]` on axes `[
 The example checks both failures, a fixed class for a nontrivial character, and the rank-three
 Dickson class. [Stabilizer-fixed essential classes example](examples/elementary-abelian-parabolic.asl)
 
+### Dickson invariant algebra
+
+`Dickson(I,d)` is the homogeneous degree-$d$ part of the Dickson algebra over $\mathbb F_2$ on the ordered variable labels `I`. In rank $s=|I|$, the coordinate at position $i$ is $Q_{s,i}$ of degree $2^s-2^i$, with $0\le i<s$. `dicksonMon[[i1,...,is]]{a0,...,a_{s-1}}` gives the monomial in these generators. Its type records the weighted degree. `add`, `neg`, `zero`, and `dicksonMul` operate on their normalized supports. The finite type can be used in a predicate or lambda within the normal enumeration limit. It enumerates increasing binary masks on the weighted monomials in lexicographic exponent order. The degree-zero component has two elements, and an empty positive component has one, the zero value.
+
+`dicksonExpand(u)` evaluates the Dickson expression as an ordinary `RVPoly(I,d)`. The coefficients $Q_{s,i}$ come from $F_s(T)=\prod_{\ell}(T+\ell)$, where $\ell$ runs over the binary linear forms in rank $s$, including zero. The calculation starts at $F_0(T)=T$ and uses $F_{s+1}(T)=F_s(T)^2+F_s(x_s)F_s(T)$. `dicksonDecompose(p)` removes the lexicographically leading term using the weighted generators, then recomposes the whole answer to check that it equals `p`. It reports a noninvariant polynomial when the required leading term is absent. This gives the inverse on the $GL_s(\mathbb F_2)$-invariant polynomials.
+
+`dicksonIntegral(u)` takes a positive-degree Dickson value whose expansion is $Sq^1$-closed and produces the unique untwisted `EAbH` class with that reduction. In the tensor complex for $Sq^1$, the contraction lowers the first positive exponent if it is even. The calculation checks that applying $Sq^1$ to the resulting antecedent gives the input, then takes its integral Bockstein. Uniqueness uses the exponent-two property of positive-degree integral cohomology. `dicksonOfClass(c)` reduces a positive-degree untwisted class and requires the reduction to have a Dickson normal form.
+
+In rank three, $Q_{3,2}$ in degree 4 lifts, $Sq^1Q_{3,1}=Q_{3,0}$ in degree 7, and $Q_{3,1}^2$ in degree 12 lifts. The example identifies the lift of $Q_{3,0}$ with the seven-line Euler class and verifies multiplication with the untwisted cup product. It also enumerates a degree-12 predicate on the four Dickson values. [Dickson normal form and integral lift example](examples/elementary-abelian-dickson.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

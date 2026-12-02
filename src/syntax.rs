@@ -312,6 +312,7 @@ pub(crate) enum TypeForm {
     VExt(QSpec<i64>),
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
+    Dickson(Vec<usize>, usize),
     EAbCochain(Vec<usize>, usize, usize),
     EAbH(Vec<usize>, usize, usize),
     EAbMap(Box<EAbMapSpec>),
@@ -1223,7 +1224,39 @@ impl EAbMapOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DicksonUnary {
+    Expand,
+    Decompose,
+    Integral,
+    OfClass,
+}
+
+impl DicksonUnary {
+    fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "dicksonExpand" => Self::Expand,
+            "dicksonDecompose" => Self::Decompose,
+            "dicksonIntegral" => Self::Integral,
+            "dicksonOfClass" => Self::OfClass,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Expand => "dicksonExpand",
+            Self::Decompose => "dicksonDecompose",
+            Self::Integral => "dicksonIntegral",
+            Self::OfClass => "dicksonOfClass",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
+    DicksonMonomial(Vec<usize>, Vec<usize>),
+    DicksonMul(Box<[ParsedExpr; 2]>),
+    DicksonUnary(DicksonUnary, Box<ParsedExpr>),
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
         bool,
@@ -20758,6 +20791,13 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::EAbCochain(indices, degree, twist), 0);
         }
+        if name.text == "Dickson" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (degree, _) = self.number()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::Dickson(indices, degree), 0);
+        }
         if name.text == "RVPoly" && self.eat(Token::LParen)? {
             let selected = self.exponents()?;
             self.expect(Token::Comma)?;
@@ -22700,6 +22740,29 @@ impl<'src> Parser<'src> {
                     let (index, at) = self.number()?;
                     self.expect(Token::RBracket)?;
                     return expr(span, ExprForm::RvTorGenerator(grade, index, at), 0);
+                }
+                if name.text == "dicksonMon" && self.eat(Token::LBracket)? {
+                    let indices = self.exponents()?;
+                    self.expect(Token::RBracket)?;
+                    self.expect(Token::LBrace)?;
+                    let powers = self.unsigned_list(Token::RBrace)?;
+                    return expr(span, ExprForm::DicksonMonomial(indices, powers), 0);
+                }
+                if name.text == "dicksonMul" && self.token() == Token::LParen {
+                    let operands = self.paren_pair(nest)?;
+                    let depth = operands[0].depth.max(operands[1].depth) + 1;
+                    return expr(span, ExprForm::DicksonMul(Box::new(operands)), depth);
+                }
+                if let Some(operation) = DicksonUnary::from_name(&name.text) {
+                    if self.token() == Token::LParen {
+                        let input = self.paren_expr(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::DicksonUnary(operation, Box::new(input)),
+                            depth,
+                        );
+                    }
                 }
                 if name.text == "rvmon" && self.eat(Token::LBracket)? {
                     let selected = self.exponents()?;

@@ -36,7 +36,7 @@ use crate::elliptic::{
     self, Curve as EllipticCurve, Isogeny, Kernel as ECKernel, Point as ECPoint,
 };
 use crate::elliptic_end_order::level as ec_level;
-use crate::elementary_cochains as eab;
+use crate::elementary_cochains::{self as eab, dickson};
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
 use crate::hw_closed;
@@ -472,6 +472,7 @@ pub(crate) enum Kind {
     RVKoszul(RvGrade),
     RVTor(RvGrade),
     RVPoly(q_koszul::Indices, usize),
+    Dickson(dickson::Grade),
     EAbCochain(eab::Grade),
     EAbH(eab::Grade),
     EAbMap(eab::maps::Grade),
@@ -752,6 +753,7 @@ pub(crate) enum Value {
     RVKoszul(rv_koszul::Support),
     JetClass(jet_page::Coordinates),
     RVPoly(Polynomial),
+    Dickson(dickson::Support),
     EAbCochain(eab::Support),
     EAbH(Rc<eab::cohomology::Class>),
     EAbMap(eab::maps::Rows),
@@ -2136,6 +2138,7 @@ impl Model {
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
             Kind::EAbH(..) => usize::MAX,
             Kind::EAbMap(ref grade) => grade.cardinality_bound(),
+            Kind::Dickson(ref grade) => grade.size_hint(),
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2470,6 +2473,7 @@ impl Model {
                 | Kind::RVBar(..)
                 | Kind::RVKoszul(..)
                 | Kind::RVTor(..)
+                | Kind::Dickson(..)
                 | Kind::RVPoly(..)
                 | Kind::EAbCochain(..)
                 | Kind::EAbH(..)
@@ -8384,6 +8388,10 @@ impl Model {
         self.inhabited_type(Kind::EAbCochain(grade), 0)
     }
 
+    pub(crate) fn dickson_type(&mut self, grade: dickson::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::Dickson(grade), 0)
+    }
+
     pub(crate) fn rv_poly_type(
         &mut self,
         selected: q_koszul::Indices,
@@ -9087,6 +9095,7 @@ impl Model {
             | Kind::RVBar(..)
             | Kind::RVKoszul(..)
             | Kind::RVTor(..)
+            | Kind::Dickson(..)
             | Kind::RVPoly(..)
             | Kind::EAbCochain(..)
             | Kind::EAbH(..)
@@ -9480,6 +9489,9 @@ impl Model {
                 family.type_name(),
                 field.modulus()
             )),
+            Kind::Dickson(grade) => {
+                out.push(&format!("Dickson({:?}, {})", grade.indices, grade.degree))
+            }
             Kind::RVPoly(selected, degree) => out.push(&format!("RVPoly({selected:?}, {degree})")),
             Kind::EAbH(grade) => out.push(&format!(
                 "EAbH({:?}, {}, {})", grade.indices, grade.degree, grade.twist
@@ -10068,7 +10080,8 @@ impl Model {
             }
             (Value::RVKoszul(left), Value::RVKoszul(right)) => Ok(Rc::ptr_eq(left, right)
                 || rv_koszul::compare(self, left, right)? == Ordering::Equal),
-            (Value::RVPoly(left), Value::RVPoly(right)) => {
+            (Value::Dickson(left), Value::Dickson(right))
+            | (Value::RVPoly(left), Value::RVPoly(right)) => {
                 Ok(Rc::ptr_eq(left, right)
                     || rv_poly::compare(self, left, right)? == Ordering::Equal)
             }
@@ -10542,7 +10555,8 @@ impl Model {
                     rv_koszul::compare(self, left, right)
                 }
             }
-            (Value::RVPoly(left), Value::RVPoly(right)) => {
+            (Value::Dickson(left), Value::Dickson(right))
+            | (Value::RVPoly(left), Value::RVPoly(right)) => {
                 if Rc::ptr_eq(left, right) {
                     Ok(Ordering::Equal)
                 } else {
@@ -11988,6 +12002,14 @@ impl Model {
                     .into_iter()
                     .map(Value::EAbMap)
                     .collect(),
+                Kind::Dickson(ref grade) => {
+                    let grade = grade.clone();
+                    let basis = dickson::basis(self, &grade, MAX_ELEMENTS.ilog2() as usize)?;
+                    self.allocate(rv_poly::cells(&basis))?;
+                    self.enumerate_supports(0, basis.len(), |support| {
+                        Value::Dickson(support.iter().map(|&index| basis[index].clone()).collect())
+                    })?
+                }
                 Kind::RVPoly(ref selected, degree) => {
                     let basis = rv_poly::basis(
                         self,
@@ -13150,6 +13172,16 @@ impl Model {
                     }
                     out.push(&format!("({coefficient}, {powers:?})"))?;
                 }
+                out.push("}")
+            }
+            Value::Dickson(support) => {
+                self.spend(rv_poly::cells(support))?;
+                let Kind::Dickson(grade) = self.kind(ty) else {
+                    unreachable!();
+                };
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                write_index_polynomial(out, 0..grade.width(), "Q", support)?;
                 out.push("}")
             }
             Value::RVPoly(polynomial) => {
@@ -14408,6 +14440,15 @@ fn write_rv_polynomial(
     selected: &[usize],
     polynomial: &[rv_poly::Monomial],
 ) -> Result<()> {
+    write_index_polynomial(out, selected.iter().copied(), "x", polynomial)
+}
+
+fn write_index_polynomial(
+    out: &mut Text,
+    indices: impl Iterator<Item = usize> + Clone,
+    prefix: &str,
+    polynomial: &[rv_poly::Monomial],
+) -> Result<()> {
     if polynomial.is_empty() {
         return out.push("0");
     }
@@ -14416,14 +14457,14 @@ fn write_rv_polynomial(
             out.push(" + ")?;
         }
         let mut constant = true;
-        for (&primitive, &power) in selected.iter().zip(term.iter()) {
+        for (index, &power) in indices.clone().zip(term.iter()) {
             if power == 0 {
                 continue;
             }
             if !constant {
                 out.push("*")?;
             }
-            out.push(&format!("x{primitive}"))?;
+            out.push(&format!("{prefix}{index}"))?;
             if power != 1 {
                 out.push(&format!("^{power}"))?;
             }

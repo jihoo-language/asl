@@ -50,7 +50,7 @@ use crate::elliptic_gluing;
 use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
-use crate::elementary_cochains as eab;
+use crate::elementary_cochains::{self as eab, dickson};
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1071,6 +1071,8 @@ enum PostnikovAction {
 }
 
 enum TypedForm {
+    DicksonMul(Box<[TypedExpr; 2]>),
+    DicksonUnary(crate::syntax::DicksonUnary, Box<TypedExpr>),
     EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     EAbIsParabolic(eab::Grade, Box<TypedExpr>),
     EAbEssential(crate::syntax::EAbEssentialOp, eab::Grade, Box<TypedExpr>),
@@ -14497,6 +14499,38 @@ impl Engine {
         Ok(Value::EAbMap(maps::persist(&mut self.model, output)?))
     }
 
+    fn eval_dickson_unary(
+        &mut self,
+        operation: crate::syntax::DicksonUnary,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::DicksonUnary::{Decompose, Expand, Integral, OfClass};
+        let value = self.eval(input)?;
+        match (operation, self.model.kind(input.ty), value) {
+            (Expand, Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                let value = dickson::expand(&mut self.model, &grade, &support)?;
+                Ok(Value::RVPoly(rv_poly::persist(&mut self.model, value)?))
+            }
+            (Decompose, Kind::RVPoly(indices, degree), Value::RVPoly(polynomial)) => {
+                let grade = dickson::Grade::new(indices.clone(), *degree)?;
+                let value = dickson::decompose(&mut self.model, &grade, &polynomial)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            (Integral, Kind::Dickson(grade), Value::Dickson(support)) => {
+                let grade = grade.clone();
+                let class = dickson::integral(&mut self.model, &grade, &support)?;
+                Ok(Value::EAbH(eab::cohomology::persist(&mut self.model, class)?))
+            }
+            (OfClass, Kind::EAbH(grade), Value::EAbH(class)) => {
+                let grade = grade.clone();
+                let value = dickson::of_class(&mut self.model, &grade, &class)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_pullback(&mut self, map: &eab::pullback::Map, input: &TypedExpr) -> Result<Value> {
         let value = self.eval(input)?;
         match (self.model.kind(input.ty), value) {
@@ -15118,6 +15152,10 @@ impl Engine {
                     (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
                         let support = eab::add(&mut self.model, &a, &b)?;
                         Ok(Value::EAbCochain(eab::persist(&mut self.model, support)?))
+                    }
+                    (BinaryOp::Add, Value::Dickson(a), Value::Dickson(b)) => {
+                        let value = rv_poly::add(&mut self.model, &a, &b)?;
+                        Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
                     }
                     (BinaryOp::Add, Value::RVPoly(a), Value::RVPoly(b)) => {
                         let polynomial = rv_poly::add(&mut self.model, &a, &b)?;
@@ -20142,6 +20180,17 @@ impl Engine {
             TypedForm::EAbHOperation(operation, grade, input) => {
                 self.eval_eab_h(*operation, grade, input)
             }
+            TypedForm::DicksonMul(operands) => {
+                let [left, right] = operands.as_ref();
+                let (Value::Dickson(left), Value::Dickson(right)) =
+                    (self.eval(left)?, self.eval(right)?)
+                else {
+                    unreachable!();
+                };
+                let value = rv_poly::multiply(&mut self.model, &left, &right)?;
+                Ok(Value::Dickson(rv_poly::persist(&mut self.model, value)?))
+            }
+            TypedForm::DicksonUnary(operation, input) => self.eval_dickson_unary(*operation, input),
             TypedForm::EAbPullback(map, input) => self.eval_eab_pullback(map, input),
             TypedForm::EAbMapOperation(operation, inputs) => {
                 self.eval_eab_map_operation(*operation, inputs)
@@ -22247,6 +22296,12 @@ macro_rules! eab_expression {
     };
 }
 
+macro_rules! dickson_expression {
+    () => {
+        ExprForm::DicksonMonomial(..) | ExprForm::DicksonMul(..) | ExprForm::DicksonUnary(..)
+    };
+}
+
 macro_rules! rank_arithmetic_expression {
     () => {
         ExprForm::HeckeBasis(..)
@@ -23043,6 +23098,11 @@ impl Checker<'_> {
                 let indices = q_koszul::indices(self.model, indices)?;
                 self.model.eab_cochain_type(eab::Grade::new(indices, degree, twist)?)
             }
+            TypeForm::Dickson(indices, degree) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model
+                    .dickson_type(dickson::Grade::new(indices, degree)?)
+            }
             TypeForm::RVPoly(selected, degree) => {
                 let selected = q_koszul::indices(self.model, selected)?;
                 self.model.rv_poly_type(selected, degree)
@@ -23638,6 +23698,7 @@ impl Checker<'_> {
         // Keep the checker frames for distinct expression families separate.
         match expr {
             eab_expression!() => self.expr_eab(expr),
+            dickson_expression!() => self.expr_dickson(expr),
             rank_arithmetic_expression!() => self.expr_rank_arithmetic(expr),
             bp_expression!() => self.expr_bp(expr, span),
             adams_expression!() => self.expr_adams(expr, span),
@@ -23924,6 +23985,7 @@ impl Checker<'_> {
                     Kind::RVBar(..) | Kind::RVBarDual(..) => Value::RVBar([].into()),
                     Kind::RVKoszul(..) => Value::RVKoszul([].into()),
                     Kind::RVTor(..) => cohomology::zero(),
+                    Kind::Dickson(..) => Value::Dickson([].into()),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
                     Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::EAbH(..) => Value::EAbH(Rc::default()),
@@ -26644,6 +26706,7 @@ impl Checker<'_> {
             | bp_expression!()
             | adams_expression!()
             | singer_expression!()
+            | dickson_expression!()
             | local_arithmetic_expression!() => unreachable!(),
         }
     }
@@ -27974,6 +28037,64 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbHOperation(operation, grade, Box::new(input))))
     }
 
+    fn expr_dickson(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::DicksonUnary::{Decompose, Expand, Integral, OfClass};
+        match expr {
+            ExprForm::DicksonMonomial(indices, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, support) = dickson::monomial(self.model, indices, powers)?;
+                let ty = self.model.dickson_type(grade)?;
+                let value = Value::Dickson(rv_poly::persist(self.model, support)?);
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::DicksonMul(inputs) => {
+                let [left, right] = *inputs;
+                let left = self.expr(left)?;
+                let right = self.expr(right)?;
+                let grade = dickson::product_grade(
+                    self.dickson_grade(&left, "dicksonMul")?,
+                    self.dickson_grade(&right, "dicksonMul")?,
+                )?;
+                let ty = self.model.dickson_type(grade)?;
+                Ok((ty, TypedForm::DicksonMul(Box::new([left, right]))))
+            }
+            ExprForm::DicksonUnary(operation, input) => {
+                let input = self.expr(*input)?;
+                let name = operation.name();
+                let ty = match operation {
+                    Expand => {
+                        let grade = self.dickson_grade(&input, name)?;
+                        self.model.rv_poly_type(grade.indices.clone(), grade.degree)?
+                    }
+                    Decompose => {
+                        let (indices, degree) = self.rv_poly_grade(&input, name)?;
+                        self.model
+                            .dickson_type(dickson::Grade::new(indices, degree)?)?
+                    }
+                    Integral => {
+                        let grade = dickson::integral_grade(self.dickson_grade(&input, name)?)?;
+                        self.model.eab_h_type(grade)?
+                    }
+                    OfClass => {
+                        let Kind::EAbH(grade) = self.model.kind(input.ty) else {
+                            return Err(self.invalid_operand(&input, name, "an EAbH class"));
+                        };
+                        self.model.dickson_type(dickson::class_grade(grade)?)?
+                    }
+                };
+                Ok((ty, TypedForm::DicksonUnary(operation, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn dickson_grade(&self, input: &TypedExpr, operation: &str) -> Result<&dickson::Grade> {
+        match self.model.kind(input.ty) {
+            Kind::Dickson(grade) => Ok(grade),
+            _ => Err(self.invalid_operand(input, operation, "a Dickson class")),
+        }
+    }
+
     fn expr_rank_arithmetic(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
             ExprForm::HeckeBasis(canonical, window) => {
@@ -28004,7 +28125,10 @@ impl Checker<'_> {
                         crate::syntax::EAbUnary::Negate, grade, Box::new(input)
                     )));
                 }
-                if matches!(self.model.kind(input.ty), Kind::Singer(..)) {
+                if matches!(
+                    self.model.kind(input.ty),
+                    Kind::Dickson(..) | Kind::Singer(..)
+                ) {
                     return Ok((input.ty, input.kind));
                 }
                 if matches!(self.model.kind(input.ty), Kind::VerbitskyCyclic(..)) {
@@ -32561,6 +32685,7 @@ impl Checker<'_> {
                         | Kind::RVKoszul(..)
                         | Kind::RVTor(..)
                         | Kind::JetPage(..)
+                        | Kind::Dickson(..)
                         | Kind::RVPoly(..)
                         | Kind::EAbCochain(..)
                         | Kind::EAbH(..)

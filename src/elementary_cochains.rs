@@ -12,6 +12,7 @@ use crate::rv_poly::{self, Monomial, Polynomial};
 use crate::rv_qp_quad::Wide;
 
 pub(crate) mod cohomology;
+pub(crate) mod dickson;
 pub(crate) mod cup;
 pub(crate) mod essential;
 pub(crate) mod euler;
