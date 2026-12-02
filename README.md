@@ -4518,6 +4518,16 @@ $$
 
 For another declaration with the same labels and ordered character lists, `eabBiGauge[New](x,w)` verifies $P'=P+dW$ with the evaluated cochain $W$ and applies $(a,b,c,h)\mapsto(a+(-1)^{m+1}W\smile h,b,c,h)$ from the source of `x` to `New`. It verifies the chain map on the mixed summands in the adjoining degrees and checks the reversed coordinate change on the representative. The choice of a filler can change cohomology. The example gives two valid fillers producing $(\mathbb Z/2)^2$ and $\mathbb Z/2$ in the same degree and twist, and an exact filler change giving an explicit isomorphism. [Secondary Euler–Koszul example](examples/elementary-abelian-euler-koszul.asl)
 
+#### Secondary Gysin transgressions and mixed lifts
+
+Let a declared Euler–Koszul pair `K` have cocycles $E,F$ in degrees $n,m$ with twists $X,Y$, and filler $P$. The input `h : EAbH(I,r,alpha^X^Y)` belongs in the mixed component of total degree $q=r+n+m-2$. The commands infer $\alpha$ by taking the bitwise XOR of the input twist with $X$ and $Y$.
+
+`eabBiTransgression[K](h);` prints the two primary Smith obstructions $[Fh]$ and $[Eh]$ if either is nonzero. Otherwise ASL takes its tracked representative of $h$ and solves $db=-(-1)^{n+1+m(n+1)}Fh$ and $dc=-Eh$. It prints the lower cochains $b,c$ and the residual cocycle $z=Eb+Fc+(-1)^mPh$. The secondary obstruction lives in $H^{q+1}_{\alpha}$ modulo $E H^{q-n+1}_{\alpha+X}+F H^{q-m+1}_{\alpha+Y}$. This indeterminacy comes from the actual cup images of every side Smith generator, including any free degree-zero generator. Multiplication by two kills the target. If the coset is nonzero, the report gives a binary functional on the target Smith coordinates and checks that it vanishes on all generator images and pairs to one with $[z]$.
+
+`eabBiObstruction[K](h)` returns the secondary coset in `EAbH(I,q+1,alpha)` using the nonpivot Smith coordinates as its canonical representative. It requires vanishing primary obstructions. `eabBiObstructionReduce[K](z)` projects any native target class to those quotient coordinates. `eabBiCanLift[K](h)` is `S.hi` precisely when both stages vanish. When they do, `eabBiLift[K](h)` returns a class of `EAbBiH(K,q,alpha)`. ASL uses the tracked side generators to adjust $b,c$ by actual closed cochains, solves the base equation, verifies the full cycle $(a,b,c,h)$ and checks that its native class recovers the input in the mixed corner.
+
+For two independent sign lines, the example blocks mixed value $1$ at the primary stage and mixed value $2$ at the secondary stage. It constructs the lift $(1,2,2,4)$ for mixed value $4$. It also exhibits a filler-only obstruction and a nonzero indeterminacy image that is removed by quotient projection. These computations use the specified algebraic Euler–Koszul pair, including the declared filler. [Secondary Gysin example](examples/elementary-abelian-secondary-gysin.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

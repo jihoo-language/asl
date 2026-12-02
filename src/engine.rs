@@ -1095,6 +1095,7 @@ enum TypedForm {
     EAbSpherePack(Box<[TypedExpr; 2]>),
     EAbBiOperation(crate::syntax::EAbBiOp, bicone::Grade, Box<TypedExpr>),
     EAbBiGauge(Box<[bicone::Grade; 2]>, Box<[TypedExpr; 2]>),
+    EAbBiTransgression(crate::syntax::EAbBiTransgressionOp, Label, Box<TypedExpr>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -2493,6 +2494,18 @@ impl Engine {
                     "eabBiWitness[{}, {}, {}, {index}] = {witness}",
                     grade.pair, grade.degree, grade.twist
                 )
+            }
+            StatementForm::EAbBiTransgression(name, input) => {
+                let input = self.checker().expr(*input)?;
+                let Kind::EAbH(source) = self.model.kind(input.ty) else {
+                    return Err(Error::new(input.span, "eabBiTransgression requires an EAbH class"));
+                };
+                let source = source.clone();
+                let pair = self.model.eab_bi_pair(&name)?;
+                let Value::EAbH(class) = self.eval(&input)? else { unreachable!() };
+                let analysis = bicone::transgression::analyze(&mut self.model, &pair, &source, &class)?;
+                let report = analysis.report(&mut self.model, source.width())?;
+                format!("eabBiTransgression[{}] = {report}", name.text)
             }
             StatementForm::PlumbForm(name) => {
                 let plumbing = self.model.plumbing(&name)?;
@@ -14846,6 +14859,42 @@ impl Engine {
         }
     }
 
+    fn eval_eab_bi_transgression(
+        &mut self,
+        operation: crate::syntax::EAbBiTransgressionOp,
+        name: &Label,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use bicone::transgression;
+        use crate::syntax::EAbBiTransgressionOp::{CanLift, Lift, Obstruction, Reduce};
+        use eab::cohomology as h;
+
+        let Kind::EAbH(source) = self.model.kind(input.ty) else { unreachable!() };
+        let source = source.clone();
+        let pair = self.model.eab_bi_pair(name)?;
+        let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
+        if matches!(operation, Reduce) {
+            let result = transgression::reduce(&mut self.model, &pair, &source, &class)?;
+            return Ok(Value::EAbH(h::persist(&mut self.model, result)?));
+        }
+        let analysis = transgression::analyze(&mut self.model, &pair, &source, &class)?;
+        match operation {
+            Obstruction => {
+                let result = analysis.obstruction(&mut self.model)?;
+                Ok(Value::EAbH(h::persist(&mut self.model, result)?))
+            }
+            Lift => {
+                analysis.lift_cochain()?;
+                let grade = transgression::lift_grade(&pair, name.text.as_str().into(), &source)?;
+                let group = self.model.eab_bi_group(&grade)?;
+                let result = analysis.lift(&mut self.model, &group, &source, &class)?;
+                Ok(Value::EAbBiH(h::persist(&mut self.model, result)?))
+            }
+            CanLift => Ok(Value::Point(usize::from(analysis.can_lift()))),
+            Reduce => unreachable!(),
+        }
+    }
+
     fn eval_eab_bi_gauge(
         &mut self,
         [source, target]: &[bicone::Grade; 2],
@@ -20499,6 +20548,9 @@ impl Engine {
             TypedForm::EAbSpherePack(inputs) => self.eval_sphere_pack(inputs),
             TypedForm::EAbBiOperation(operation, grade, input) => self.eval_eab_bi_operation(*operation, grade, input),
             TypedForm::EAbBiGauge(grades, inputs) => self.eval_eab_bi_gauge(grades, inputs),
+            TypedForm::EAbBiTransgression(operation, name, input) => {
+                self.eval_eab_bi_transgression(*operation, name, input)
+            }
             TypedForm::EAbCup(operation, inputs) => self.eval_eab_cup(*operation, inputs),
             TypedForm::EAbIsParabolic(grade, input) => {
                 let Value::EAbH(class) = self.eval(input)? else { unreachable!() };
@@ -22647,6 +22699,7 @@ macro_rules! eab_expression {
             | ExprForm::EAbBiGenerator(..)
             | ExprForm::EAbBiTerm(..)
             | ExprForm::EAbBiOperation(..)
+            | ExprForm::EAbBiTransgression(..)
             | ExprForm::EAbBiGauge(..)
     };
 }
@@ -28178,6 +28231,31 @@ impl Checker<'_> {
             form @ (ExprForm::EAbBiGenerator(..) | ExprForm::EAbBiTerm(..)) => self.expr_eab_bi_constant(form),
             ExprForm::EAbBiOperation(operation, input) => self.expr_eab_bi_operation(operation, *input),
             ExprForm::EAbBiGauge(target, inputs) => self.expr_eab_bi_gauge(target, *inputs),
+            ExprForm::EAbBiTransgression(operation, name, input) => {
+                use bicone::transgression;
+                use crate::syntax::EAbBiTransgressionOp::{CanLift, Lift, Obstruction, Reduce};
+                let input = self.expr(*input)?;
+                let Kind::EAbH(source) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, operation.name(), "an EAbH class"));
+                };
+                let pair = self.model.eab_bi_pair(&name)?;
+                let ty = match operation {
+                    Lift => {
+                        let grade = transgression::lift_grade(&pair, name.text.as_str().into(), source)?;
+                        self.model.eab_bi_type(grade, true)?
+                    }
+                    Obstruction => self.model.eab_h_type(transgression::obstruction_grade(&pair, source)?)?,
+                    Reduce => {
+                        transgression::quotient_grade(&pair, source)?;
+                        input.ty
+                    }
+                    CanLift => {
+                        transgression::obstruction_grade(&pair, source)?;
+                        self.model.named("S").unwrap()
+                    }
+                };
+                Ok((ty, TypedForm::EAbBiTransgression(operation, name, Box::new(input))))
+            }
             ExprForm::EAbSphereOperation(operation, characters, input) => {
                 self.expr_sphere_operation(operation, characters, *input)
             }

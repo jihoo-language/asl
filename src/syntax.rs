@@ -1143,6 +1143,25 @@ pub(crate) enum EAbCupOp {
     SwapNull,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum EAbBiTransgressionOp {
+    Lift,
+    Obstruction,
+    Reduce,
+    CanLift,
+}
+
+impl EAbBiTransgressionOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Lift => "eabBiLift",
+            Self::Obstruction => "eabBiObstruction",
+            Self::Reduce => "eabBiObstructionReduce",
+            Self::CanLift => "eabBiCanLift",
+        }
+    }
+}
+
 impl EAbCupOp {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -1629,6 +1648,7 @@ pub(crate) enum ExprForm {
     EAbBiTerm(Box<EAbBiSpec>, usize, i128, Vec<usize>),
     EAbBiOperation(EAbBiOp, Box<ParsedExpr>),
     EAbBiGauge(Label, Box<[ParsedExpr; 2]>),
+    EAbBiTransgression(EAbBiTransgressionOp, Label, Box<ParsedExpr>),
     EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
     EAbEuler(Vec<usize>, Vec<usize>, bool),
     EAbOperation(EAbUnary, Box<ParsedExpr>),
@@ -1970,6 +1990,7 @@ pub(crate) enum StatementForm {
     EAbKoszulPair(Label, Box<[Vec<usize>; 3]>, Box<ParsedExpr>),
     EAbBiDims(Box<EAbBiSpec>),
     EAbBiWitness(Box<EAbBiSpec>, usize),
+    EAbBiTransgression(Label, Box<ParsedExpr>),
     EAbHDims(Vec<usize>, usize, usize),
     EAbSphereReport(ParsedSphereGrade, bool),
     DeclarePlumbing(Label, Vec<i128>, Vec<[usize; 2]>),
@@ -16019,6 +16040,11 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 form
             }
+            Token::Word("eabBiTransgression") => {
+                self.advance()?;
+                let (pair, input) = self.eab_bi_transgression_input(0)?;
+                StatementForm::EAbBiTransgression(pair, Box::new(input))
+            }
             Token::Word("eabHDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -27389,6 +27415,24 @@ impl<'src> Parser<'src> {
                 ) {
                     return self.eab_bi_expression(&name.text, span, nest);
                 }
+                if self.token() == Token::LBracket {
+                    let operation = match name.text.as_str() {
+                        "eabBiLift" => Some(EAbBiTransgressionOp::Lift),
+                        "eabBiObstruction" => Some(EAbBiTransgressionOp::Obstruction),
+                        "eabBiObstructionReduce" => Some(EAbBiTransgressionOp::Reduce),
+                        "eabBiCanLift" => Some(EAbBiTransgressionOp::CanLift),
+                        _ => None,
+                    };
+                    if let Some(operation) = operation {
+                        let (pair, input) = self.eab_bi_transgression_input(nest)?;
+                        let depth = input.depth + 1;
+                        return expr(
+                            span,
+                            ExprForm::EAbBiTransgression(operation, pair, Box::new(input)),
+                            depth,
+                        );
+                    }
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -29282,6 +29326,13 @@ impl<'src> Parser<'src> {
             degree,
             twist,
         })
+    }
+
+    fn eab_bi_transgression_input(&mut self, nest: usize) -> Result<(Label, ParsedExpr)> {
+        self.expect(Token::LBracket)?;
+        let pair = self.label()?;
+        self.expect(Token::RBracket)?;
+        Ok((pair, self.paren_expr(nest)?))
     }
 
     fn eab_bi_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {

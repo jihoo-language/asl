@@ -25,8 +25,16 @@ pub(crate) struct Group {
 
 impl Group {
     pub(crate) fn build(model: &mut Model, grade: &Grade) -> Result<Self> {
+        Self::build_with_retained(model, grade, 0)
+    }
+
+    pub(crate) fn build_with_retained(
+        model: &mut Model,
+        grade: &Grade,
+        mut retained: usize,
+    ) -> Result<Self> {
+        check_storage(retained)?;
         let width = grade.width();
-        let mut retained = 0;
         let mut layer = |degree, frame_cells| {
             let available = MAX_PIVOT_CELLS - retained;
             let basis = basis(model, width, degree, available / (width + 1 + frame_cells))?;

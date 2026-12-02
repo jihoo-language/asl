@@ -1,5 +1,7 @@
 //! Integral secondary Euler–Koszul complexes with specified cup commutator fillers.
 
+pub(crate) mod transgression;
+
 use std::cmp::Ordering;
 use std::rc::Rc;
 
