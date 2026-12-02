@@ -1075,6 +1075,8 @@ enum TypedForm {
     Constant(Value),
     SingerHochOperation(SingerHochOp, singer_hoch::Grade, Box<TypedExpr>),
     SingerHochCup(SingerCupOp, Box<[TypedExpr; 2]>),
+    SingerHHMasseyOrigin(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 3]>),
+    SingerHHMasseyCandidate(crate::syntax::SingerHHMasseyOp, Box<[TypedExpr; 4]>),
     SingerHochPageOperation(SingerHochPageOp, hoch_page::Grade, Box<TypedExpr>),
     SingerHochTertiary(singer_hoch::Grade),
     SingerUnary(SingerUnary, Box<TypedExpr>),
@@ -6099,6 +6101,7 @@ impl Engine {
                 let chain = grade.chain;
                 format!("singerHochPageDims[{},{},{},{},{},{}] = dimension {dimension}, differential rank {rank}", chain.rank, chain.stem, chain.shift, grade.r, chain.arity, grade.p)
             }
+            StatementForm::SingerHHMasseyChoice(operands) => self.singer_massey_choice(operands)?,
             StatementForm::SingerHochDims(grade) => {
                 let dims = self.model.singer_hoch_homology(grade)?.dimensions();
                 format!(
@@ -14135,6 +14138,72 @@ impl Engine {
         }
     }
 
+    fn eval_singer_hh<const N: usize>(
+        &mut self,
+        operands: &[TypedExpr; N],
+    ) -> Result<[(singer_hoch::Grade, Rc<[usize]>); N]> {
+        let mut result = Vec::with_capacity(N);
+        for operand in operands {
+            let Kind::SingerHH(grade) = *self.model.kind(operand.ty) else {
+                unreachable!()
+            };
+            let Value::Class(support) = self.eval(operand)? else {
+                unreachable!()
+            };
+            result.push((grade, support));
+        }
+        Ok(result.try_into().unwrap_or_else(|_| unreachable!()))
+    }
+
+    fn eval_singer_massey_origin(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: &[TypedExpr; 3],
+    ) -> Result<Value> {
+        use crate::syntax::SingerHHMasseyOp;
+        use singer_hoch::massey;
+        let values = self.eval_singer_hh(operands)?;
+        let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        let output = match operation {
+            SingerHHMasseyOp::Cochain => massey::cochain(&mut self.model, inputs)?,
+            SingerHHMasseyOp::Class => massey::cohomology(&mut self.model, inputs)?,
+            _ => unreachable!(),
+        };
+        self.model.allocate(output.len())?;
+        Ok(Value::Class(output.into()))
+    }
+
+    fn eval_singer_massey_candidate(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: &[TypedExpr; 4],
+    ) -> Result<Value> {
+        use crate::syntax::SingerHHMasseyOp;
+        use singer_hoch::massey;
+        let values = self.eval_singer_hh(operands)?;
+        let [candidate, x, y, z] = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        match operation {
+            SingerHHMasseyOp::Contains => {
+                let contains = massey::contains(&mut self.model, candidate, [x, y, z])?;
+                Ok(Value::Point(usize::from(contains)))
+            }
+            SingerHHMasseyOp::Lift => {
+                let words = massey::lift(&mut self.model, candidate, [x, y, z])?;
+                self.model.allocate(words.len())?;
+                Ok(Value::Class(words.into()))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn singer_massey_choice(&mut self, operands: Box<[ParsedExpr; 4]>) -> Result<String> {
+        let (_, typed) = self.checker().singer_massey_candidate(operands, "singerHHMasseyChoice")?;
+        let values = self.eval_singer_hh(&typed)?;
+        let [candidate, x, y, z] = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        let choice = singer_hoch::massey::choice(&mut self.model, candidate, [x, y, z])?;
+        Ok(format!("singerHHMasseyChoice = {}", choice.report()))
+    }
+
     fn eval(&mut self, expr: &TypedExpr) -> Result<Value> {
         self.eval_inner(expr).map_err(|error| error.at(expr.span))
     }
@@ -14146,6 +14215,12 @@ impl Engine {
             &TypedForm::Local(index) => Ok(self.locals[index].clone()),
             &TypedForm::Point(index) => Ok(Value::Point(index)),
             TypedForm::Constant(value) => Ok(value.clone()),
+            TypedForm::SingerHHMasseyOrigin(operation, operands) => {
+                self.eval_singer_massey_origin(*operation, operands)
+            }
+            TypedForm::SingerHHMasseyCandidate(operation, operands) => {
+                self.eval_singer_massey_candidate(*operation, operands)
+            }
             TypedForm::SingerHochCup(operation, operands) => {
                 use singer_hoch::cup;
                 let [left, right] = operands.as_ref();
@@ -21635,6 +21710,8 @@ macro_rules! singer_expression {
             | ExprForm::SingerHochTertiary(..)
             | ExprForm::SingerHochOperation(..)
             | ExprForm::SingerHochCup(..)
+            | ExprForm::SingerHHMasseyOrigin(..)
+            | ExprForm::SingerHHMasseyCandidate(..)
             | ExprForm::SingerGenerator(..)
             | ExprForm::SingerUnary(..)
             | ExprForm::SingerCoherence(..)
@@ -26617,6 +26694,12 @@ impl Checker<'_> {
                 let value = self.generator(ty, rank, index, at)?;
                 Ok((ty, TypedForm::Constant(value)))
             }
+            ExprForm::SingerHHMasseyOrigin(operation, operands) => {
+                self.singer_massey_origin(operation, operands)
+            }
+            ExprForm::SingerHHMasseyCandidate(operation, operands) => {
+                self.singer_massey_candidate_expr(operation, operands)
+            }
             ExprForm::SingerHochCup(operation, operands) => {
                 use singer_hoch::cup;
                 let [left, right] = *operands;
@@ -31377,6 +31460,58 @@ impl Checker<'_> {
         let grade = singer::coherence::repair::bidegree(grades)?;
         let operands: Box<[TypedExpr; 4]> = operands.try_into().unwrap_or_else(|_| unreachable!());
         Ok((*operands, grade))
+    }
+
+    fn singer_massey_inputs(
+        &mut self,
+        [x, y, z]: [ParsedExpr; 3],
+        name: &str,
+    ) -> Result<(singer_hoch::Grade, [TypedExpr; 3])> {
+        let args = [self.expr(x)?, self.expr(y)?, self.expr(z)?];
+        let [x, y, z] = args.each_ref().map(|operand| match self.model.kind(operand.ty) {
+            Kind::SingerHH(grade) => Ok(*grade),
+            _ => Err(self.invalid_operand(operand, name, "a Singer Hochschild class")),
+        });
+        Ok((singer_hoch::massey::grade([x?, y?, z?])?, args))
+    }
+
+    fn singer_massey_candidate(
+        &mut self,
+        operands: Box<[ParsedExpr; 4]>,
+        name: &str,
+    ) -> Result<(singer_hoch::Grade, [TypedExpr; 4])> {
+        let [candidate, x, y, z] = *operands;
+        let (output, [x, y, z]) = self.singer_massey_inputs([x, y, z], name)?;
+        let candidate = self.expr(candidate)?;
+        let target = self.model.singer_hoch_type(output, true)?;
+        self.require_type(target, &candidate, name)?;
+        Ok((output, [candidate, x, y, z]))
+    }
+
+    fn singer_massey_candidate_expr(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: Box<[ParsedExpr; 4]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerHHMasseyOp;
+        let (grade, operands) = self.singer_massey_candidate(operands, operation.name())?;
+        let ty = match operation {
+            SingerHHMasseyOp::Contains => self.model.named("S").unwrap(),
+            SingerHHMasseyOp::Lift => self.model.singer_hoch_type(grade, false)?,
+            _ => unreachable!(),
+        };
+        Ok((ty, TypedForm::SingerHHMasseyCandidate(operation, Box::new(operands))))
+    }
+
+    fn singer_massey_origin(
+        &mut self,
+        operation: crate::syntax::SingerHHMasseyOp,
+        operands: Box<[ParsedExpr; 3]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::SingerHHMasseyOp;
+        let (grade, operands) = self.singer_massey_inputs(*operands, operation.name())?;
+        let ty = self.model.singer_hoch_type(grade, matches!(operation, SingerHHMasseyOp::Class))?;
+        Ok((ty, TypedForm::SingerHHMasseyOrigin(operation, Box::new(operands))))
     }
 
     fn singer_operand(&self, value: &TypedExpr, operation: &str) -> Result<singer::Grade> {

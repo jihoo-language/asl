@@ -990,6 +990,25 @@ impl SingerHochPageOp {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SingerHHMasseyOp {
+    Cochain,
+    Class,
+    Contains,
+    Lift,
+}
+
+impl SingerHHMasseyOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Cochain => "singerHHMasseyCochain",
+            Self::Class => "singerHHMassey",
+            Self::Contains => "singerHHMasseyContains",
+            Self::Lift => "singerHHMasseyLift",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1002,6 +1021,8 @@ pub(crate) enum ExprForm {
     SingerHochTertiary(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
     SingerHochOperation(SingerHochOp, Box<ParsedExpr>),
     SingerHochCup(SingerCupOp, Box<[ParsedExpr; 2]>),
+    SingerHHMasseyOrigin(SingerHHMasseyOp, Box<[ParsedExpr; 3]>),
+    SingerHHMasseyCandidate(SingerHHMasseyOp, Box<[ParsedExpr; 4]>),
     SingerGenerator(usize, usize, usize, Span),
     SingerUnary(SingerUnary, Box<ParsedExpr>),
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
@@ -1924,6 +1945,7 @@ pub(crate) enum StatementForm {
     RvSingerData(Vec<usize>, usize),
     RvSingerSq0Data(Vec<usize>, usize, usize),
     SingerHochDims(crate::rv_poly::hit::transfer::domain::hochschild::Grade),
+    SingerHHMasseyChoice(Box<[ParsedExpr; 4]>),
     SingerHochPageDims(crate::rv_poly::hit::transfer::domain::hochschild::page::Grade),
     SingerIndecomposables(usize, usize),
     SingerRepairData(Box<[ParsedExpr; 4]>),
@@ -19334,6 +19356,10 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::SingerHochPageDims(grade)
             }
+            Token::Word("singerHHMasseyChoice") => {
+                self.advance()?;
+                StatementForm::SingerHHMasseyChoice(Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("singerHochDims") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -25884,6 +25910,30 @@ impl<'src> Parser<'src> {
                     if let Some(operation) = SingerCupOp::from_name(&name.text) {
                         return self.singer_cup(operation, span, nest);
                     }
+                }
+                if matches!(name.text.as_str(), "singerHHMasseyCochain" | "singerHHMassey")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerHHMasseyCochain" {
+                        SingerHHMasseyOp::Cochain
+                    } else {
+                        SingerHHMasseyOp::Class
+                    };
+                    let args = self.paren_arguments::<3>(nest)?;
+                    let depth = args.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerHHMasseyOrigin(operation, Box::new(args)), depth);
+                }
+                if matches!(name.text.as_str(), "singerHHMasseyContains" | "singerHHMasseyLift")
+                    && self.token() == Token::LParen
+                {
+                    let operation = if name.text == "singerHHMasseyContains" {
+                        SingerHHMasseyOp::Contains
+                    } else {
+                        SingerHHMasseyOp::Lift
+                    };
+                    let args = self.paren_arguments::<4>(nest)?;
+                    let depth = args.iter().map(|e| e.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerHHMasseyCandidate(operation, Box::new(args)), depth);
                 }
                 if name.text == "singerHochPageGen" && self.eat(Token::LBracket)? {
                     let grade = self.singer_hoch_page_grade()?;

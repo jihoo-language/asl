@@ -487,7 +487,7 @@ pub(super) fn yoneda_column(
     target.project(model, &product)
 }
 
-pub(super) fn detector(
+pub(in crate::rv_poly::hit::transfer::domain) fn detector(
     model: &mut Model,
     span: &Basis,
     free: usize,
