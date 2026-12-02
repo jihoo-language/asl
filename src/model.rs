@@ -41,6 +41,7 @@ use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::morphisms::perturbation::{self, Perturbation};
 use crate::elementary_cochains::twisted_complex::morphisms::morse::Morse;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
+use morphisms::deformation::{hom as def_hom, Deformation};
 use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use filtration::pages as tw_page;
@@ -487,6 +488,8 @@ pub(crate) enum Kind {
     EAbTwH(twisted::Grade),
     EAbTwGauge(morphisms::deformation::Grade),
     EAbTwDef(morphisms::deformation::Grade),
+    EAbDefHom(def_hom::Grade),
+    EAbDefExt(def_hom::Grade),
     EAbTwHom(morphisms::Grade),
     EAbTwExt(morphisms::Grade),
     EAbTwSliceCochain(filtration::Grade),
@@ -782,6 +785,8 @@ pub(crate) enum Value {
     EAbTwH(Rc<eab::cohomology::Class>),
     EAbTwGauge(Rc<morphisms::gauge::Gauge>),
     EAbTwDef(Rc<morphisms::deformation::Deformation>),
+    EAbDefHom(Rc<def_hom::Series>),
+    EAbDefExt(Rc<eab::cohomology::Class>),
     EAbTwHom(Rc<morphisms::Cochain>),
     EAbTwExt(Rc<eab::cohomology::Class>),
     EAbCochain(eab::Support),
@@ -876,6 +881,8 @@ pub(crate) struct Model {
     eab_tw_octahedra: HashMap<Rc<str>, Rc<octahedron::Octahedron>>,
     eab_tw_groups: HashMap<twisted::Grade, Rc<twisted::Group>>,
     eab_tw_ext_groups: HashMap<morphisms::Grade, Rc<morphisms::Group>>,
+    eab_def_objects: HashMap<Rc<str>, Rc<Deformation>>,
+    eab_def_ext_groups: HashMap<def_hom::Grade, Rc<def_hom::Group>>,
     eab_tw_filtrations: HashMap<Rc<str>, (Rc<str>, Rc<filtration::Filtration>)>,
     eab_tw_slice_groups: HashMap<filtration::Grade, Rc<twisted::Group>>,
     eab_tw_pages: HashMap<tw_page::Grade, Rc<tw_page::Page>>,
@@ -1095,6 +1102,8 @@ impl Model {
             eab_tw_octahedra: HashMap::new(),
             eab_tw_groups: HashMap::new(),
             eab_tw_ext_groups: HashMap::new(),
+            eab_def_objects: HashMap::new(),
+            eab_def_ext_groups: HashMap::new(),
             eab_tw_filtrations: HashMap::new(),
             eab_tw_slice_groups: HashMap::new(),
             eab_tw_pages: HashMap::new(),
@@ -1973,6 +1982,97 @@ impl Model {
         self.inhabited_type(Kind::EAbTwDef(grade), 0)
     }
 
+    pub(crate) fn define_eab_def_object(
+        &mut self,
+        name: Label,
+        jet: Rc<Deformation>,
+    ) -> Result<()> {
+        if self.eab_def_objects.contains_key(name.text.as_str()) {
+            return Err(Error::new(
+                name.span,
+                format!("deformation object '{}' is already defined", name.text),
+            ));
+        }
+        self.allocate(4 + name.text.len())?;
+        self.eab_def_objects.insert(name.text.into(), jet);
+        Ok(())
+    }
+
+    pub(crate) fn eab_def_object(&self, name: &Label) -> Result<Rc<Deformation>> {
+        self.eab_def_objects
+            .get(name.text.as_str())
+            .cloned()
+            .ok_or_else(|| {
+                Error::new(
+                    name.span,
+                    format!("unknown deformation object '{}'", name.text),
+                )
+            })
+    }
+
+    pub(crate) fn eab_def_hom_grade(
+        &self,
+        source: &Label,
+        target: &Label,
+        degree: i128,
+        twist: usize,
+    ) -> Result<def_hom::Grade> {
+        let a = self.eab_def_object(source)?;
+        let b = self.eab_def_object(target)?;
+        let grade = def_hom::Grade {
+            source: source.text.as_str().into(),
+            target: target.text.as_str().into(),
+            degree,
+            twist,
+        };
+        def_hom::Hom::new(&a, &b, &grade)?;
+        Ok(grade)
+    }
+
+    pub(crate) fn eab_def_hom_objects(
+        &self,
+        grade: &def_hom::Grade,
+    ) -> (Rc<Deformation>, Rc<Deformation>) {
+        (
+            self.eab_def_objects[grade.source.as_ref()].clone(),
+            self.eab_def_objects[grade.target.as_ref()].clone(),
+        )
+    }
+
+    pub(crate) fn eab_def_hom_type(
+        &mut self,
+        grade: def_hom::Grade,
+        class: bool,
+    ) -> Result<TypeId> {
+        self.inhabited_type(
+            if class {
+                Kind::EAbDefExt(grade)
+            } else {
+                Kind::EAbDefHom(grade)
+            },
+            0,
+        )
+    }
+
+    pub(crate) fn eab_def_ext_group(
+        &mut self,
+        grade: &def_hom::Grade,
+    ) -> Result<Rc<def_hom::Group>> {
+        if let Some(group) = self.eab_def_ext_groups.get(grade) {
+            return Ok(group.clone());
+        }
+        let (source, target) = self.eab_def_hom_objects(grade);
+        let group = Rc::new(def_hom::Group::build(self, source, target, grade)?);
+        self.allocate(group.cells())?;
+        self.eab_def_ext_groups.insert(grade.clone(), group.clone());
+        Ok(group)
+    }
+
+    fn eab_def_hom_is_zero(&self, grade: &def_hom::Grade) -> bool {
+        let (source, target) = self.eab_def_hom_objects(grade);
+        def_hom::Hom::new(&source, &target, grade).is_ok_and(def_hom::Hom::is_zero)
+    }
+
     pub(crate) fn eab_tw_hom_grade(
         &self, source: &Label, target: &Label, degree: i128, twist: usize,
     ) -> Result<morphisms::Grade> {
@@ -2633,6 +2733,8 @@ impl Model {
             Kind::EAbTwDef(..) => usize::MAX,
             Kind::EAbTwHom(ref grade) if self.eab_tw_hom_is_zero(grade) => 1,
             Kind::EAbTwHom(..) | Kind::EAbTwExt(..) => usize::MAX,
+            Kind::EAbDefHom(ref grade) if self.eab_def_hom_is_zero(grade) => 1,
+            Kind::EAbDefHom(..) | Kind::EAbDefExt(..) => usize::MAX,
             Kind::EAbTwSliceCochain(..) | Kind::EAbTwSliceH(..) => usize::MAX,
             Kind::EAbTwPage(..) => usize::MAX,
             Kind::EAbH(ref grade) if grade.is_zero() || (grade.degree == 0 && grade.twist != 0) => 1,
@@ -2992,6 +3094,8 @@ impl Model {
                 | Kind::EAbTwCochain(..)
                 | Kind::EAbTwH(..)
                 | Kind::EAbTwDef(..)
+                | Kind::EAbDefHom(..)
+                | Kind::EAbDefExt(..)
                 | Kind::EAbTwGauge(..)
                 | Kind::EAbTwHom(..)
                 | Kind::EAbTwExt(..)
@@ -9653,6 +9757,8 @@ impl Model {
             | Kind::EAbTwCochain(..)
             | Kind::EAbTwH(..)
             | Kind::EAbTwDef(..)
+            | Kind::EAbDefHom(..)
+            | Kind::EAbDefExt(..)
             | Kind::EAbTwGauge(..)
             | Kind::EAbTwHom(..)
             | Kind::EAbTwExt(..)
@@ -10099,6 +10205,17 @@ impl Model {
                 "EAbTwDef({}, {}, {})",
                 grade.object, grade.character, grade.order
             )),
+            Kind::EAbDefHom(grade) | Kind::EAbDefExt(grade) => {
+                let name = if matches!(self.kind(ty), Kind::EAbDefExt(..)) {
+                    "EAbDefExt"
+                } else {
+                    "EAbDefHom"
+                };
+                out.push(&format!(
+                    "{name}({}, {}, {}, {})",
+                    grade.source, grade.target, grade.degree, grade.twist
+                ))
+            }
             Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) => {
                 let name = if matches!(self.kind(ty), Kind::EAbTwExt(..)) { "EAbTwExt" } else { "EAbTwHom" };
                 out.push(&format!("{name}({}, {}, {}, {})", grade.source, grade.target, grade.degree, grade.twist))
@@ -10710,10 +10827,14 @@ impl Model {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
             (Value::EAbTwH(left), Value::EAbTwH(right))
-            | (Value::EAbTwExt(left), Value::EAbTwExt(right)) => {
+            | (Value::EAbTwExt(left), Value::EAbTwExt(right))
+            | (Value::EAbDefExt(left), Value::EAbDefExt(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
             (Value::EAbTwGauge(left), Value::EAbTwGauge(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
+            }
+            (Value::EAbDefHom(left), Value::EAbDefHom(right)) => {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => {
@@ -11215,7 +11336,8 @@ impl Model {
                 }
             }
             (Value::EAbTwH(left), Value::EAbTwH(right))
-            | (Value::EAbTwExt(left), Value::EAbTwExt(right)) => {
+            | (Value::EAbTwExt(left), Value::EAbTwExt(right))
+            | (Value::EAbDefExt(left), Value::EAbDefExt(right)) => {
                 if Rc::ptr_eq(left, right) {
                     Ok(Ordering::Equal)
                 } else {
@@ -11223,6 +11345,7 @@ impl Model {
                 }
             }
             (Value::EAbTwGauge(left), Value::EAbTwGauge(right)) => left.compare(self, right),
+            (Value::EAbDefHom(left), Value::EAbDefHom(right)) => left.compare(self, right),
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => left.compare(self, right),
             (Value::EAbTwCochain(left), Value::EAbTwCochain(right))
             | (Value::EAbTwHom(left), Value::EAbTwHom(right)) => {
@@ -12712,6 +12835,27 @@ impl Model {
                     )?;
                     vec![Value::EAbTwDef(jet.persist(self)?)]
                 }
+                Kind::EAbDefHom(ref grade) => {
+                    if !self.eab_def_hom_is_zero(grade) {
+                        return Err(Error::plain(
+                            "cannot enumerate a formal mapping group with a nonempty cochain basis",
+                        ));
+                    }
+                    vec![Value::EAbDefHom(Rc::default())]
+                }
+                Kind::EAbDefExt(ref grade) => {
+                    let group = self.eab_def_ext_group(&grade.clone())?;
+                    if group.free_rank() != 0 {
+                        return Err(Error::plain(
+                            "cannot enumerate a formal mapping cohomology group with a free part",
+                        ));
+                    }
+                    self.eab_smith_elements(
+                        group.cardinality(),
+                        |model, index| group.indexed_class(model, index),
+                        Value::EAbDefExt,
+                    )?
+                }
                 Kind::EAbTwHom(ref grade) => {
                     if !self.eab_tw_hom_is_zero(grade) {
                         return Err(Error::plain("cannot enumerate a twisted mapping group with a nonempty cochain basis"));
@@ -13999,7 +14143,12 @@ impl Model {
                 }
                 out.push("]}")
             }
-            Value::EAbH(class) | Value::EAbSphereH(class) | Value::EAbBiH(class) | Value::EAbTwH(class) | Value::EAbTwExt(class) => {
+            Value::EAbH(class)
+            | Value::EAbSphereH(class)
+            | Value::EAbBiH(class)
+            | Value::EAbTwH(class)
+            | Value::EAbTwExt(class)
+            | Value::EAbDefExt(class) => {
                 self.spend(eab::cohomology::class_cells(class))?;
                 self.write_type(out, ty, 0)?;
                 out.push("{")?;
@@ -14033,6 +14182,27 @@ impl Model {
                     out.push(&format!("w{}=", i + 1))?;
                     let grade = gauge.grade().hom_grade(i + 1, 0);
                     let hom = morphisms::Hom::new(object, object, &grade)?;
+                    self.write_eab_tw_matrix(out, hom, matrix)?;
+                }
+                out.push("}")
+            }
+            Value::EAbDefHom(series) => {
+                let Kind::EAbDefHom(grade) = self.kind(ty) else {
+                    unreachable!()
+                };
+                let grade = grade.clone();
+                let (source, target) = self.eab_def_hom_objects(&grade);
+                let formal = def_hom::Hom::new(&source, &target, &grade)?;
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                for (position, (exponent, matrix)) in series.coefficients.iter().enumerate() {
+                    self.spend(1)?;
+                    if position != 0 {
+                        out.push(", ")?;
+                    }
+                    out.push(&format!("t^{exponent}="))?;
+                    let coefficient = formal.coefficient_grade(*exponent)?;
+                    let hom = morphisms::Hom::new(source.object(), target.object(), &coefficient)?;
                     self.write_eab_tw_matrix(out, hom, matrix)?;
                 }
                 out.push("}")

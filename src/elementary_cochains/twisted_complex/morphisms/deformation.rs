@@ -1,5 +1,6 @@
 //! Finite-order Maurer–Cartan jets in signed integral endomorphism complexes.
 
+pub(crate) mod hom;
 pub(crate) mod transfer;
 
 use std::cmp::Ordering;

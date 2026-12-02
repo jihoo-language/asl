@@ -55,6 +55,7 @@ use crate::elementary_cochains::twisted_complex::morphisms::fiber;
 use crate::elementary_cochains::twisted_complex::morphisms::fiber::octahedron;
 use crate::elementary_cochains::sphere::bicone;
 use crate::elementary_cochains::twisted_complex::{self as twisted, filtration, morphisms};
+use morphisms::deformation::hom as def_hom;
 use dickson::margolis;
 use eab::twisted_complex::filtration::pages as tw_page;
 use crate::error::{Error, Result, Span};
@@ -1124,6 +1125,9 @@ enum TypedForm {
     EAbTwGaugeTransport(crate::syntax::EAbTwGaugeTransportOp, Option<Label>, Option<usize>, Box<[TypedExpr]>),
     EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
+    EAbDefSeries(def_hom::Grade, Vec<(usize, TypedExpr)>),
+    EAbDefOperation(crate::syntax::EAbDefOp, def_hom::Grade, Box<TypedExpr>),
+    EAbDefCompose(Box<[(TypedExpr, def_hom::Grade); 2]>),
     EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
     EAbTwDefTransfer(crate::syntax::EAbTwDefTransferOp, Label, Box<TypedExpr>, Option<Box<TypedExpr>>),
     EAbTwDefBinary(crate::syntax::EAbTwDefPair, Box<[TypedExpr; 2]>),
@@ -2594,6 +2598,43 @@ impl Engine {
                     bracket.certify(model, &candidate)?.report()
                 })?;
                 format!("eabTwTodaWitness = {report}")
+            }
+            StatementForm::EAbDefObject(name, input) => {
+                let input = self.checker().expr(*input)?;
+                if !matches!(self.model.kind(input.ty), Kind::EAbTwDef(..)) {
+                    return Err(Error::new(
+                        input.span,
+                        "eabTwDefObject requires an EAbTwDef jet",
+                    ));
+                }
+                let Value::EAbTwDef(jet) = self.eval(&input)? else {
+                    unreachable!()
+                };
+                self.model.define_eab_def_object(name, jet)?;
+                return Ok(None);
+            }
+            StatementForm::EAbDefDims(spec, index) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let group = self.model.eab_def_ext_group(&grade)?;
+                let (source, target, degree, twist) =
+                    (&grade.source, &grade.target, grade.degree, grade.twist);
+                if let Some(index) = index {
+                    let witness = group.torsion_witness(&mut self.model, index)?;
+                    format!(
+                        "eabDefWitness[{source}, {target}, {degree}, {twist}, {index}] = {}",
+                        witness.report()?
+                    )
+                } else {
+                    format!(
+                        "eabDefDims[{source}, {target}, {degree}, {twist}] = {}",
+                        group.summary()?
+                    )
+                }
             }
             StatementForm::EAbTwExtDims(spec) => {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
@@ -15901,6 +15942,110 @@ impl Engine {
         Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
     }
 
+    fn eval_eab_def_series(
+        &mut self,
+        grade: &def_hom::Grade,
+        coefficients: &[(usize, TypedExpr)],
+    ) -> Result<Value> {
+        let (source, target) = self.model.eab_def_hom_objects(grade);
+        let hom = def_hom::Hom::new(&source, &target, grade)?;
+        let mut terms = Vec::with_capacity(coefficients.len());
+        for (index, coefficient) in coefficients {
+            let Value::EAbTwHom(matrix) = self.eval(coefficient)? else {
+                unreachable!()
+            };
+            terms.push((*index, matrix));
+        }
+        let series = def_hom::Series::from_coefficients(&mut self.model, hom, terms)?;
+        Ok(Value::EAbDefHom(series.persist(&mut self.model)?))
+    }
+
+    fn eval_eab_def_operation(
+        &mut self,
+        operation: crate::syntax::EAbDefOp,
+        grade: &def_hom::Grade,
+        input: &TypedExpr,
+    ) -> Result<Value> {
+        use crate::syntax::EAbDefOp as Op;
+        use eab::cohomology as h;
+        let (source, target) = self.model.eab_def_hom_objects(grade);
+        let hom = def_hom::Hom::new(&source, &target, grade)?;
+        match (operation, self.eval(input)?) {
+            (Op::Coefficient(index), Value::EAbDefHom(value)) => {
+                Ok(Value::EAbTwHom(value.coefficient(index)))
+            }
+            (Op::Differential, Value::EAbDefHom(value)) => {
+                let output = hom.differential(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::TimesT, Value::EAbDefHom(value)) => {
+                let output = hom.multiply_t(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Negate, Value::EAbDefHom(value)) => {
+                let output = value.negate(&mut self.model)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Class, Value::EAbDefHom(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let class = group.project(&mut self.model, &value)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            (Op::Representative, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = group.representative(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::Primitive, Value::EAbDefHom(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = group.primitive(&mut self.model, &value)?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Op::TimesT, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let output = self
+                    .model
+                    .eab_def_ext_group(&grade.times_t(hom.character()))?;
+                let class = group.multiply_t(&mut self.model, &value, &output)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            (Op::Negate, Value::EAbDefExt(value)) => {
+                let group = self.model.eab_def_ext_group(grade)?;
+                let class = group.negate(&mut self.model, &value)?;
+                Ok(Value::EAbDefExt(h::persist(&mut self.model, class)?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn eval_eab_def_compose(
+        &mut self,
+        [(first, f_grade), (then, g_grade)]: &[(TypedExpr, def_hom::Grade); 2],
+    ) -> Result<Value> {
+        match (self.eval(first)?, self.eval(then)?) {
+            (Value::EAbDefHom(f), Value::EAbDefHom(g)) => {
+                let (source, middle) = self.model.eab_def_hom_objects(f_grade);
+                let (same_middle, target) = self.model.eab_def_hom_objects(g_grade);
+                let first = def_hom::Hom::new(&source, &middle, f_grade)?;
+                let then = def_hom::Hom::new(&same_middle, &target, g_grade)?;
+                let output = def_hom::compose(&mut self.model, (first, &f), (then, &g))?;
+                Ok(Value::EAbDefHom(output.persist(&mut self.model)?))
+            }
+            (Value::EAbDefExt(f), Value::EAbDefExt(g)) => {
+                let first = self.model.eab_def_ext_group(f_grade)?;
+                let then = self.model.eab_def_ext_group(g_grade)?;
+                let output = self.model.eab_def_ext_group(&f_grade.compose(g_grade)?)?;
+                let class =
+                    def_hom::compose_classes(&mut self.model, (&first, &f), (&then, &g), &output)?;
+                Ok(Value::EAbDefExt(eab::cohomology::persist(
+                    &mut self.model,
+                    class,
+                )?))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn eval_eab_tw_hom_unary(
         &mut self,
         operation: crate::syntax::EAbTwHomOp,
@@ -16589,6 +16734,21 @@ impl Engine {
                     (BinaryOp::Add, Value::EAbTwCochain(a), Value::EAbTwCochain(b)) => {
                         let value = a.add(&mut self.model, &b)?;
                         Ok(Value::EAbTwCochain(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbDefHom(a), Value::EAbDefHom(b)) => {
+                        let value = a.add(&mut self.model, &b)?;
+                        Ok(Value::EAbDefHom(value.persist(&mut self.model)?))
+                    }
+                    (BinaryOp::Add, Value::EAbDefExt(a), Value::EAbDefExt(b)) => {
+                        let Kind::EAbDefExt(grade) = self.model.kind(expr.ty) else {
+                            unreachable!()
+                        };
+                        let group = self.model.eab_def_ext_group(&grade.clone())?;
+                        let value = group.add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbDefExt(eab::cohomology::persist(
+                            &mut self.model,
+                            value,
+                        )?))
                     }
                     (BinaryOp::Add, Value::EAbTwHom(a), Value::EAbTwHom(b)) => {
                         let value = a.add(&mut self.model, &b)?;
@@ -21750,6 +21910,13 @@ impl Engine {
             TypedForm::EAbTwTodaCandidate(operation, inputs) => {
                 self.eval_toda_candidate(*operation, inputs.each_ref())
             }
+            TypedForm::EAbDefSeries(grade, coefficients) => {
+                self.eval_eab_def_series(grade, coefficients)
+            }
+            TypedForm::EAbDefOperation(operation, grade, input) => {
+                self.eval_eab_def_operation(*operation, grade, input)
+            }
+            TypedForm::EAbDefCompose(operands) => self.eval_eab_def_compose(operands),
             TypedForm::EAbTwHomUnary(operation, grade, input) => {
                 self.eval_eab_tw_hom_unary(*operation, grade, input)
             }
@@ -23898,6 +24065,11 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwHomId(..)
             | ExprForm::EAbTwHomEntry(..)
             | ExprForm::EAbTwExtGen(..)
+            | ExprForm::EAbDefId(..)
+            | ExprForm::EAbDefGen(..)
+            | ExprForm::EAbDefSeries(..)
+            | ExprForm::EAbDefOperation(..)
+            | ExprForm::EAbDefCompose(..)
             | ExprForm::EAbTwHomUnary(..)
             | ExprForm::EAbTwHomBinary(..)
             | ExprForm::EAbTwOctMap(..)
@@ -24731,6 +24903,15 @@ impl Checker<'_> {
             TypeForm::EAbTwDef(object, character, order) => {
                 let grade = self.model.eab_tw_def_grade(&object, character, order)?;
                 self.model.eab_tw_def_type(grade)
+            }
+            TypeForm::EAbDefHom(spec, class) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                self.model.eab_def_hom_type(grade, class)
             }
             TypeForm::EAbTwHom(spec, cohomology) => {
                 let grade = self.model.eab_tw_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
@@ -25648,6 +25829,8 @@ impl Checker<'_> {
                     Kind::EAbTwCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwH(..) => Value::EAbTwH(Rc::default()),
                     Kind::EAbTwHom(..) => Value::EAbTwHom(Rc::default()),
+                    Kind::EAbDefHom(..) => Value::EAbDefHom(Rc::default()),
+                    Kind::EAbDefExt(..) => Value::EAbDefExt(Rc::default()),
                     Kind::EAbTwExt(..) => Value::EAbTwExt(Rc::default()),
                     Kind::EAbTwSliceCochain(..) => Value::EAbTwCochain(Rc::default()),
                     Kind::EAbTwSliceH(..) => Value::EAbTwH(Rc::default()),
@@ -30451,6 +30634,95 @@ impl Checker<'_> {
         )))
     }
 
+    fn expr_eab_def_operation(
+        &mut self,
+        operation: crate::syntax::EAbDefOp,
+        parsed: ParsedExpr,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbDefOp as Op;
+        let input = self.expr(parsed)?;
+        let (grade, class) = match (operation, self.model.kind(input.ty)) {
+            (
+                Op::Coefficient(_) | Op::Differential | Op::Class | Op::Primitive | Op::TimesT,
+                Kind::EAbDefHom(grade),
+            ) => (grade.clone(), false),
+            (Op::Representative | Op::TimesT, Kind::EAbDefExt(grade)) => (grade.clone(), true),
+            _ => {
+                let expected = match operation {
+                    Op::Representative => "an EAbDefExt class",
+                    Op::TimesT => "an EAbDefHom cochain or EAbDefExt class",
+                    _ => "an EAbDefHom cochain",
+                };
+                return Err(self.invalid_operand(&input, operation.name(), expected));
+            }
+        };
+        let (source, target) = self.model.eab_def_hom_objects(&grade);
+        let hom = def_hom::Hom::new(&source, &target, &grade)?;
+        let ty = match operation {
+            Op::Coefficient(index) => self
+                .model
+                .eab_tw_hom_type(hom.coefficient_grade(index)?, false)?,
+            Op::Differential => self.model.eab_def_hom_type(grade.next()?, false)?,
+            Op::Class => self.model.eab_def_hom_type(grade.clone(), true)?,
+            Op::Representative => self.model.eab_def_hom_type(grade.clone(), false)?,
+            Op::Primitive => self.model.eab_def_hom_type(grade.previous()?, false)?,
+            Op::TimesT => self
+                .model
+                .eab_def_hom_type(grade.times_t(hom.character()), class)?,
+            Op::Negate => unreachable!(),
+        };
+        Ok((
+            ty,
+            TypedForm::EAbDefOperation(operation, grade, Box::new(input)),
+        ))
+    }
+
+    fn expr_eab_def_compose(
+        &mut self,
+        [left, right]: [ParsedExpr; 2],
+    ) -> Result<(TypeId, TypedForm)> {
+        let first = self.expr(left)?;
+        let then = self.expr(right)?;
+        let (f, g, class) = match (self.model.kind(first.ty), self.model.kind(then.ty)) {
+            (Kind::EAbDefHom(f), Kind::EAbDefHom(g)) => (f.clone(), g.clone(), false),
+            (Kind::EAbDefExt(f), Kind::EAbDefExt(g)) => (f.clone(), g.clone(), true),
+            _ => {
+                return Err(Error::new(
+                    first.span,
+                    "eabDefCompose requires two EAbDefHom cochains or two EAbDefExt classes",
+                ))
+            }
+        };
+        let ty = self.model.eab_def_hom_type(f.compose(&g)?, class)?;
+        Ok((
+            ty,
+            TypedForm::EAbDefCompose(Box::new([(first, f), (then, g)])),
+        ))
+    }
+
+    fn expr_eab_def_series(
+        &mut self,
+        spec: crate::syntax::EAbTwHomSpec,
+        coefficients: Vec<(usize, ParsedExpr)>,
+    ) -> Result<(TypeId, TypedForm)> {
+        let grade =
+            self.model
+                .eab_def_hom_grade(&spec.source, &spec.target, spec.degree, spec.twist)?;
+        let (source, target) = self.model.eab_def_hom_objects(&grade);
+        let hom = def_hom::Hom::new(&source, &target, &grade)?;
+        let mut typed = Vec::with_capacity(coefficients.len());
+        for (index, expression) in coefficients {
+            let coefficient_type = self
+                .model
+                .eab_tw_hom_type(hom.coefficient_grade(index)?, false)?;
+            let coefficient = self.expr(expression)?;
+            self.require_type(coefficient_type, &coefficient, "eabDefSeries coefficient")?;
+            typed.push((index, coefficient));
+        }
+        let ty = self.model.eab_def_hom_type(grade.clone(), false)?;
+        Ok((ty, TypedForm::EAbDefSeries(grade, typed)))
+    }
+
     fn expr_eab_tw_hom_unary(&mut self, op: crate::syntax::EAbTwHomOp, input: ParsedExpr) -> Result<(TypeId, TypedForm)> {
         use crate::syntax::EAbTwHomOp::{Class, Differential, Get, Negate, Primitive, Representative};
         let input = self.expr(input)?;
@@ -30632,6 +30904,36 @@ impl Checker<'_> {
                     TypedForm::EAbTwTodaCandidate(operation, Box::new(inputs)),
                 ))
             }
+            ExprForm::EAbDefId(name) => {
+                let grade = self.model.eab_def_hom_grade(&name, &name, 0, 0)?;
+                let jet = self.model.eab_def_object(&name)?;
+                let identity = def_hom::identity(self.model, &jet)?.persist(self.model)?;
+                Ok((
+                    self.model.eab_def_hom_type(grade, false)?,
+                    TypedForm::Constant(Value::EAbDefHom(identity)),
+                ))
+            }
+            ExprForm::EAbDefGen(spec, index) => {
+                let grade = self.model.eab_def_hom_grade(
+                    &spec.source,
+                    &spec.target,
+                    spec.degree,
+                    spec.twist,
+                )?;
+                let group = self.model.eab_def_ext_group(&grade)?;
+                let class = eab::cohomology::persist(self.model, group.generator(index)?)?;
+                Ok((
+                    self.model.eab_def_hom_type(grade, true)?,
+                    TypedForm::Constant(Value::EAbDefExt(class)),
+                ))
+            }
+            ExprForm::EAbDefSeries(spec, coefficients) => {
+                self.expr_eab_def_series(*spec, coefficients)
+            }
+            ExprForm::EAbDefOperation(operation, input) => {
+                self.expr_eab_def_operation(operation, *input)
+            }
+            ExprForm::EAbDefCompose(operands) => self.expr_eab_def_compose(*operands),
             ExprForm::EAbTwHomId(name) => {
                 let grade = self.model.eab_tw_hom_grade(&name, &name, 0, 0)?;
                 let ty = self.model.eab_tw_hom_type(grade, false)?;
@@ -30725,6 +31027,17 @@ impl Checker<'_> {
                     return Ok((input.ty, TypedForm::EAbTwTop(
                         crate::syntax::EAbTwTopOp::Negate, grade.clone(), Box::new(input),
                     )));
+                }
+                if let Kind::EAbDefHom(grade) | Kind::EAbDefExt(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((
+                        input.ty,
+                        TypedForm::EAbDefOperation(
+                            crate::syntax::EAbDefOp::Negate,
+                            grade,
+                            Box::new(input),
+                        ),
+                    ));
                 }
                 if let Kind::EAbTwHom(grade) | Kind::EAbTwExt(grade) = self.model.kind(input.ty) {
                     return Ok((input.ty, TypedForm::EAbTwHomUnary(
@@ -35317,6 +35630,8 @@ impl Checker<'_> {
                         | Kind::EAbTwCochain(..)
                         | Kind::EAbTwH(..)
                         | Kind::EAbTwHom(..)
+                        | Kind::EAbDefHom(..)
+                        | Kind::EAbDefExt(..)
                         | Kind::EAbTwExt(..)
                         | Kind::EAbTwSliceCochain(..)
                         | Kind::EAbTwSliceH(..)

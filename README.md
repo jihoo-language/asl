@@ -4795,6 +4795,20 @@ The [gauge transport example](examples/elementary-abelian-gauge-transfer.asl)
 computes a nonzero transfer composition defect and its homotopy, lifts an
 arbitrary reduced gauge, and detects a relative obstruction modulo six.
 
+#### Formal deformation mapping complexes
+
+`eabTwDefObject A(jet);` names the actual validated jet returned by an `EAbTwDef` expression. It stores the jet directly. The source and target of a formal mapping complex can have different underlying twisted complexes. Their selected variables, formal character $\zeta$, and truncation order $N$ must agree.
+
+`EAbDefHom(A,B,k,lambda)` is the degree-$k$ mapping cochain group between the named objects over $S_N=\mathbb Z[t]/(t^{N+1})$, with total character `lambda`. The degree $k$ is signed. `eabDefSeries[A,B,k,lambda]{(j,fj),...}` evaluates the listed `EAbTwHom` coefficients and uses zero for omitted exponents. Coefficient $f_j$ has character $\lambda\mathbin{\mathrm{xor}}(j\bmod 2)\zeta$ and the nominal source and target names of the underlying complexes. `eabDefCoeff[j](f)` extracts it. The formal differential `eabDefD(f)` satisfies
+
+$$ (\partial f)_m=\partial_{\mathrm{base}} f_m+\sum_{i=1}^m\bigl(b_i f_{m-i}-(-1)^k f_{m-i}a_i\bigr). $$
+
+`eabDefCompose(f,g)` composes the first map with the second by truncated convolution, and `eabDefId[A]` is the constant identity. The formal parameter has degree zero, so convolution uses the signs of the underlying Hom compositions. The block from $t^r$ to $t^{r+j}$ has relative character $j\zeta$ because the two $r\zeta$ terms cancel. Multiplying two such blocks sums all paths whose offsets add to the output exponent. This gives the $S_N$-linear block Toeplitz composition and the graded commutator differential. The implementation uses sparse formal coefficients and a shared basis block per degree. A named jet can be used even when its whole ordinary Toeplitz realization exceeds the twisted-complex size limit.
+
+`EAbDefExt(A,B,k,lambda)` is the tracked integral Smith cohomology of this mapping complex. `eabDefDims[A,B,k,lambda];` reports the free rank and invariant factors. `eabDefGen[A,B,k,lambda,i]` selects a generator with free coordinates first. `eabDefClass(f)`, `eabDefRep(x)`, and `eabDefPrimitive(f)` project a closed cochain, lift a class, and fill a boundary, respectively. `eabDefWitness[A,B,k,lambda,i];` displays the cycle and primitive for the order relation at the zero-based torsion index `i`. It checks the differential of the primitive. Cochains and classes support `zero`, `add`, `neg`, and equality. Finite classes have bounded enumeration in mixed-radix Smith order. `eabDefCompose` acts on two classes by composing their actual cocycles before projecting.
+
+`eabDefMulT(f)` and `eabDefMulT(x)` multiply cochains and classes by $t$. They retain the degree, toggle the character by $\zeta$, and discard powers beyond $N$. The example gives a two-term differential $6+t$ at order three. Its first mapping cohomology has order $1296$, $t[1]=-6[1]$, and the constant multiple $1296$ is filled by $216-36t+6t^2-t^3$. The example also covers mixed invariant factors for $6+2t$, a free summand for $2t$, and an odd-degree map at nonzero formal character. [Formal mapping example](examples/elementary-abelian-formal-hom.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

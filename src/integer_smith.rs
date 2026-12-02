@@ -35,14 +35,33 @@ pub(crate) fn add_scaled(
     source: &Vector,
     factor: i128,
 ) -> Result<()> {
+    if try_add_scaled(model, target, source, factor)? {
+        Ok(())
+    } else {
+        Err(arithmetic())
+    }
+}
+
+// A false result signals only a signed narrowing failure. Resource failures
+// remain errors, and the caller can discard the partially accumulated vector.
+fn try_add_scaled(
+    model: &mut Model,
+    target: &mut Vector,
+    source: &Vector,
+    factor: i128,
+) -> Result<bool> {
     if factor == 0 {
-        return Ok(());
+        return Ok(true);
     }
     model.spend(source.len() * lookup_work(target.len() + source.len()))?;
     for (&i, &value) in source {
         let old = target.get(&i).copied().unwrap_or(0);
-        let change = factor.checked_mul(value).ok_or_else(arithmetic)?;
-        let new = old.checked_add(change).ok_or_else(arithmetic)?;
+        let Some(new) = factor
+            .checked_mul(value)
+            .and_then(|change| old.checked_add(change))
+        else {
+            return Ok(false);
+        };
         if new == 0 {
             target.remove(&i);
         } else {
@@ -52,7 +71,7 @@ pub(crate) fn add_scaled(
             target.insert(i, new);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[derive(Clone, Copy)]

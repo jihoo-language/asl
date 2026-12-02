@@ -65,7 +65,8 @@ impl TrackedHomology {
         for index in 0..source_width {
             let column = column(model, Adjacent::Incoming, index)?;
             let coordinates =
-                kernel_coordinates(model, &outgoing, width, &column, name, &noncycle)?;
+                kernel_coordinates(model, &outgoing, width, &column, name, &noncycle)?
+                    .ok_or_else(arithmetic)?;
             storage(
                 retained + frames + incoming.cells() + 6 * column.len() + 12 * coordinates.len(),
             )?;
@@ -201,30 +202,43 @@ impl TrackedHomology {
     }
 
     pub(crate) fn project(&self, model: &mut Model, cycle: &Vector) -> Result<Class> {
+        if let Some(class) = self.project_signed(model, cycle)? {
+            return Ok(class);
+        }
+        self.quotient_difference(model, cycle, &Vector::new())
+    }
+
+    fn project_signed(&self, model: &mut Model, cycle: &Vector) -> Result<Option<Class>> {
         storage(self.cells + 6 * (cycle.len() + 2 * self.kernel))?;
         let noncycle = format!("{} class requires a cycle", self.name);
-        let coordinates = kernel_coordinates(
+        let Some(coordinates) = kernel_coordinates(
             model,
             &self.outgoing,
             self.width,
             cycle,
             self.name,
             &noncycle,
-        )?;
+        )?
+        else {
+            return Ok(None);
+        };
         let mut result = Class::default();
         let boundary_rank = self.incoming.factors.len();
         for i in self.first_torsion..self.kernel {
-            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
+            let value = dot_wide(model, self.incoming.rows.coordinate(i), &coordinates)?;
             if i < boundary_rank {
-                let residue = value.rem_euclid(self.incoming.factors[i]);
+                let residue = residue(model, value, self.incoming.factors[i])?;
                 if residue != 0 {
                     result.torsion.insert(i - self.first_torsion, residue);
                 }
-            } else if value != 0 {
-                result.free.insert(i - boundary_rank, value);
+            } else {
+                let value = value.signed().ok_or_else(arithmetic)?;
+                if value != 0 {
+                    result.free.insert(i - boundary_rank, value);
+                }
             }
         }
-        Ok(result)
+        Ok(Some(result))
     }
 
     pub(crate) fn representative(&self, model: &mut Model, class: &Class) -> Result<Vector> {
@@ -268,32 +282,56 @@ impl TrackedHomology {
     }
 
     pub(crate) fn primitive(&self, model: &mut Model, cycle: &Vector) -> Result<Vector> {
+        if let Some(primitive) = self.primitive_signed(model, cycle)? {
+            return Ok(primitive);
+        }
+        self.primitive_difference(model, cycle, &Vector::new())
+    }
+
+    fn primitive_signed(&self, model: &mut Model, cycle: &Vector) -> Result<Option<Vector>> {
         storage(self.cells + 6 * (cycle.len() + self.kernel))?;
         let message = format!("{} primitive requires a boundary", self.name);
         let not_boundary = || Error::plain(&message);
-        let coordinates = kernel_coordinates(
+        let Some(coordinates) = kernel_coordinates(
             model,
             &self.outgoing,
             self.width,
             cycle,
             self.name,
             &message,
-        )?;
+        )?
+        else {
+            return Ok(None);
+        };
         let mut primitive = Vector::new();
         let retained = 6 * coordinates.len();
         for i in 0..self.kernel {
-            let value = dot(model, self.incoming.rows.coordinate(i), &coordinates)?;
-            if value == 0 {
+            let value = dot_wide(model, self.incoming.rows.coordinate(i), &coordinates)?;
+            if value.is_zero() {
                 continue;
             }
-            let divisor = self.incoming.factors.get(i).ok_or_else(not_boundary)?;
-            if value.rem_euclid(*divisor) != 0 {
-                return Err(not_boundary());
-            }
+            let &divisor = self.incoming.factors.get(i).ok_or_else(not_boundary)?;
+            let multiple = if let Some(value) = value.signed() {
+                if value.rem_euclid(divisor) != 0 {
+                    return Err(not_boundary());
+                }
+                value / divisor
+            } else {
+                let quotient = value
+                    .divide_exact(model, Wide::from_i128(divisor))?
+                    .ok_or_else(not_boundary)?;
+                let Some(quotient) = quotient.signed() else {
+                    return Ok(None);
+                };
+                quotient
+            };
             let basis = self.incoming.columns.basis(i);
-            self.add(model, &mut primitive, basis, value / divisor, retained)?;
+            storage(self.cells + retained + 6 * (primitive.len() + basis.len()))?;
+            if !super::try_add_scaled(model, &mut primitive, basis, multiple)? {
+                return Ok(None);
+            }
         }
-        Ok(primitive)
+        Ok(Some(primitive))
     }
 
     pub(crate) fn equal_mod_boundaries(
@@ -344,20 +382,7 @@ impl TrackedHomology {
             let mut value = self.project_difference_row(model, i, &coordinates)?;
             let order = self.incoming.factors.get(i);
             if let Some(&order) = order {
-                let residue = if let Some(coefficient) = value.signed() {
-                    coefficient.rem_euclid(order)
-                } else {
-                    let (_, magnitude) = value
-                        .magnitude
-                        .div_rem(model, Wide::from_i128(order).magnitude)?;
-                    let coefficient = magnitude.small().ok_or_else(arithmetic)? as i128;
-                    if value.negative && coefficient != 0 {
-                        order - coefficient
-                    } else {
-                        coefficient
-                    }
-                };
-                value = Wide::from_i128(residue);
+                value = Wide::from_i128(residue(model, value, order)?);
             }
             if !visit(i, order.is_some(), value, live)? {
                 return Ok(false);
@@ -479,6 +504,10 @@ fn smith_cells(smith: &Smith) -> usize {
     smith.rows.cells() + smith.columns.cells() + 2 * smith.factors.len()
 }
 
+// A wide coordinate may be a valid cycle even when its signed coordinate
+// vector cannot be materialized. The ordinary callers then use the same wide
+// reduction as a difference of cycles. Smith matrix construction needs an
+// actual signed coordinate vector for each incoming column.
 fn kernel_coordinates(
     model: &mut Model,
     smith: &Smith,
@@ -486,25 +515,25 @@ fn kernel_coordinates(
     chain: &Vector,
     name: &str,
     noncycle: &str,
-) -> Result<Vector> {
+) -> Result<Option<Vector>> {
     check_indices(chain, width, name)?;
     let rank = smith.factors.len();
     let mut coordinates = Vector::new();
     for i in 0..width {
-        let value = dot(model, smith.columns.coordinate(i), chain)?;
-        if value != 0 {
-            if i < rank {
-                return Err(Error::plain(noncycle));
-            }
-            storage(6 * (coordinates.len() + 1))?;
-            coordinates.insert(i - rank, value);
+        let value = dot_wide(model, smith.columns.coordinate(i), chain)?;
+        if value.is_zero() {
+            continue;
         }
+        if i < rank {
+            return Err(Error::plain(noncycle));
+        }
+        let Some(value) = value.signed() else {
+            return Ok(None);
+        };
+        storage(6 * (coordinates.len() + 1))?;
+        coordinates.insert(i - rank, value);
     }
-    Ok(coordinates)
-}
-
-fn dot(model: &mut Model, a: &Vector, b: &Vector) -> Result<i128> {
-    dot_wide(model, a, b)?.signed().ok_or_else(arithmetic)
+    Ok(Some(coordinates))
 }
 
 fn dot_wide(model: &mut Model, a: &Vector, b: &Vector) -> Result<Wide<9>> {
@@ -519,6 +548,21 @@ fn dot_wide(model: &mut Model, a: &Vector, b: &Vector) -> Result<Wide<9>> {
         }
     }
     Ok(sum)
+}
+
+fn residue<const N: usize>(model: &mut Model, value: Wide<N>, order: i128) -> Result<i128> {
+    if let Some(value) = value.signed() {
+        return Ok(value.rem_euclid(order));
+    }
+    let (_, magnitude) = value
+        .magnitude
+        .div_rem(model, Wide::from_i128(order).magnitude)?;
+    let residue = magnitude.small().ok_or_else(arithmetic)? as i128;
+    Ok(if value.negative && residue != 0 {
+        order - residue
+    } else {
+        residue
+    })
 }
 
 fn check_indices(vector: &Vector, width: usize, name: &str) -> Result<()> {
