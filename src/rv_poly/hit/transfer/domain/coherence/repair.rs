@@ -1,5 +1,7 @@
 //! Simultaneous binary homotopy corrections for one ordered Singer quartet.
 
+pub(crate) mod quadratic;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 

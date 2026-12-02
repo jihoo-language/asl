@@ -903,6 +903,7 @@ pub(crate) enum ExprForm {
     SingerCoherence(SingerCoherence, Box<[ParsedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[ParsedExpr]>),
     SingerRepaired(SingerRepaired, Box<[ParsedExpr; 4]>),
+    SingerQuarticCount(Box<[ParsedExpr; 5]>),
     SingerHigherContains(Box<ParsedExpr>, Box<[ParsedExpr]>),
     SingerProduct(Box<[ParsedExpr; 2]>),
     SingerProductNull(Box<[ParsedExpr; 2]>),
@@ -1817,6 +1818,7 @@ pub(crate) enum StatementForm {
     RvSingerSq0Data(Vec<usize>, usize, usize),
     SingerIndecomposables(usize, usize),
     SingerRepairData(Box<[ParsedExpr; 4]>),
+    SingerQuarticDistribution(Box<[ParsedExpr; 4]>),
     SingerHigherLocus(Option<Box<ParsedExpr>>, Box<[ParsedExpr]>),
     RvIdeal(Label, Vec<usize>, Vec<ParsedExpr>),
     RvRees(ReesOp, Label, Label, Vec<usize>, Vec<ParsedExpr>),
@@ -19199,6 +19201,10 @@ impl<'src> Parser<'src> {
                 self.advance()?;
                 StatementForm::SingerRepairData(Box::new(self.paren_arguments(0)?))
             }
+            Token::Word("singerQuarticDistribution") => {
+                self.advance()?;
+                StatementForm::SingerQuarticDistribution(Box::new(self.paren_arguments(0)?))
+            }
             Token::Word("singerIndecomposables") => {
                 self.advance()?;
                 self.expect(Token::LBracket)?;
@@ -25776,6 +25782,11 @@ impl<'src> Parser<'src> {
                         ExprForm::SingerRepaired(operation, Box::new(operands)),
                         depth,
                     );
+                }
+                if name.text == "singerQuarticCount" && self.token() == Token::LParen {
+                    let operands = self.paren_arguments(nest)?;
+                    let depth = operands.iter().map(|operand| operand.depth).max().unwrap_or(0) + 1;
+                    return expr(span, ExprForm::SingerQuarticCount(Box::new(operands)), depth);
                 }
                 if matches!(name.text.as_str(), "singerProduct" | "singerProductNull")
                     && self.token() == Token::LParen

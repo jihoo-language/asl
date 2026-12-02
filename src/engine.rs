@@ -1072,6 +1072,7 @@ enum TypedForm {
     SingerCoherence(SingerCoherence, Box<[TypedExpr; 3]>),
     SingerHigher(SingerHigher, Box<[TypedExpr]>),
     SingerRepaired(SingerRepaired, Box<[TypedExpr; 4]>),
+    SingerQuarticCount(Box<TypedExpr>, Box<[TypedExpr; 4]>),
     SingerHigherContains(Box<TypedExpr>, Box<[TypedExpr]>),
     SingerProduct(Box<[TypedExpr; 2]>),
     SingerProductNull(Box<[TypedExpr; 2]>),
@@ -6058,6 +6059,13 @@ impl Engine {
                 let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
                 let repair = repair::prepare(&mut self.model, inputs)?;
                 format!("singerRepairData = {}", repair.report(&mut self.model)?)
+            }
+            StatementForm::SingerQuarticDistribution(operands) => {
+                let (operands, _) = self
+                    .checker()
+                    .singer_quartet(*operands, "singerQuarticDistribution")?;
+                let calculator = self.singer_quartic(&operands)?;
+                format!("singerQuarticDistribution = {}", calculator.summary(&mut self.model)?)
             }
             StatementForm::SingerIndecomposables(rank, degree) => {
                 let grade = singer::Grade::new(rank, degree)?;
@@ -14221,6 +14229,14 @@ impl Engine {
                     SingerRepaired::Class => repair.class(&mut self.model),
                 }
             }
+            TypedForm::SingerQuarticCount(candidate, operands) => {
+                let Value::Class(coordinates) = self.eval(candidate)? else {
+                    unreachable!()
+                };
+                let calculator = self.singer_quartic(operands)?;
+                let count = calculator.count(&mut self.model, &coordinates)?;
+                rv_lens::rational_value(&mut self.model, rv_lens::Rational::integer(count))
+            }
             TypedForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
                 let values = self.singer_higher_values(operands)?;
@@ -21248,6 +21264,15 @@ impl Engine {
         singer::coherence::higher::locus::compute(&mut self.model, &inputs)
     }
 
+    fn singer_quartic(
+        &mut self,
+        operands: &[TypedExpr; 4],
+    ) -> Result<singer::coherence::repair::quadratic::Calculator> {
+        let values = self.singer_quartet(operands)?;
+        let inputs = values.each_ref().map(|(grade, support)| (*grade, support.as_ref()));
+        singer::coherence::repair::quadratic::compute(&mut self.model, inputs)
+    }
+
     fn scalar_arguments(&mut self, terms: &[TypedExpr]) -> Result<Vec<transfer::Input>> {
         terms
             .iter()
@@ -24687,6 +24712,12 @@ impl Checker<'_> {
                     SingerRepaired::Class => self.model.ext_type(s, t)?,
                 };
                 Ok((ty, TypedForm::SingerRepaired(operation, Box::new(operands))))
+            }
+            ExprForm::SingerQuarticCount(arguments) => {
+                let (candidate, operands) =
+                    self.singer_quartic_candidate(*arguments, "singerQuarticCount")?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                Ok((ty, TypedForm::SingerQuarticCount(Box::new(candidate), Box::new(operands))))
             }
             ExprForm::SingerHigher(operation, operands) => {
                 use singer::coherence::higher;
@@ -30897,6 +30928,16 @@ impl Checker<'_> {
             Kind::Singer(grade) => Ok(grade),
             _ => Err(self.invalid_operand(value, operation, "a Singer element")),
         }
+    }
+
+    fn singer_quartic_candidate(
+        &mut self,
+        [candidate, x, y, z, w]: [ParsedExpr; 5],
+        operation: &str,
+    ) -> Result<(TypedExpr, [TypedExpr; 4])> {
+        let (operands, grade) = self.singer_quartet([x, y, z, w], operation)?;
+        let candidate = self.singer_locus_candidate(candidate, grade, operation)?;
+        Ok((candidate, operands))
     }
 
     fn invalid_operand(&self, value: &TypedExpr, op: &str, expected: &str) -> Error {
