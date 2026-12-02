@@ -4299,6 +4299,16 @@ ASL checks that the nonempty join has one-dimensional reduced homology in exactl
 
 The three masks `1,2,3` on the two exchanged minima of `Ell` give $x_0x_1^2+x_0^2x_1$. The seven nonzero masks in three variables give the degree-seven Dickson invariant, with exponents $(1,2,4)$ in all six orders. The connected degree-one homology sphere of `Joined` gives $x_0^2+x_1^2$ with one factor and mask `3`. [Euler transgression example](examples/plumbing-euler.asl)
 
+### Integral Borel homology of plumbing joins
+
+`plumbBorelZ[P,m,h,d,eps]{k};` computes degree-$d$ integral Borel homology of the $m$-fold join of the cubical sublevel for the self-conjugate covector $k$. The coefficient sign `eps` is `1` for constant coefficients and `-1` for the sign representation of $C_2$. The report gives the total chain rank, the free homology rank, and the nonunit Smith factors of its torsion subgroup. An empty sublevel gives the zero group.
+
+Cube orientations follow the increasing coordinate directions. The reflection contributes $(-1)^q$ on a cube of dimension $q$. The ordered join factors use the augmented tensor boundary, with sign $(-1)^{\sum_{a<i}(q_a+1)}$ when taking a boundary in factor $i$ and a vertex-to-empty incidence of $1$. ASL checks the signed chain identities before applying the periodic integral resolution of $C_2$. In resolution degree $p>0$ the horizontal map alternates between $1-\varepsilon J$ for odd $p$ and $1+\varepsilon J$ for even $p$. The vertical boundary gets sign $(-1)^p$. Only total degrees $d-1,d,d+1$ enter the computation.
+
+`plumbBorelWitness[P,m,h,d,eps,i]{k};` prints a cycle $z$ and a chain $b$ with $Db=nz$ for the zero-based torsion index $i$ of order $n$. The chain entries are `(resolution degree, cell ID, coefficient)`, using the same cell IDs as the join witnesses. ASL verifies the boundary equations and the order in the tracked Smith coordinates. `plumbBorelFreeRank[P,m,h,d,eps]{k}` and `plumbBorelTorsionOrder[P,m,h,d,eps,i]{k}` return exact `RVCycloQ(1)` integers for use in expressions.
+
+The fourfold join of the two exchanged minima of `Ell` gives the antipodal $S^3$, with Borel homology that of $\mathbb{RP}^3$. For constant coefficients the example finds $\mathbb Z/2$ in degree 1 and $\mathbb Z$ in degree 3. For sign coefficients it finds $\mathbb Z/2$ in degrees 0 and 2. A reflected interval and an invariant point both give the homology of $BC_2$ with the corresponding coefficients. The reflected interval reverses the orientation of its fixed edge. [Integral Borel example](examples/plumbing-borel.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

@@ -115,7 +115,7 @@ pub(crate) fn sublevel_chains(
     })
 }
 
-fn cubical_sublevel(
+pub(super) fn cubical_sublevel(
     model: &mut Model,
     plumbing: &Plumbing,
     k: &[i128],

@@ -235,7 +235,7 @@ use crate::sheaf_support::{Grade as SupportGrade, Operation as SupportOp, Suppor
 use crate::stable_marks::{Reduction as StableCurve, Tree as StableTree};
 use crate::steenrod;
 use crate::syntax::BarFamilySpec;
-use crate::syntax::MixedSpec;
+use crate::syntax::{MixedSpec, PlumbBorelSpec};
 use crate::syntax::RvHHSpec;
 use crate::syntax::RvNCSpec;
 use crate::syntax::{SingerCupOp, SingerHochPageOp, SingerHochTowerOp};
@@ -275,6 +275,19 @@ struct LGDefectMap {
     target: Rc<defect::Push>,
     indices: [usize; 3],
     map: TypedExpr,
+}
+
+fn plumb_borel(model: &mut Model, spec: &PlumbBorelSpec) -> Result<crate::plumbing::borel::Group> {
+    let plumbing = model.plumbing(&spec.name)?;
+    crate::plumbing::borel::compute(
+        model,
+        &plumbing,
+        &spec.characteristic,
+        spec.copies,
+        spec.height,
+        spec.degree,
+        spec.twist,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -2403,6 +2416,21 @@ impl Engine {
                     )
                 };
                 format!("{label} = {}", spectral.report())
+            }
+            StatementForm::PlumbBorel(specification, index) => {
+                let group = plumb_borel(&mut self.model, &specification)?;
+                let spec = *specification;
+                let parameters = format!(
+                    "{},{},{},{},{}",
+                    spec.name.text, spec.copies, spec.height, spec.degree, spec.twist.sign()
+                );
+                if let Some(index) = index {
+                    let witness = group.torsion_witness(&mut self.model, index)?;
+                    let report = group.witness_report(&mut self.model, &witness)?;
+                    format!("plumbBorelWitness[{parameters},{index}] = {report}")
+                } else {
+                    format!("plumbBorelZ[{parameters}] = {}", group.summary()?)
+                }
             }
             StatementForm::PlumbJoinWitness {
                 name,
@@ -21847,6 +21875,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::WzwTv(..)
             | ExprForm::PlumbWeight(..)
             | ExprForm::PlumbSquare(..)
+            | ExprForm::PlumbBorel(..)
             | ExprForm::PlumbCorrection(..)
             | ExprForm::PlumbPersistentRank(..)
             | ExprForm::PlumbInvolutiveRank(..)
@@ -27931,6 +27960,17 @@ impl Checker<'_> {
                 let square = plumbing.square(self.model, &k)?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value = rv_lens::rational_value(self.model, square)?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbBorel(spec, index) => {
+                let group = plumb_borel(self.model, &spec)?;
+                let coefficient = match index {
+                    Some(index) => group.torsion_order(index)?,
+                    None => group.free_rank() as i128,
+                };
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(coefficient))?;
                 Ok((ty, TypedForm::Constant(value)))
             }
             ExprForm::PlumbCorrection(name, k) => {
