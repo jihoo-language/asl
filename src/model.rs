@@ -36,6 +36,7 @@ use crate::elliptic::{
     self, Curve as EllipticCurve, Isogeny, Kernel as ECKernel, Point as ECPoint,
 };
 use crate::elliptic_end_order::level as ec_level;
+use crate::elementary_cochains as eab;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra::Matrix as HWMatrix;
 use crate::hw_closed;
@@ -471,6 +472,7 @@ pub(crate) enum Kind {
     RVKoszul(RvGrade),
     RVTor(RvGrade),
     RVPoly(q_koszul::Indices, usize),
+    EAbCochain(eab::Grade),
     BP(bp::Shape),
     BPRel(bp_rel::Shape),
     BPRelExt(bp_rel::Grade),
@@ -748,6 +750,7 @@ pub(crate) enum Value {
     RVKoszul(rv_koszul::Support),
     JetClass(jet_page::Coordinates),
     RVPoly(Polynomial),
+    EAbCochain(eab::Support),
     BP(Rc<bp_polynomial::Polynomial>),
     BPRel(Rc<bp_polynomial::Polynomial>),
     BPExt(bp_classes::Support),
@@ -2124,6 +2127,8 @@ impl Model {
                 usize::MAX
             }
             Kind::RVKoszul(..) | Kind::RVTor(..) => usize::MAX,
+            Kind::EAbCochain(ref grade) if grade.is_zero() => 1,
+            Kind::EAbCochain(..) => usize::MAX,
             Kind::RVPoly(ref selected, d) if selected.is_empty() && d != 0 => 1,
             Kind::RVPoly(ref selected, d) if selected.len() < 2 || d == 0 => 2,
             Kind::ASDeRham(ref name, field) => {
@@ -2459,6 +2464,7 @@ impl Model {
                 | Kind::RVKoszul(..)
                 | Kind::RVTor(..)
                 | Kind::RVPoly(..)
+                | Kind::EAbCochain(..)
                 | Kind::BP(..)
                 | Kind::BPRel(..)
                 | Kind::BPExt(..)
@@ -8351,6 +8357,10 @@ impl Model {
         Ok(tor)
     }
 
+    pub(crate) fn eab_cochain_type(&mut self, grade: eab::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbCochain(grade), 0)
+    }
+
     pub(crate) fn rv_poly_type(
         &mut self,
         selected: q_koszul::Indices,
@@ -9055,6 +9065,7 @@ impl Model {
             | Kind::RVKoszul(..)
             | Kind::RVTor(..)
             | Kind::RVPoly(..)
+            | Kind::EAbCochain(..)
             | Kind::BP(..)
             | Kind::BPRel(..)
             | Kind::BPExt(..)
@@ -9445,6 +9456,9 @@ impl Model {
                 field.modulus()
             )),
             Kind::RVPoly(selected, degree) => out.push(&format!("RVPoly({selected:?}, {degree})")),
+            Kind::EAbCochain(grade) => out.push(&format!(
+                "EAbCochain({:?}, {}, {})", grade.indices, grade.degree, grade.twist
+            )),
             Kind::BP(shape) => out.push(&shape.to_string()),
             Kind::BPHeight(grade) => out.push(&format!(
                 "BPHeight({}, {}, {}, {}, {}, {})",
@@ -10026,6 +10040,9 @@ impl Model {
                 Ok(Rc::ptr_eq(left, right)
                     || rv_poly::compare(self, left, right)? == Ordering::Equal)
             }
+            (Value::EAbCochain(left), Value::EAbCochain(right)) => {
+                Ok(Rc::ptr_eq(left, right) || eab::compare(self, left, right)?.is_eq())
+            }
             (Value::RVHive(left), Value::RVHive(right)) => {
                 if Rc::ptr_eq(left, right) {
                     return Ok(true);
@@ -10491,6 +10508,13 @@ impl Model {
                     Ok(Ordering::Equal)
                 } else {
                     rv_poly::compare(self, left, right)
+                }
+            }
+            (Value::EAbCochain(left), Value::EAbCochain(right)) => {
+                if Rc::ptr_eq(left, right) {
+                    Ok(Ordering::Equal)
+                } else {
+                    eab::compare(self, left, right)
                 }
             }
             (Value::RVHive(left), Value::RVHive(right)) => {
@@ -11878,6 +11902,12 @@ impl Model {
                     let rank = self.rv_tor(ty)?.rank();
                     self.enumerate_supports(0, rank, Value::Class)?
                 }
+                Kind::EAbCochain(ref grade) => {
+                    if !grade.is_zero() {
+                        return Err(Error::plain("cannot enumerate an integral elementary abelian cochain group"));
+                    }
+                    vec![Value::EAbCochain([].into())]
+                }
                 Kind::RVPoly(ref selected, degree) => {
                     let basis = rv_poly::basis(
                         self,
@@ -13006,6 +13036,18 @@ impl Model {
                             out.push(&format!(" e{primitive}"))?;
                         }
                     }
+                }
+                out.push("}")
+            }
+            Value::EAbCochain(support) => {
+                self.spend(eab::cells(support))?;
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                for (i, (powers, coefficient)) in support.iter().enumerate() {
+                    if i != 0 {
+                        out.push(", ")?;
+                    }
+                    out.push(&format!("({coefficient}, {powers:?})"))?;
                 }
                 out.push("}")
             }

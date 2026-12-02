@@ -29,6 +29,7 @@ mod dependent_sets;
 mod dwork_k3;
 mod ec_morphism;
 mod ec_poly;
+mod elementary_cochains;
 mod elliptic;
 mod elliptic_cm_recognition;
 mod elliptic_end_order;

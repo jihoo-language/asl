@@ -4337,6 +4337,20 @@ For a nonempty core, the summary reports the maps on the integral Smith generato
 
 `plumbTateContract[P,m,h,n,eps,i]{k};` checks the identities at one ambient cell of index `i` and reports the chains $r(e_i)$ and $S(e_i)$. Each term is `(resolution degree, cell index, signed coefficient)`. The cell indices use the mixed-radix join coordinates from `plumbJoinWitness`. The perturbation depth is the highest nonzero power of $vs$ contributing to the homotopy, with zero depth for a zero homotopy. A defect bound of zero certifies the chain identities at the selected generator. The example includes a nonzero second-order perturbation term on a free antipodal join, a nonzero retraction from a free edge into the central vertex of a larger interval, and a fixed edge together with both faces. [Tate localization example](examples/plumbing-tate-localization.asl)
 
+### Integral elementary abelian cochains and Euler classes
+
+`EAbCochain(I,d,mask)` is the degree-`d` integral cochain group of the tensor product of the periodic resolutions of the factors of $(C_2)^{|I|}$. The labels in `I` are strictly increasing, as for `RVPoly`. Bit $i$ of the mask specifies the twist $\epsilon_i=(-1)^{\mathrm{bit}_i}$ along the generator at position $i$. The basis is indexed by the weak compositions of $d$ into $|I|$ parts. Cochains support `zero`, `add`, `neg`, and equality, with signed `i128` coefficients. The integral groups with nonempty bases are non-enumerable.
+
+`eabZTerm[I,mask,c]{a0,...}` gives the literal with coefficient `c` on one basis vector. `eabZCoeff{a0,...}(x)` returns its coefficient in `RVCycloQ(1)`. `eabZD(x)` preserves the twist and raises the degree by one. In target coordinate $p$, it sums
+[
+  (-1)^{\sum_{j<i}p_j}\bigl(1+(-1)^{p_i}\epsilon_i\bigr)x_{p-e_i}
+]
+over the axes $i$ with $p_i>0$. `eabZMod2(x)` returns the actual polynomial in `RVPoly(I,d)` by reducing each coefficient modulo two.
+
+`eabEulerZ[I]{chi1,...,chim}` computes the Euler cochain of the ordered sum of the indicated real character lines. It uses the signed shuffle of their crossed homomorphisms, in the periodic resolution with odd boundary $1-g$. The output has degree $m$ and twist equal to the bitwise XOR of the masks. An empty sum gives the degree-zero unit, and a trivial character line makes the Euler cochain zero.
+
+`eabEulerDoubleNull[I]{chi1,...,chim}` requires at least one line. It gives a cochain of degree $m-1$ in the total twist whose differential is twice the Euler cochain. ASL checks the cocycle and doubling identities and verifies reduction against the product of the mod-two linear forms. For the seven nonzero rank-three masks, the cochain has coefficient $-2$ at $(2,3,2)$ and six odd coefficients. Its reduction is the Dickson polynomial computed by `plumbEuler` in the plumbing example. [Integral Euler example](examples/elementary-abelian-euler.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

@@ -312,6 +312,7 @@ pub(crate) enum TypeForm {
     VExt(QSpec<i64>),
     VBock(VBockSpec),
     RVPoly(Vec<usize>, usize),
+    EAbCochain(Vec<usize>, usize, usize),
     RVBarE(RvBarPageSpec),
     RVUntruncatedCyclic(RvHHSpec, crate::rv_cyclic_homology::Mode, bool),
     RVNegativeCyclic(RvNCSpec, bool),
@@ -1087,6 +1088,24 @@ impl SingerHochTowerOp {
     }
 }
 
+pub(crate) enum EAbUnary {
+    Differential,
+    ModTwo,
+    Coefficient(Vec<usize>),
+    Negate,
+}
+
+impl EAbUnary {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Differential => "eabZD",
+            Self::ModTwo => "eabZMod2",
+            Self::Coefficient(_) => "eabZCoeff",
+            Self::Negate => "neg",
+        }
+    }
+}
+
 pub(crate) enum ExprForm {
     SingerHochGenerator(
         crate::rv_poly::hit::transfer::domain::hochschild::Grade,
@@ -1322,6 +1341,9 @@ pub(crate) enum ExprForm {
     PlumbInvolutiveRank(Label, usize, i128, i128, i128, Vec<i128>),
     PlumbPage(Label, Option<usize>, usize, i128, PlumbPageGrade, bool, Vec<i128>),
     PlumbEuler(Label, Vec<usize>, i128, Vec<i128>, Vec<usize>),
+    EAbTerm(Vec<usize>, usize, i128, Vec<usize>),
+    EAbEuler(Vec<usize>, Vec<usize>, bool),
+    EAbOperation(EAbUnary, Box<ParsedExpr>),
     CycloRatio(u128, Box<ParsedExpr>),
     CycloRatioProduct(Box<[ParsedExpr; 2]>),
     CycloRatioGalois(i128, Box<ParsedExpr>),
@@ -20548,6 +20570,13 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             return ty(span, TypeForm::CurveDiff(family, cover, modulus), 0);
         }
+        if name.text == "EAbCochain" && self.eat(Token::LParen)? {
+            let indices = self.exponents()?;
+            self.expect(Token::Comma)?;
+            let (degree, twist) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbCochain(indices, degree, twist), 0);
+        }
         if name.text == "RVPoly" && self.eat(Token::LParen)? {
             let selected = self.exponents()?;
             self.expect(Token::Comma)?;
@@ -26805,6 +26834,14 @@ impl<'src> Parser<'src> {
                     let characteristic = self.plumbing_vector("characteristic vector")?;
                     return expr(span, ExprForm::PlumbCorrection(plumbing, characteristic), 0);
                 }
+                if matches!(
+                    (name.text.as_str(), self.token()),
+                    ("eabZTerm" | "eabEulerZ" | "eabEulerDoubleNull", Token::LBracket)
+                        | ("eabZCoeff", Token::LBrace)
+                        | ("eabZD" | "eabZMod2", Token::LParen)
+                ) {
+                    return self.eab_expression(&name.text, span, nest);
+                }
                 if name.text == "plumbEuler" && self.eat(Token::LBracket)? {
                     use crate::plumbing::euler::{MAX_MASKS, MAX_VARIABLES};
                     let plumbing = self.label()?;
@@ -28582,6 +28619,42 @@ impl<'src> Parser<'src> {
         let index = self.signed_wide("a signed quartic choice index", "quartic choice index")?;
         self.expect(Token::RBracket)?;
         Ok(index)
+    }
+
+    fn eab_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        let op = match name {
+            "eabZTerm" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::Comma)?;
+                let (twist, _) = self.number()?;
+                self.expect(Token::Comma)?;
+                let coefficient = self.signed_wide("a signed coefficient", "elementary abelian cochain coefficient")?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let powers = self.unsigned_list(Token::RBrace)?;
+                return expr(span, ExprForm::EAbTerm(indices, twist, coefficient, powers), 0);
+            }
+            "eabEulerZ" | "eabEulerDoubleNull" => {
+                self.expect(Token::LBracket)?;
+                let indices = self.exponents()?;
+                self.expect(Token::RBracket)?;
+                self.expect(Token::LBrace)?;
+                let masks = self.unsigned_list(Token::RBrace)?;
+                let witness = name == "eabEulerDoubleNull";
+                return expr(span, ExprForm::EAbEuler(indices, masks, witness), 0);
+            }
+            "eabZCoeff" => {
+                self.expect(Token::LBrace)?;
+                EAbUnary::Coefficient(self.unsigned_list(Token::RBrace)?)
+            }
+            "eabZD" => EAbUnary::Differential,
+            "eabZMod2" => EAbUnary::ModTwo,
+            _ => unreachable!(),
+        };
+        let input = self.paren_expr(nest)?;
+        let depth = input.depth + 1;
+        expr(span, ExprForm::EAbOperation(op, Box::new(input)), depth)
     }
 
     fn paren_arguments<const N: usize>(&mut self, nest: usize) -> Result<[ParsedExpr; N]> {

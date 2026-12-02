@@ -50,6 +50,7 @@ use crate::elliptic_gluing;
 use crate::elliptic_local;
 use crate::elliptic_modular;
 use crate::eo;
+use crate::elementary_cochains as eab;
 use crate::error::{Error, Result, Span};
 use crate::hw_algebra;
 use crate::hw_closed;
@@ -1070,6 +1071,7 @@ enum PostnikovAction {
 }
 
 enum TypedForm {
+    EAbOperation(crate::syntax::EAbUnary, eab::Grade, Box<TypedExpr>),
     Crossed(CrossedAction),
     Postnikov(PostnikovAction),
     Double(DoubleAction),
@@ -14895,6 +14897,10 @@ impl Engine {
                         let result = a.multiply_in(&mut self.model, &b, shape.reduction())?;
                         bp::persist(&mut self.model, result)
                     }
+                    (BinaryOp::Add, Value::EAbCochain(a), Value::EAbCochain(b)) => {
+                        let support = eab::add(&mut self.model, &a, &b)?;
+                        Ok(Value::EAbCochain(eab::persist(&mut self.model, support)?))
+                    }
                     (BinaryOp::Add, Value::RVPoly(a), Value::RVPoly(b)) => {
                         let polynomial = rv_poly::add(&mut self.model, &a, &b)?;
                         Ok(Value::RVPoly(rv_poly::persist(
@@ -19906,6 +19912,25 @@ impl Engine {
                 )?;
                 rv_lens::rational_value(&mut self.model, scalar)
             }
+            TypedForm::EAbOperation(operation, grade, input) => {
+                use crate::syntax::EAbUnary;
+                let Value::EAbCochain(support) = self.eval(input)? else {
+                    unreachable!()
+                };
+                let output = match operation {
+                    EAbUnary::Differential => eab::differential(&mut self.model, grade, &support)?,
+                    EAbUnary::Negate => eab::negate(&mut self.model, &support)?,
+                    EAbUnary::ModTwo => {
+                        let value = eab::mod_two(&mut self.model, &support)?;
+                        return Ok(Value::RVPoly(rv_poly::persist(&mut self.model, value)?));
+                    }
+                    EAbUnary::Coefficient(powers) => {
+                        let value = eab::coefficient(&mut self.model, grade, &support, powers)?;
+                        return rv_lens::rational_value(&mut self.model, rv_lens::Rational::integer(value));
+                    }
+                };
+                Ok(Value::EAbCochain(eab::persist(&mut self.model, output)?))
+            }
             TypedForm::Khovanov(operation, input) => {
                 use khovanov::Operation;
                 let value = self.eval(input)?;
@@ -21962,6 +21987,14 @@ macro_rules! local_arithmetic_expression {
     };
 }
 
+macro_rules! eab_expression {
+    () => {
+        ExprForm::EAbTerm(..)
+            | ExprForm::EAbEuler(..)
+            | ExprForm::EAbOperation(..)
+    };
+}
+
 macro_rules! rank_arithmetic_expression {
     () => {
         ExprForm::HeckeBasis(..)
@@ -22746,6 +22779,10 @@ impl Checker<'_> {
             TypeForm::CurveDiff(family, cover, modulus) => {
                 self.model.rv_curve_diff_type(family, &cover, modulus)
             }
+            TypeForm::EAbCochain(indices, degree, twist) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.eab_cochain_type(eab::Grade::new(indices, degree, twist)?)
+            }
             TypeForm::RVPoly(selected, degree) => {
                 let selected = q_koszul::indices(self.model, selected)?;
                 self.model.rv_poly_type(selected, degree)
@@ -23340,6 +23377,7 @@ impl Checker<'_> {
         self.model.spend(1)?;
         // Keep the checker frames for distinct expression families separate.
         match expr {
+            eab_expression!() => self.expr_eab(expr),
             rank_arithmetic_expression!() => self.expr_rank_arithmetic(expr),
             bp_expression!() => self.expr_bp(expr, span),
             adams_expression!() => self.expr_adams(expr, span),
@@ -23627,6 +23665,7 @@ impl Checker<'_> {
                     Kind::RVKoszul(..) => Value::RVKoszul([].into()),
                     Kind::RVTor(..) => cohomology::zero(),
                     Kind::RVPoly(..) => Value::RVPoly([].into()),
+                    Kind::EAbCochain(..) => Value::EAbCochain([].into()),
                     Kind::ASDeRham(..) => Value::ASDeRham([].into()),
                     Kind::BinaryScalar(..) => Value::BinaryScalar(0),
                     Kind::Convolution(..) | Kind::Parabolic(..) | Kind::DiskHom(..) => odd_ext::zero(),
@@ -26340,6 +26379,7 @@ impl Checker<'_> {
                 Ok((ty, TypedForm::Sew(charts)))
             }
             rank_arithmetic_expression!()
+            | eab_expression!()
             | bp_expression!()
             | adams_expression!()
             | singer_expression!()
@@ -27369,6 +27409,46 @@ impl Checker<'_> {
         }
     }
 
+    fn expr_eab(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
+        match expr {
+            ExprForm::EAbTerm(indices, twist, coefficient, powers) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                self.model.spend(powers.len())?;
+                let grade = eab::Grade::new(indices, eab::degree(&powers)?, twist)?;
+                let value = eab::literal(self.model, &grade, powers, coefficient)?;
+                let ty = self.model.eab_cochain_type(grade)?;
+                let value = eab::persist(self.model, value)?;
+                Ok((ty, TypedForm::Constant(Value::EAbCochain(value))))
+            }
+            ExprForm::EAbEuler(indices, masks, witness) => {
+                let indices = q_koszul::indices(self.model, indices)?;
+                let (grade, value) = eab::euler::compute(self.model, indices, &masks, witness)?;
+                let ty = self.model.eab_cochain_type(grade)?;
+                let value = eab::persist(self.model, value)?;
+                Ok((ty, TypedForm::Constant(Value::EAbCochain(value))))
+            }
+            ExprForm::EAbOperation(operation, input) => {
+                use crate::syntax::EAbUnary;
+                let input = self.expr(*input)?;
+                let Kind::EAbCochain(grade) = self.model.kind(input.ty) else {
+                    return Err(self.invalid_operand(&input, operation.name(), "an EAbCochain cochain"));
+                };
+                let grade = grade.clone();
+                let ty = match &operation {
+                    EAbUnary::Differential => self.model.eab_cochain_type(grade.next()?)?,
+                    EAbUnary::ModTwo => self.model.rv_poly_type(grade.indices.clone(), grade.degree)?,
+                    EAbUnary::Coefficient(powers) => {
+                        grade.check_powers(self.model, powers)?;
+                        self.model.cyclotomic_rational_type(1)?
+                    }
+                    EAbUnary::Negate => unreachable!(),
+                };
+                Ok((ty, TypedForm::EAbOperation(operation, grade, Box::new(input))))
+            }
+            _ => unreachable!(),
+        }
+    }
+
     fn expr_rank_arithmetic(&mut self, expr: ExprForm) -> Result<(TypeId, TypedForm)> {
         match expr {
             ExprForm::HeckeBasis(canonical, window) => {
@@ -27387,6 +27467,12 @@ impl Checker<'_> {
             }
             ExprForm::HeckeNegate(input) => {
                 let input = self.expr(*input)?;
+                if let Kind::EAbCochain(grade) = self.model.kind(input.ty) {
+                    let grade = grade.clone();
+                    return Ok((input.ty, TypedForm::EAbOperation(
+                        crate::syntax::EAbUnary::Negate, grade, Box::new(input)
+                    )));
+                }
                 if matches!(self.model.kind(input.ty), Kind::Singer(..)) {
                     return Ok((input.ty, input.kind));
                 }
@@ -31945,6 +32031,7 @@ impl Checker<'_> {
                         | Kind::RVTor(..)
                         | Kind::JetPage(..)
                         | Kind::RVPoly(..)
+                        | Kind::EAbCochain(..)
                         | Kind::CurveDiff(..)
                         | Kind::Convolution(..)
                         | Kind::Parabolic(..)
