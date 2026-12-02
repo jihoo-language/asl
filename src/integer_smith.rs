@@ -498,7 +498,7 @@ pub(crate) fn reduce(
     reduce_with_retained(model, matrix, rows, columns, 0)
 }
 
-fn reduce_with_retained(
+pub(crate) fn reduce_with_retained(
     model: &mut Model,
     matrix: Matrix,
     rows: Track,

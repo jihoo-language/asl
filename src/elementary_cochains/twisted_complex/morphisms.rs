@@ -5,6 +5,7 @@ pub(crate) mod morse;
 pub(crate) mod perturbation;
 pub(crate) mod morse_transfer;
 pub(crate) mod deformation;
+pub(crate) mod gauge;
 pub(crate) mod toda;
 
 use std::collections::BTreeMap;

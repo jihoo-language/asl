@@ -485,6 +485,7 @@ pub(crate) enum Kind {
     DicksonMarg(margolis::Grade),
     EAbTwCochain(twisted::Grade),
     EAbTwH(twisted::Grade),
+    EAbTwGauge(morphisms::deformation::Grade),
     EAbTwDef(morphisms::deformation::Grade),
     EAbTwHom(morphisms::Grade),
     EAbTwExt(morphisms::Grade),
@@ -779,6 +780,7 @@ pub(crate) enum Value {
     Dickson(dickson::Support),
     EAbTwCochain(Rc<twisted::Cochain>),
     EAbTwH(Rc<eab::cohomology::Class>),
+    EAbTwGauge(Rc<morphisms::gauge::Gauge>),
     EAbTwDef(Rc<morphisms::deformation::Deformation>),
     EAbTwHom(Rc<morphisms::Cochain>),
     EAbTwExt(Rc<eab::cohomology::Class>),
@@ -1960,6 +1962,10 @@ impl Model {
         self.eab_twists[grade.object.as_ref()].clone()
     }
 
+    pub(crate) fn eab_tw_gauge_type(&mut self, grade: morphisms::deformation::Grade) -> Result<TypeId> {
+        self.inhabited_type(Kind::EAbTwGauge(grade), 0)
+    }
+
     pub(crate) fn eab_tw_def_type(
         &mut self,
         grade: morphisms::deformation::Grade,
@@ -2621,6 +2627,8 @@ impl Model {
             Kind::EAbCochain(..) => usize::MAX,
             Kind::EAbTwCochain(ref grade) if self.eab_tw_for(grade).is_zero(grade.degree) => 1,
             Kind::EAbTwCochain(..) | Kind::EAbTwH(..) => usize::MAX,
+            Kind::EAbTwGauge(ref grade) if grade.order == 0 => 1,
+            Kind::EAbTwGauge(..) => usize::MAX,
             Kind::EAbTwDef(ref grade) if grade.is_singleton(&self.eab_tw_def_object(grade)) => 1,
             Kind::EAbTwDef(..) => usize::MAX,
             Kind::EAbTwHom(ref grade) if self.eab_tw_hom_is_zero(grade) => 1,
@@ -2984,6 +2992,7 @@ impl Model {
                 | Kind::EAbTwCochain(..)
                 | Kind::EAbTwH(..)
                 | Kind::EAbTwDef(..)
+                | Kind::EAbTwGauge(..)
                 | Kind::EAbTwHom(..)
                 | Kind::EAbTwExt(..)
                 | Kind::EAbTwSliceCochain(..)
@@ -9644,6 +9653,7 @@ impl Model {
             | Kind::EAbTwCochain(..)
             | Kind::EAbTwH(..)
             | Kind::EAbTwDef(..)
+            | Kind::EAbTwGauge(..)
             | Kind::EAbTwHom(..)
             | Kind::EAbTwExt(..)
             | Kind::EAbTwSliceCochain(..)
@@ -10082,6 +10092,9 @@ impl Model {
                 let name = if matches!(self.kind(ty), Kind::EAbTwSliceH(..)) { "EAbTwSliceH" } else { "EAbTwSliceCochain" };
                 out.push(&format!("{name}({}, {}, {}, {})", grade.name, grade.level, grade.degree, grade.twist))
             }
+            Kind::EAbTwGauge(grade) => out.push(&format!(
+                "EAbTwGauge({}, {}, {})", grade.object, grade.character, grade.order
+            )),
             Kind::EAbTwDef(grade) => out.push(&format!(
                 "EAbTwDef({}, {}, {})",
                 grade.object, grade.character, grade.order
@@ -10700,6 +10713,9 @@ impl Model {
             | (Value::EAbTwExt(left), Value::EAbTwExt(right)) => {
                 Ok(Rc::ptr_eq(left, right) || eab::cohomology::compare(self, left, right)?.is_eq())
             }
+            (Value::EAbTwGauge(left), Value::EAbTwGauge(right)) => {
+                Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
+            }
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => {
                 Ok(Rc::ptr_eq(left, right) || left.compare(self, right)?.is_eq())
             }
@@ -11206,6 +11222,7 @@ impl Model {
                     eab::cohomology::compare(self, left, right)
                 }
             }
+            (Value::EAbTwGauge(left), Value::EAbTwGauge(right)) => left.compare(self, right),
             (Value::EAbTwDef(left), Value::EAbTwDef(right)) => left.compare(self, right),
             (Value::EAbTwCochain(left), Value::EAbTwCochain(right))
             | (Value::EAbTwHom(left), Value::EAbTwHom(right)) => {
@@ -12668,6 +12685,17 @@ impl Model {
                     }
                     vec![Value::EAbTwCochain(Rc::default())]
                 }
+                Kind::EAbTwGauge(ref grade) => {
+                    if grade.order != 0 {
+                        return Err(Error::plain("cannot enumerate positive-order formal gauges"));
+                    }
+                    let grade = grade.clone();
+                    let object = self.eab_tw_def_object(&grade);
+                    let jet = morphisms::deformation::Deformation::new(self, object, grade, Vec::new())?;
+                    let jet = jet.persist(self)?;
+                    let gauge = morphisms::gauge::Gauge::identity(self, jet)?;
+                    vec![Value::EAbTwGauge(gauge.persist(self)?)]
+                }
                 Kind::EAbTwDef(ref grade) => {
                     let grade = grade.clone();
                     let complex = self.eab_tw_def_object(&grade);
@@ -13991,6 +14019,23 @@ impl Model {
                 self.spend(rows.len())?;
                 self.write_type(out, ty, 0)?;
                 out.push(&format!("{{{rows:?}}}"))
+            }
+            Value::EAbTwGauge(gauge) => {
+                self.write_type(out, ty, 0)?;
+                out.push("{")?;
+                let mut first = true;
+                let object = gauge.source().object();
+                for (i, matrix) in gauge.coefficients().iter().enumerate() {
+                    self.spend(1)?;
+                    if matrix.slots.is_empty() { continue; }
+                    if !first { out.push(", ")?; }
+                    first = false;
+                    out.push(&format!("w{}=", i + 1))?;
+                    let grade = gauge.grade().hom_grade(i + 1, 0);
+                    let hom = morphisms::Hom::new(object, object, &grade)?;
+                    self.write_eab_tw_matrix(out, hom, matrix)?;
+                }
+                out.push("}")
             }
             Value::EAbTwDef(jet) => {
                 self.write_type(out, ty, 0)?;

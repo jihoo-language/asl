@@ -1121,6 +1121,7 @@ enum TypedForm {
     EAbTwPageOperation(crate::syntax::EAbTwPageOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwHidden(crate::syntax::EAbTwHiddenOp, tw_page::Grade, Box<TypedExpr>),
     EAbTwObstructionLift(eab::twisted_complex::filtration::Grade, Box<TypedExpr>),
+    EAbTwGauge(crate::syntax::EAbTwGaugeOp, Box<[TypedExpr]>),
     EAbTwDef(morphisms::deformation::Grade, Vec<TypedExpr>),
     EAbTwDefUnary(crate::syntax::EAbTwDefOp, Box<TypedExpr>),
     EAbTwDefTransfer(crate::syntax::EAbTwDefTransferOp, Label, Box<TypedExpr>, Option<Box<TypedExpr>>),
@@ -2532,6 +2533,20 @@ impl Engine {
                 target_grade(&contraction.contraction(), &grade).map_err(|error| error.at(name.span))?;
                 let value = self.eval_deformation_transfer(&name, &input)?;
                 format!("{COMMAND} = {}", value.report())
+            }
+            StatementForm::EAbTwGaugeWitness(inputs) => {
+                use morphisms::gauge::{self, Decision};
+                let [first, second] = *inputs;
+                let (first, _) = self.checker().typed_deformation(first, "eabTwGaugeWitness")?;
+                let second = self.checker().expr(second)?;
+                self.checker().require_type(first.ty, &second, "eabTwGaugeWitness")?;
+                let source = self.eval_deformation(&first)?;
+                let target = self.eval_deformation(&second)?;
+                let report = match gauge::solve(&mut self.model, source, target)? {
+                    Decision::Gauge(value) => value.report(&mut self.model)?,
+                    Decision::Obstruction(detector) => detector.report(&mut self.model)?,
+                };
+                format!("eabTwGaugeWitness = {report}")
             }
             StatementForm::EAbTwDefNext(input) => {
                 let (input, _) = self.checker().typed_deformation(*input, "eabTwDefNext")?;
@@ -15296,6 +15311,68 @@ impl Engine {
         }
     }
 
+    fn eval_formal_gauge(&mut self, input: &TypedExpr) -> Result<Rc<morphisms::gauge::Gauge>> {
+        let Value::EAbTwGauge(gauge) = self.eval(input)? else { unreachable!() };
+        Ok(gauge)
+    }
+
+    fn eval_eab_tw_gauge(&mut self, op: crate::syntax::EAbTwGaugeOp, inputs: &[TypedExpr]) -> Result<Value> {
+        use crate::syntax::EAbTwGaugeOp::*;
+        use morphisms::gauge::{self, Decision, Gauge};
+        let value = match op {
+            Build => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let mut coefficients = Vec::with_capacity(inputs.len() - 2);
+                for input in &inputs[2..] {
+                    let Value::EAbTwHom(coefficient) = self.eval(input)? else { unreachable!() };
+                    coefficients.push(coefficient);
+                }
+                Gauge::new(&mut self.model, source, target, coefficients)?
+            }
+            Identity => {
+                let jet = self.eval_deformation(&inputs[0])?;
+                Gauge::identity(&mut self.model, jet)?
+            }
+            Compose => {
+                let left = self.eval_formal_gauge(&inputs[0])?;
+                let right = self.eval_formal_gauge(&inputs[1])?;
+                left.compose(&mut self.model, &right)?
+            }
+            Inverse => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                value.inverse(&mut self.model)?
+            }
+            Solve | Exists => {
+                let source = self.eval_deformation(&inputs[0])?;
+                let target = self.eval_deformation(&inputs[1])?;
+                let decision = gauge::solve(&mut self.model, source, target)?;
+                if matches!(op, Exists) {
+                    return Ok(Value::Point(usize::from(matches!(decision, Decision::Gauge(_)))));
+                }
+                match decision {
+                    Decision::Gauge(value) => value,
+                    Decision::Obstruction(detector) => return Err(Error::plain(detector.report(&mut self.model)?)),
+                }
+            }
+            Coefficient(index) => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                let matrix = if index == 0 {
+                    morphisms::identity(&mut self.model, value.source().object())?.persist(&mut self.model)?
+                } else {
+                    value.coefficient(index)?.clone()
+                };
+                return Ok(Value::EAbTwHom(matrix));
+            }
+            Source | Target => {
+                let value = self.eval_formal_gauge(&inputs[0])?;
+                let jet = if matches!(op, Source) { value.source() } else { value.target() };
+                return Ok(Value::EAbTwDef(jet.clone()));
+            }
+        };
+        Ok(Value::EAbTwGauge(value.persist(&mut self.model)?))
+    }
+
     fn eval_deformation_unary(
         &mut self,
         op: crate::syntax::EAbTwDefOp,
@@ -21559,6 +21636,7 @@ impl Engine {
                 let matrix = hom.in_entry(&mut self.model, *row, *column, &entry_grade, value)?;
                 Ok(Value::EAbTwHom(matrix.persist(&mut self.model)?))
             }
+            TypedForm::EAbTwGauge(op, inputs) => self.eval_eab_tw_gauge(*op, inputs),
             TypedForm::EAbTwDef(grade, inputs) => {
                 let complex = self.model.eab_tw_def_object(grade);
                 let mut coefficients = Vec::with_capacity(inputs.len());
@@ -23730,6 +23808,7 @@ macro_rules! eab_tw_expression {
             | ExprForm::EAbTwEmbed(..)
             | ExprForm::EAbTwOperation(..)
             | ExprForm::EAbTwDefTransfer(..)
+            | ExprForm::EAbTwGauge(..)
             | ExprForm::EAbTwDef(..)
             | ExprForm::EAbTwDefUnary(..)
             | ExprForm::EAbTwDefBinary(..)
@@ -24563,6 +24642,10 @@ impl Checker<'_> {
             TypeForm::EAbTwSlice(spec, cohomology) => {
                 let grade = self.model.eab_tw_slice_grade(&spec.name, spec.level, spec.degree, spec.twist)?;
                 self.model.eab_tw_slice_type(grade, cohomology)
+            }
+            TypeForm::EAbTwGauge(object, character, order) => {
+                let grade = self.model.eab_tw_def_grade(&object, character, order)?;
+                self.model.eab_tw_gauge_type(grade)
             }
             TypeForm::EAbTwDef(object, character, order) => {
                 let grade = self.model.eab_tw_def_grade(&object, character, order)?;
@@ -30091,6 +30174,65 @@ impl Checker<'_> {
         Ok((ty, TypedForm::EAbTwDefTransfer(op, name, Box::new(input), next_coefficient)))
     }
 
+    fn expr_eab_tw_gauge(
+        &mut self,
+        op: crate::syntax::EAbTwGaugeOp,
+        inputs: Box<[ParsedExpr]>,
+    ) -> Result<(TypeId, TypedForm)> {
+        use crate::syntax::EAbTwGaugeOp::*;
+        let inputs = inputs.into_vec().into_iter().map(|input| self.expr(input))
+            .collect::<Result<Vec<_>>>()?;
+        let first = &inputs[0];
+        let name = op.name();
+        let ty = match op {
+            Build | Identity | Solve | Exists => {
+                let Kind::EAbTwDef(grade) = self.model.kind(first.ty) else {
+                    return Err(self.invalid_operand(first, name, "an EAbTwDef jet"));
+                };
+                let grade = grade.clone();
+                if !matches!(op, Identity) {
+                    self.require_type(first.ty, &inputs[1], name)?;
+                }
+                if matches!(op, Build) {
+                    if inputs.len() != grade.order + 2 {
+                        return Err(Error::new(first.span, format!("formal gauge requires {} positive-order coefficients", grade.order)));
+                    }
+                    for (i, coefficient) in inputs[2..].iter().enumerate() {
+                        let expected = self.model.eab_tw_hom_type(grade.hom_grade(i + 1, 0), false)?;
+                        self.require_type(expected, coefficient, name)?;
+                    }
+                }
+                if matches!(op, Exists) {
+                    self.model.named("S").expect("built-in truth type")
+                } else {
+                    self.model.eab_tw_gauge_type(grade)?
+                }
+            }
+            Compose | Inverse | Coefficient(_) | Source | Target => {
+                let Kind::EAbTwGauge(grade) = self.model.kind(first.ty) else {
+                    return Err(self.invalid_operand(first, name, "an EAbTwGauge"));
+                };
+                let grade = grade.clone();
+                match op {
+                    Compose => {
+                        self.require_type(first.ty, &inputs[1], name)?;
+                        first.ty
+                    }
+                    Inverse => first.ty,
+                    Coefficient(index) => {
+                        if index > grade.order {
+                            return Err(Error::new(first.span, format!("formal gauge coefficient {index} is outside 0..={}", grade.order)));
+                        }
+                        self.model.eab_tw_hom_type(grade.hom_grade(index, 0), false)?
+                    }
+                    Source | Target => self.model.eab_tw_def_type(grade)?,
+                    _ => unreachable!(),
+                }
+            }
+        };
+        Ok((ty, TypedForm::EAbTwGauge(op, inputs.into_boxed_slice())))
+    }
+
     fn expr_deformation_unary(
         &mut self,
         op: crate::syntax::EAbTwDefOp,
@@ -30315,6 +30457,7 @@ impl Checker<'_> {
             ExprForm::EAbTwTop(operation, filter, input) => {
                 self.expr_eab_tw_top(operation, filter, *input)
             }
+            ExprForm::EAbTwGauge(op, inputs) => self.expr_eab_tw_gauge(op, inputs),
             ExprForm::EAbTwDef(object, character, inputs) => {
                 let grade = self
                     .model

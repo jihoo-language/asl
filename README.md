@@ -4750,6 +4750,16 @@ For the first omitted order, `eabTwDefTransferCorrection[R](a)` returns the actu
 
 The [deformation transfer example](examples/elementary-abelian-deformation-transfer.asl) computes source curvature `−4b` and reduced curvature `2b` with a correction whose differential is `−6b`. The shared Ext² obstruction has additive order three. A second example transfers a valid extension, and a two-pivot calculation produces the cubic coefficient `30t³`, matching the arity-three Morse map and the torsion of the materialized complexes.
 
+### Integral formal gauge groupoid
+
+For jets `A` and `B` of the same type `EAbTwDef(K,zeta,N)`, `eabTwGauge(A,B,w1,...,wN)` constructs a checked `EAbTwGauge(K,zeta,N)` from the actual coefficients of `U = id + w1 t + ... + wN t^N`. Its coefficient at index `m` has type `EAbTwHom(K,K,0,m*zeta)`, where the character is the parity multiple of `zeta`. The constructor checks `D_B U = U D_A` through order `N`. Use `eabTwGaugeSource(U)`, `eabTwGaugeTarget(U)`, and `eabTwGaugeCoeff[m](U)` to retrieve its data. Coefficient zero is the identity matrix.
+
+`eabTwGaugeId(A)` gives the identity at `A`. `eabTwGaugeCompose(U,V)` applies `U` first and `V` second. It checks that the middle jets agree coefficient by coefficient, then convolves the matrices integrally. `eabTwGaugeInverse(U)` computes the inverse by a recurrence and verifies both products. Gauge types have groupoid operations and exact equality. The order-zero type is a singleton.
+
+`eabTwGaugeExists(A,B)` decides whether a gauge exists. `eabTwGaugeSolve(A,B)` returns a canonical solution, and `eabTwGaugeWitness(A,B);` reports its coefficients or a dual detector. The solver forms one integral affine Smith system using all the unknowns `w1,...,wN`. The equation at order `m` has left side `partial w_m + sum_(1<=i<m) (b_i w_(m-i) - w_(m-i) a_i)` and right side `a_m-b_m`. A detector reports its sparse coordinates on the order, matrix row, matrix column, and exponent vector. It annihilates all columns over the integers or modulo its indicated divisor and has a nonzero pairing in that group with the right side.
+
+For the two-slot rank-zero complex, `6t` and `6t+6t^2` admit a gauge with a nonzero first coefficient. Replacing the second correction by `2t^2` gives a detector modulo 6. On a zero jet with two degree-zero generators, the commutator of the two elementary gauges has coefficient `diag(1,-1)` at order two. The example also solves a jet with a sign character. [Integral formal gauge example](examples/elementary-abelian-formal-gauge.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

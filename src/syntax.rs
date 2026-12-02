@@ -318,6 +318,7 @@ pub(crate) enum TypeForm {
     DicksonMarg(Vec<usize>, usize, usize),
     EAbTw(Box<EAbTwSpec>, bool),
     EAbTwDef(Label, usize, usize),
+    EAbTwGauge(Label, usize, usize),
     EAbTwHom(Box<EAbTwHomSpec>, bool),
     EAbTwSlice(Box<EAbTwSliceSpec>, bool),
     EAbTwPage(Box<EAbTwPageSpec>),
@@ -1603,6 +1604,35 @@ pub(crate) struct TwistedOctahedronSpec {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) enum EAbTwGaugeOp {
+    Build,
+    Identity,
+    Coefficient(usize),
+    Source,
+    Target,
+    Compose,
+    Inverse,
+    Solve,
+    Exists,
+}
+
+impl EAbTwGaugeOp {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Build => "eabTwGauge",
+            Self::Identity => "eabTwGaugeId",
+            Self::Coefficient(_) => "eabTwGaugeCoeff",
+            Self::Source => "eabTwGaugeSource",
+            Self::Target => "eabTwGaugeTarget",
+            Self::Compose => "eabTwGaugeCompose",
+            Self::Inverse => "eabTwGaugeInverse",
+            Self::Solve => "eabTwGaugeSolve",
+            Self::Exists => "eabTwGaugeExists",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(crate) enum EAbTwDefOp {
     Coeff(usize),
     Truncate(usize),
@@ -1943,6 +1973,7 @@ pub(crate) enum ExprForm {
     EAbTwHomId(Label),
     EAbTwHomEntry(Box<EAbTwHomSpec>, [usize; 2], Box<ParsedExpr>),
     EAbTwExtGen(Box<EAbTwHomSpec>, usize),
+    EAbTwGauge(EAbTwGaugeOp, Box<[ParsedExpr]>),
     EAbTwDef(Label, usize, Vec<ParsedExpr>),
     EAbTwDefUnary(EAbTwDefOp, Box<ParsedExpr>),
     EAbTwDefTransfer(EAbTwDefTransferOp, Label, Box<ParsedExpr>, Option<Box<ParsedExpr>>),
@@ -2301,6 +2332,7 @@ pub(crate) enum StatementForm {
     EAbTwTopWitness(Label, Box<ParsedExpr>),
     EAbTwDims(Box<EAbTwSpec>, Option<usize>),
     EAbTwDefTransferCompare(Label, Box<ParsedExpr>),
+    EAbTwGaugeWitness(Box<[ParsedExpr; 2]>),
     EAbTwDefNext(Box<ParsedExpr>),
     EAbTwDefModel(Label, Box<ParsedExpr>),
     EAbTwTodaData(Box<[ParsedExpr; 3]>),
@@ -16472,6 +16504,10 @@ impl<'src> Parser<'src> {
                 self.expect(Token::RBracket)?;
                 StatementForm::EAbTwDefTransferCompare(name, Box::new(self.paren_expr(0)?))
             }
+            Token::Word("eabTwGaugeWitness") => {
+                self.advance()?;
+                StatementForm::EAbTwGaugeWitness(Box::new(self.paren_pair(0)?))
+            }
             Token::Word("eabTwDefNext") => {
                 self.advance()?;
                 StatementForm::EAbTwDefNext(Box::new(self.paren_expr(0)?))
@@ -21529,6 +21565,13 @@ impl<'src> Parser<'src> {
             self.expect(Token::RParen)?;
             let spec = EAbTwSliceSpec { name: filter, level, degree, twist };
             return ty(span, TypeForm::EAbTwSlice(Box::new(spec), name.text == "EAbTwSliceH"), 0);
+        }
+        if name.text == "EAbTwGauge" && self.eat(Token::LParen)? {
+            let object = self.label()?;
+            self.expect(Token::Comma)?;
+            let (character, order) = self.bidegree()?;
+            self.expect(Token::RParen)?;
+            return ty(span, TypeForm::EAbTwGauge(object, character, order), 0);
         }
         if name.text == "EAbTwDef" && self.eat(Token::LParen)? {
             let object = self.label()?;
@@ -28075,6 +28118,15 @@ impl<'src> Parser<'src> {
                 }
                 if matches!(
                     (name.text.as_str(), self.token()),
+                    ("eabTwGaugeCoeff", Token::LBracket)
+                        | ("eabTwGauge" | "eabTwGaugeId" | "eabTwGaugeSource" | "eabTwGaugeTarget"
+                            | "eabTwGaugeInverse" | "eabTwGaugeCompose" | "eabTwGaugeSolve"
+                            | "eabTwGaugeExists", Token::LParen)
+                ) {
+                    return self.eab_tw_gauge_expression(&name.text, span, nest);
+                }
+                if matches!(
+                    (name.text.as_str(), self.token()),
                     (
                         "eabTwDef" | "eabTwDefCoeff" | "eabTwDefTruncate",
                         Token::LBracket
@@ -30444,6 +30496,50 @@ impl<'src> Parser<'src> {
         self.expect(Token::Comma)?;
         let twist = self.number()?.0;
         Ok(EAbTwHomSpec { source, target, degree, twist })
+    }
+
+    fn eab_tw_gauge_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
+        use EAbTwGaugeOp::*;
+        let operation = match name {
+            "eabTwGauge" => Build,
+            "eabTwGaugeId" => Identity,
+            "eabTwGaugeCoeff" => {
+                self.expect(Token::LBracket)?;
+                let index = self.number()?.0;
+                self.expect(Token::RBracket)?;
+                Coefficient(index)
+            }
+            "eabTwGaugeSource" => Source,
+            "eabTwGaugeTarget" => Target,
+            "eabTwGaugeCompose" => Compose,
+            "eabTwGaugeInverse" => Inverse,
+            "eabTwGaugeSolve" => Solve,
+            "eabTwGaugeExists" => Exists,
+            _ => unreachable!(),
+        };
+        let inputs: Box<[ParsedExpr]> = match operation {
+            Build => {
+                use crate::elementary_cochains::twisted_complex::morphisms::deformation::MAX_ORDER;
+                let mut values = Vec::new();
+                self.expect(Token::LParen)?;
+                while self.token() != Token::RParen {
+                    if values.len() == MAX_ORDER + 2 {
+                        return Err(Error::new(span, "formal gauge coefficient count exceeds the order limit"));
+                    }
+                    values.push(self.expr(nest + 1)?);
+                    if !self.eat(Token::Comma)? { break; }
+                }
+                self.expect(Token::RParen)?;
+                if values.len() < 2 {
+                    return Err(Error::new(span, "formal gauge constructor requires source and target jets"));
+                }
+                values.into_boxed_slice()
+            }
+            Compose | Solve | Exists => Box::new(self.paren_pair(nest)?),
+            Identity | Coefficient(_) | Source | Target | Inverse => Box::new([self.paren_expr(nest)?]),
+        };
+        let depth = 1 + inputs.iter().map(|value| value.depth).max().unwrap_or(0);
+        expr(span, ExprForm::EAbTwGauge(operation, inputs), depth)
     }
 
     fn eab_tw_def_expression(&mut self, name: &str, span: Span, nest: usize) -> Result<ParsedExpr> {
