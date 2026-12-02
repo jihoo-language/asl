@@ -155,12 +155,10 @@ pub(crate) struct Bar {
     pub(crate) death: Option<i128>,
 }
 
-impl Bar {
-    pub(crate) fn interval(&self, cutoff: i128) -> String {
-        match self.death {
-            Some(death) => format!("[{},{death})", self.birth),
-            None => format!("[{},{cutoff}] (through cutoff)", self.birth),
-        }
+pub(crate) fn interval(birth: i128, death: Option<i128>, cutoff: i128) -> String {
+    match death {
+        Some(death) => format!("[{birth},{death})"),
+        None => format!("[{birth},{cutoff}] (through cutoff)"),
     }
 }
 

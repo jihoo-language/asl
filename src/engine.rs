@@ -2321,18 +2321,39 @@ impl Engine {
                 )
             }
             StatementForm::PlumbBarcode(name, cutoff, k) => {
+                use crate::plumbing::persistence;
                 let plumbing = self.model.plumbing(&name)?;
-                let barcode =
-                    crate::plumbing::persistence::barcode(&mut self.model, &plumbing, &k, cutoff)?;
+                let barcode = persistence::barcode(&mut self.model, &plumbing, &k, cutoff)?;
                 let intervals: Vec<_> = barcode
                     .bars
                     .iter()
-                    .map(|bar| format!("H{} {}", bar.degree, bar.interval(barcode.cutoff)))
+                    .map(|bar| {
+                        let interval = persistence::interval(bar.birth, bar.death, barcode.cutoff);
+                        format!("H{} {interval}", bar.degree)
+                    })
                     .collect();
                 format!(
                     "plumbBarcode[{},{}] = [{}]",
                     name.text,
                     barcode.cutoff,
+                    intervals.join(", ")
+                )
+            }
+            StatementForm::PlumbInvolutiveBarcode(name, layers, cutoff, k) => {
+                use crate::plumbing::{involution, persistence};
+                let plumbing = self.model.plumbing(&name)?;
+                let barcode = involution::barcode(&mut self.model, &plumbing, &k, layers, cutoff)?;
+                let cutoff = barcode.cutoff();
+                let intervals: Vec<_> = barcode
+                    .bars()
+                    .map(|(degree, birth, death)| {
+                        let interval = persistence::interval(birth, death, cutoff);
+                        format!("H{degree} {interval}")
+                    })
+                    .collect();
+                format!(
+                    "plumbInvolutiveBarcode[{},{layers},{cutoff}] = [{}]",
+                    name.text,
                     intervals.join(", ")
                 )
             }
@@ -20989,6 +21010,7 @@ macro_rules! rank_arithmetic_expression {
             | ExprForm::PlumbSquare(..)
             | ExprForm::PlumbCorrection(..)
             | ExprForm::PlumbPersistentRank(..)
+            | ExprForm::PlumbInvolutiveRank(..)
             | ExprForm::CycloRatio(..)
             | ExprForm::CycloRatioProduct(..)
             | ExprForm::CycloRatioGalois(..)
@@ -26639,6 +26661,16 @@ impl Checker<'_> {
                 let plumbing = self.model.plumbing(&name)?;
                 let rank = crate::plumbing::persistence::persistent_rank(
                     self.model, &plumbing, &k, degree, source, target,
+                )?;
+                let ty = self.model.cyclotomic_rational_type(1)?;
+                let value =
+                    rv_lens::rational_value(self.model, rv_lens::Rational::integer(rank as i128))?;
+                Ok((ty, TypedForm::Constant(value)))
+            }
+            ExprForm::PlumbInvolutiveRank(name, layers, degree, source, target, k) => {
+                let plumbing = self.model.plumbing(&name)?;
+                let rank = crate::plumbing::involution::rank(
+                    self.model, &plumbing, &k, layers, degree, source, target,
                 )?;
                 let ty = self.model.cyclotomic_rational_type(1)?;
                 let value =

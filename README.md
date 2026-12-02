@@ -4041,6 +4041,19 @@ The cubical sublevel $S_h$ contains each unit coordinate cube whose vertices sat
 
 `plumbPersistentRank[P,q,a,b]{k}` returns the rank of $H_q(S_a;\mathbb F_2)\to H_q(S_b;\mathbb F_2)$ as an exact `RVCycloQ(1)` integer. The degree $q$ is nonnegative and the signed levels satisfy $a\le b$. In the example, a single star has two components that merge at level 1. Joining two copies via a new vertex of weight $-22$ produces a degree-one interval $[1,2)$. [Cubical persistence example](examples/plumbing-persistence.asl)
 
+### Involutive lattice persistence
+
+A characteristic covector $k$ represents a self-conjugate Spin$^c$ class exactly when $c=A^{-1}k$ is integral. The reflection $x\mapsto c-x$ preserves $w_k$. It sends a cube with anchor $x$ and direction set $I$ to the cube with anchor $c-x-\mathbf 1_I$ and the same directions, where $\mathbf 1_I$ has entry 1 on $I$ and 0 elsewhere. ASL checks that this permutation $J$ preserves filtration levels, squares to the identity, and commutes with the cubical boundary over $\mathbb F_2$.
+
+At each level $h$, let $C_*(S_h)$ be the cubical chain complex over $\mathbb F_2$. For a positive integer $N$, ASL computes persistence of the algebraic complex
+
+$$C_*(S_h)\otimes_{\mathbb F_2}\mathbb F_2[u]/(u^N),\qquad
+|u|=-1,\qquad D(xu^j)=(\partial x)u^j+(x+Jx)u^{j+1}.$$
+
+`plumbInvolutiveBarcode[P,N,h]{k};` prints its intervals through cutoff $h$ with signed total homological degrees. `plumbInvolutiveRank[P,N,t,a,b]{k}` returns the rank of the induced homology map from level $a$ to level $b$ in total degree $t$ as an exact `RVCycloQ(1)` integer. The signed levels satisfy $a\le b$. Both commands require a self-conjugate class. ASL bounds the work per statement and the temporary storage per query. Setting $N=1$ recovers the ordinary cubical persistence of this class.
+
+In the example, reflection exchanges the two minimum vertices of `Ell` at level 0. For $N=2$, the map from level 0 to level 1 has rank 0 in degree 0 and rank 1 in degree $-1$. [Involutive persistence example](examples/plumbing-involutive.asl)
+
 ## Observing a computation
 
 Observations are top-level statements. Every statement ends with `;` and `//` starts a line comment.

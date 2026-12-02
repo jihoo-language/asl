@@ -3,6 +3,7 @@ use crate::model::Model;
 use crate::rv_lens::{self, Rational};
 use crate::rv_qp_quad::Wide;
 
+pub(crate) mod involution;
 pub(crate) mod persistence;
 pub(crate) mod sublevel;
 
